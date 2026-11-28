@@ -85,6 +85,18 @@ const migrated = (async () => {
        last_seen_at timestamptz, created_at timestamptz not null default now(), unique (zone_id, login))`,
     'create index if not exists accounts_pending on accounts(zone_id) where sync_pending',
     'alter table payments add column if not exists account_id integer references accounts(id) on delete set null',
+    // Délai d'utilisation : compté à partir de la 1re connexion. Par défaut = durée du forfait (1 heure -> 1 heure).
+    // Modifiable par forfait, par lot / par code (tickets.validity_s) ou par compte (validity_override_s).
+    'alter table pricings add column if not exists validity_s integer',
+    `update pricings set validity_s = nullif(regexp_replace(uptime,'\\D','','g'),'')::int
+        * case right(uptime,1) when 'h' then 3600 when 'd' then 86400 when 'w' then 604800 else 3600 end
+      where validity_s is null`,
+    'alter table tickets add column if not exists validity_s integer',
+    'alter table tickets add column if not exists expired boolean not null default false',
+    'alter table accounts add column if not exists validity_s integer',
+    'alter table accounts add column if not exists validity_override_s integer',
+    'alter table accounts add column if not exists started_at timestamptz',
+    'alter table accounts add column if not exists expired boolean not null default false',
     // Un code suspendu n'est jamais vendu en ligne
     `create or replace function assign_ticket(p_payment uuid, p_method text)
      returns text language plpgsql as $$
@@ -119,7 +131,8 @@ const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
 // et le portail captif s'ouvre automatiquement pour racheter un forfait ou entrer un code.
 const ON_LOGOUT = ':do { /interface wifi registration-table remove [find mac-address=$"mac-address"] } on-error={}; ' +
   ':do { /interface wireless registration-table remove [find mac-address=$"mac-address"] } on-error={}';
-const ON_LOGOUT_RSC = ON_LOGOUT.replace(/[\\"$]/g, (c) => '\\' + c);   // échappé pour une chaîne RouterOS
+const rscStr = (s) => s.replace(/[\\"$]/g, (c) => '\\' + c);   // texte échappé pour une chaîne RouterOS "..."
+const ON_LOGOUT_RSC = rscStr(ON_LOGOUT);
 const durSec = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); return m ? Number(m[1]) * { h: 3600, d: 86400, w: 604800 }[m[2]] : 0; };
 
 const app = express();
@@ -156,9 +169,11 @@ async function creditPayment(paymentId, method) {
       `update payments set status='success', method=$2, completed_at=now()
         where id=$1 and status='pending' and account_id is not null returning account_id, pricing_id`, [paymentId, method]);
     if (p) {
-      const { rows: [pr] } = await c.query('select profile, uptime from pricings where id=$1', [p.pricing_id]);
-      await c.query('update accounts set credit_s=credit_s+$2, profile=$3, sync_pending=true, sync_batch=null where id=$1',
-        [p.account_id, durSec(pr.uptime), pr.profile]);
+      const { rows: [pr] } = await c.query('select profile, uptime, validity_s from pricings where id=$1', [p.pricing_id]);
+      // Le temps s'ajoute ; un crédit déjà expiré est perdu. Le délai d'utilisation repart à la prochaine connexion.
+      await c.query(`update accounts set credit_s = case when expired then used_s else credit_s end + $2,
+          profile=$3, validity_s=$4, validity_override_s=null, started_at=null, expired=false, sync_pending=true, sync_batch=null where id=$1`,
+        [p.account_id, durSec(pr.uptime), pr.profile, pr.validity_s || durSec(pr.uptime)]);
     }
     await c.query('commit');
     return Boolean(p);
@@ -338,6 +353,7 @@ async function checkRouter(req, res) {
 // Le routeur récupère ici un script .rsc qui crée les nouveaux tickets.
 app.get('/api/router/sync', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
+  await expireDue(z.id).catch((e) => console.error('expiration', e.message));
   const client = await db.connect();
   try {
     await client.query('begin');
@@ -367,12 +383,12 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: flags } = await client.query(`
       update tickets set flag_batch=$2
        where id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
-      returning code, disabled`, [z.id, batch]);
+      returning code, disabled, expired`, [z.id, batch]);
     // Comptes clients créés, rechargés, suspendus ou modifiés : à (re)écrire sur le routeur
     const { rows: accts } = await client.query(`
       update accounts set sync_batch=$2
        where id in (select id from accounts where zone_id=$1 and sync_pending order by id limit 200)
-      returning id, login, password, profile, credit_s, disabled`, [z.id, batch]);
+      returning id, login, password, profile, credit_s, disabled, expired`, [z.id, batch]);
     await client.query('commit');
 
     // Débit, appareils et reconnexion automatique de chaque forfait, réglés dans le tableau de bord.
@@ -380,14 +396,17 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: profs } = await db.query(
       'select profile, uptime, rate_up_k, rate_down_k, shared_users from pricings where zone_id=$1', [z.id]);
     const pre = [];   // profils AVANT les tickets : un nouveau forfait doit exister sur le routeur
+    // Connexion d'un client : le routeur prévient le serveur tout de suite -> début exact du délai d'utilisation
+    const onLogin = rscStr(`:do { /tool fetch url="${PUBLIC_URL}/api/router/login?zone=${z.id}&token=${z.router_token}&user=$user" mode=https check-certificate=yes output=none } on-error={}`);
     for (const p of profs) {
       if (!PROFILE_RE.test(p.profile)) continue;
       // Reconnexion sans retaper le code : le téléphone est reconnu par son adresse MAC pendant toute la validité
       const days = /^(\d+)d$/.exec(p.uptime);
       const cookie = days && Number(days[1]) > 30 ? `${days[1]}d` : '30d';
       const g = (f) => `[/ip hotspot user profile get $p ${f}]`;
-      const want = [`add-mac-cookie=yes`, `mac-cookie-timeout=${cookie}`, `on-logout="${ON_LOGOUT_RSC}"`],
-        diff = [`${g('add-mac-cookie')} != true`, `${g('mac-cookie-timeout')} != [:totime "${cookie}"]`, `${g('on-logout')} != "${ON_LOGOUT_RSC}"`];
+      const want = [`add-mac-cookie=yes`, `mac-cookie-timeout=${cookie}`, `on-logout="${ON_LOGOUT_RSC}"`, `on-login="${onLogin}"`],
+        diff = [`${g('add-mac-cookie')} != true`, `${g('mac-cookie-timeout')} != [:totime "${cookie}"]`, `${g('on-logout')} != "${ON_LOGOUT_RSC}"`,
+                `${g('on-login')} != "${onLogin}"`];
       if (p.rate_up_k > 0 && p.rate_down_k > 0) {
         const rl = `${rate(p.rate_up_k)}/${rate(p.rate_down_k)}`;
         want.push(`rate-limit="${rl}"`); diff.push(`${g('rate-limit')} != "${rl}"`);
@@ -408,17 +427,33 @@ app.get('/api/router/sync', async (req, res) => {
     }
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
-      lines.push(f.disabled
+      lines.push(f.disabled || f.expired
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; /ip hotspot active remove [find user="${f.code}"]; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
     // Comptes : créer ou mettre à jour (mot de passe, débit, crédit total). Le compteur "uptime" du routeur
     // n'est jamais remis à zéro : crédit restant = crédit total acheté - temps déjà consommé.
+    // Délai qui se termine avant la prochaine synchro : le routeur coupe lui-même à la seconde près
+    const { rows: soon } = await db.query(`
+      select t.code as name, ceil(extract(epoch from ${T_EXPIRES} - now()))::int as secs
+        from tickets t join pricings p on p.id=t.pricing_id
+       where t.zone_id=$1 and not t.expired and not t.disabled and t.first_used_at is not null
+         and ${T_EXPIRES} > now() and ${T_EXPIRES} <= now() + interval '150 seconds'
+      union all
+      select a.login, ceil(extract(epoch from ${A_EXPIRES} - now()))::int
+        from accounts a
+       where a.zone_id=$1 and not a.expired and not a.disabled and a.started_at is not null and ${A_VALIDITY} is not null
+         and ${A_EXPIRES} > now() and ${A_EXPIRES} <= now() + interval '150 seconds'`, [z.id]);
+    for (const s of soon) {
+      if (!/^[A-Za-z0-9._-]{3,20}$/.test(s.name)) continue;
+      const job = `:delay ${Math.max(1, s.secs)}s; :do { /ip hotspot user set [find name="${s.name}"] disabled=yes; /ip hotspot active remove [find user="${s.name}"] } on-error={}`;
+      lines.push(`:execute script="${rscStr(job)}"`);
+    }
     const defProfile = profs.find((p) => PROFILE_RE.test(p.profile))?.profile;
     for (const a of accts) {
       const prof = a.profile || defProfile;
       if (!LOGIN_RE.test(a.login) || !PASS_RE.test(a.password) || !PROFILE_RE.test(prof || '')) continue;
-      const off = a.disabled || Number(a.credit_s) <= 0;   // sans crédit : bloqué (limit-uptime=0 voudrait dire illimité)
+      const off = a.disabled || a.expired || Number(a.credit_s) <= 0;   // sans crédit : bloqué (limit-uptime=0 voudrait dire illimité)
       const set = `password="${a.password}" profile="${prof}" limit-uptime=${Math.max(1, Number(a.credit_s))}s comment="acct:${a.id}" disabled=${off ? 'yes' : 'no'}`;
       lines.push(`:do { :local u [/ip hotspot user find name="${a.login}"]; :if ([:len $u]=0) do={ /ip hotspot user add server=all name="${a.login}" ${set} } else={ /ip hotspot user set $u ${set} }` +
         (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
@@ -493,6 +528,36 @@ async function countPaperSales(zoneId) {
       from ins where t.id=ins.ticket_id`, [zoneId]);
 }
 
+// Fin du délai d'utilisation (t = tickets, p = pricings, a = accounts)
+const T_EXPIRES = 't.first_used_at + make_interval(secs => coalesce(t.validity_s, p.validity_s))';
+const A_VALIDITY = 'coalesce(a.validity_override_s, a.validity_s)';
+const A_EXPIRES = `a.started_at + make_interval(secs => ${A_VALIDITY})`;
+
+// Délai dépassé : le code / le compte est marqué expiré et le routeur le bloque à la synchro
+async function expireDue(zoneId) {
+  await db.query(`
+    update tickets t set expired=true, flag_pending=true, flag_batch=null from pricings p
+     where p.id=t.pricing_id and not t.expired and t.first_used_at is not null and ${T_EXPIRES} <= now()
+       and ($1::uuid is null or t.zone_id=$1)`, [zoneId]);
+  await db.query(`
+    update accounts a set expired=true, sync_pending=true, sync_batch=null
+     where not a.expired and a.started_at is not null and ${A_VALIDITY} is not null and ${A_EXPIRES} <= now()
+       and ($1::uuid is null or a.zone_id=$1)`, [zoneId]);
+}
+
+// Le routeur signale chaque connexion : le délai d'utilisation démarre à la seconde près
+app.get('/api/router/login', async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  const user = String(req.query.user || '');
+  if (!/^[A-Za-z0-9._-]{3,20}$/.test(user)) return res.type('text/plain').send('# ignore\n');
+  try {
+    await db.query('update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code=$2', [z.id, user]);
+    await db.query('update accounts set started_at=coalesce(started_at, now()), last_seen_at=now() where zone_id=$1 and login=$2 and not expired', [z.id, user]);
+    await countPaperSales(z.id);
+    res.type('text/plain').send('# ok\n');
+  } catch (e) { console.error('login', e.message); res.status(500).send('# erreur\n'); }
+});
+
 // ---------------------------------------------------------------- SUIVI EN DIRECT
 // Durée RouterOS -> secondes : "1w2d03:04:05", "03:04:05" ou "3h4m5s"
 function durS(v) {
@@ -546,7 +611,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       const codes = sessions.map((s) => s.user);
       await db.query('update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code = any($2)', [z.id, codes]);
       await countPaperSales(z.id);   // un ticket papier qui se connecte = une vente (espèces chez le revendeur)
-      await db.query('update accounts set last_seen_at=now() where zone_id=$1 and login = any($2)', [z.id, codes]);
+      await db.query('update accounts set last_seen_at=now(), started_at=coalesce(started_at, now()) where zone_id=$1 and login = any($2) and not expired', [z.id, codes]);
     }
     if (used.length) await db.query(`
       update accounts a set used_s=x.u from unnest($2::text[], $3::bigint[]) as x(l, u)
@@ -605,6 +670,7 @@ async function clear(z, kind, message) {
 const OFFLINE_MIN = Number(process.env.ALERT_OFFLINE_MIN || 10);
 const LOW_STOCK = Number(process.env.ALERT_LOW_STOCK || 5);
 async function monitor() {
+  await expireDue(null);   // délais d'utilisation dépassés (toutes les zones)
   const { rows: zones } = await db.query(
     'select id, name, last_sync_at, extract(epoch from now()-last_sync_at)::int as idle from zones');
   for (const z of zones) {
@@ -792,7 +858,7 @@ app.get('/api/admin/stats', async (req, res) => {
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),
       q(`select p.id, p.label, p.price, p.profile, p.active, p.category, p.uptime,
-                p.rate_up_k, p.rate_down_k, p.shared_users,
+                p.rate_up_k, p.rate_down_k, p.shared_users, p.validity_s,
                 count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free,
                 count(t.id) filter (where t.status in ('pending_router','pushing') and t.channel='online')::int as waiting,
                 count(t.id) filter (where t.status='sold')::int as sold,
@@ -909,6 +975,8 @@ app.get('/api/admin/accounts', async (req, res) => {
     const zone = req.query.zone, q = String(req.query.q || '').trim().toLowerCase().slice(0, 40);
     const { rows } = await db.query(`
       select a.id, a.login, a.password, a.name, a.phone, a.profile, a.disabled, a.sync_pending, a.last_seen_at, a.created_at,
+             a.expired, a.started_at, ${A_VALIDITY} as validity_s, a.validity_override_s,
+             case when a.started_at is not null then ${A_EXPIRES} end as expires_at,
              a.credit_s::bigint::float8 as credit_s, a.used_s::bigint::float8 as used_s,
              greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
              (select p.label from pricings p where p.zone_id=a.zone_id and p.profile=a.profile limit 1) as plan,
@@ -957,6 +1025,12 @@ app.patch('/api/admin/accounts/:id', async (req, res) => {
     if (b.name !== undefined) { set.name = String(b.name).trim().slice(0, 60); if (set.name.length < 2) throw new Error('Nom : 2 caractères minimum'); }
     if (b.password !== undefined) { set.password = String(b.password).trim() || newPin(); if (!PASS_RE.test(set.password)) throw new Error('Mot de passe : 4 à 20 lettres ou chiffres'); }
     if (b.disabled !== undefined) set.disabled = Boolean(b.disabled);
+    if (b.validity_h !== undefined) {   // délai propre à ce compte (vide = celui du dernier forfait acheté)
+      set.validity_override_s = b.validity_h === null || b.validity_h === '' ? null : validityS(b.validity_h);
+      const v = set.validity_override_s ?? a.validity_s;
+      // délai rallongé et pas encore dépassé : le compte expiré revit avec son crédit restant
+      if (a.expired && a.started_at && v && new Date(a.started_at).getTime() + v * 1000 > Date.now()) set.expired = false;
+    }
     const keys = Object.keys(set);
     if (!keys.length) return res.json({ ok: true });
     await db.query(`update accounts set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')}, sync_pending=true, sync_batch=null where id=$1`,
@@ -1017,7 +1091,14 @@ function pricingFields(b, creating) {
   if (b.rate_up_k !== undefined || creating) out.rate_up_k = int(b.rate_up_k, 64, 1000000, 'Débit montant : 64 kbit/s minimum');
   if (b.shared_users !== undefined || creating) out.shared_users = int(b.shared_users, 1, 20, 'Appareils : 1 à 20');
   if (b.sort !== undefined) out.sort = int(b.sort, 0, 999, 'Ordre invalide');
+  if (b.validity_h !== undefined && b.validity_h !== null && b.validity_h !== '') out.validity_s = validityS(b.validity_h);
   return out;
+}
+// Délai d'utilisation saisi en heures (0,25 h minimum, 2 ans maximum)
+function validityS(h) {
+  const s = Math.round(Number(h) * 3600);
+  if (!Number.isFinite(s) || s < 900 || s > 2 * 365 * 86400) throw new Error('Délai d\'utilisation : de 0,25 h à 2 ans (en heures)');
+  return s;
 }
 
 app.patch('/api/admin/pricing/:id', async (req, res) => {
@@ -1044,9 +1125,10 @@ app.post('/api/admin/pricing', async (req, res) => {
     if (!z) throw new Error('Zone inconnue');
     const { rows: [{ m }] } = await db.query('select coalesce(max(sort),0)+1 as m from pricings where zone_id=$1', [z.id]);
     const { rows: [p] } = await db.query(
-      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users)
-       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
-      [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users]);
+      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s)
+       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+      [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users,
+       f.validity_s || durSec(`${n}${unit}`)]);   // par défaut : délai = durée du forfait
     await db.query("update pricings set profile='F' || id where id=$1", [p.id]);   // profil MikroTik : F12, F13...
     res.json({ id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -1063,17 +1145,22 @@ app.post('/api/admin/paper', async (req, res) => {
   try {
     const { rows: [p] } = await db.query('select * from pricings where id=$1 and zone_id=$2', [pricingId, zoneId]);
     if (!p) return res.status(404).json({ error: 'Forfait inconnu' });
+    // Délai d'utilisation propre à ce lot (vide = celui du forfait)
+    const v = req.body.validity_h === undefined || req.body.validity_h === null || req.body.validity_h === '' ? null : validityS(req.body.validity_h);
     const d = new Date();
     const lot = `${p.profile}-${d.toISOString().slice(2, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     let made = 0;
     for (let tries = 0; made < qty && tries < qty * 3; tries++) {
       const r = await db.query(
-        `insert into tickets(zone_id,pricing_id,code,channel,lot) values($1,$2,$3,'paper',$4) on conflict do nothing`,
-        [zoneId, p.id, newCode(6), lot]);
+        `insert into tickets(zone_id,pricing_id,code,channel,lot,validity_s) values($1,$2,$3,'paper',$4,$5) on conflict do nothing`,
+        [zoneId, p.id, newCode(6), lot, v]);
       made += r.rowCount;
     }
     res.json({ lot, qty: made });
-  } catch (e) { console.error('paper', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+  } catch (e) {
+    if (e.message.startsWith('Délai')) return res.status(400).json({ error: e.message });
+    console.error('paper', e.message); res.status(400).json({ error: 'Requête invalide' });
+  }
 });
 
 app.get('/api/admin/paper', async (req, res) => {
@@ -1109,6 +1196,7 @@ const CODE_FILTERS = {
   waiting: "t.status in ('pending_router','pushing')",
   disabled: 't.disabled',
   used: 't.first_used_at is not null',
+  expired: 't.expired',
 };
 app.get('/api/admin/tickets', async (req, res) => {
   try {
@@ -1128,7 +1216,8 @@ app.get('/api/admin/tickets', async (req, res) => {
     const [{ rows }, { rows: [count] }, { rows: [st] }] = await Promise.all([
       db.query(`
         select t.id, t.code, t.status, t.channel, t.lot, t.disabled, t.flag_pending, t.created_at, t.sold_at,
-               t.first_used_at, t.last_used_at,
+               t.first_used_at, t.last_used_at, t.expired, t.validity_s as own_validity_s,
+               coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
                p.label, p.price, p.uptime, pay.phone
           from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
          where t.zone_id=$1 and ${where}${extra}
@@ -1142,6 +1231,7 @@ app.get('/api/admin/tickets', async (req, res) => {
           count(*) filter (where ${CODE_FILTERS.waiting})::int as waiting,
           count(*) filter (where t.disabled)::int as disabled,
           count(*) filter (where t.first_used_at is not null)::int as used,
+          count(*) filter (where t.expired)::int as expired,
           count(*) filter (where ${where}${extra})::int as matching
           from tickets t left join payments pay on pay.id=t.payment_id where t.zone_id=$1`, params),
       db.query('select sessions from router_status where zone_id=$1 and reported_at > now() - interval \'10 minutes\'', [req.query.zone]),
@@ -1149,6 +1239,24 @@ app.get('/api/admin/tickets', async (req, res) => {
     const online = new Set((st?.sessions || []).map((s) => s.user));
     res.json({ count, rows: rows.map((r) => ({ ...r, online: online.has(r.code) })) });
   } catch (e) { console.error('admin/tickets', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+
+// Changer le délai d'utilisation d'un ou plusieurs codes (validity_h vide = celui du forfait).
+// Un code expiré dont le nouveau délai n'est pas encore dépassé est réactivé sur le routeur.
+app.post('/api/admin/tickets/validity', async (req, res) => {
+  try {
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);
+    if (!ids.length) throw new Error('Aucun code choisi');
+    const v = req.body.validity_h === null || req.body.validity_h === '' || req.body.validity_h === undefined ? null : validityS(req.body.validity_h);
+    const revive = `(t.expired and t.first_used_at + make_interval(secs => coalesce($2::int, p.validity_s)) > now())`;
+    const { rowCount } = await db.query(`
+      update tickets t set validity_s=$2,
+             expired = case when ${revive} then false else t.expired end,
+             flag_pending = t.flag_pending or ${revive},
+             flag_batch = case when ${revive} then null else t.flag_batch end
+        from pricings p where p.id=t.pricing_id and t.id = any($1) and t.zone_id=$3`, [ids, v, req.body.zone]);
+    res.json({ changed: rowCount });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // Suspendre / réactiver un ou plusieurs codes (appliqué par le routeur à la prochaine synchro)

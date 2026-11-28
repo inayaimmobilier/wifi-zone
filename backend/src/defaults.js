@@ -16,6 +16,8 @@ const FORFAITS = [
   { profile: '30J', label: '30 jours',  price: 3000, uptime: '30d', sort: 4, category: 'smartphone', rate_up_k: 2000, rate_down_k: 6000, shared_users: 2 },
 ];
 
+const VALIDITY = { '1h': 3600, '1d': 86400, '7d': 604800, '30d': 2592000 };
+
 // Crée une zone et ses 4 forfaits ; renvoie la ligne zones complète
 async function createZone(db, { name, country = 'CI', support_phone = null, ssid = null, locality = null }) {
   const c = COUNTRIES[country];
@@ -29,9 +31,10 @@ async function createZone(db, { name, country = 'CI', support_phone = null, ssid
       [name, country, c.dial, c.methods, support_phone, ssid, locality]);
     for (const f of FORFAITS) {
       await client.query(
-        `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [z.id, f.profile, f.label, f.price, f.uptime, f.sort, f.category, f.rate_up_k, f.rate_down_k, f.shared_users]);
+        `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [z.id, f.profile, f.label, f.price, f.uptime, f.sort, f.category, f.rate_up_k, f.rate_down_k, f.shared_users,
+         VALIDITY[f.uptime]]);   // délai d'utilisation par défaut = durée du forfait
     }
     await client.query('commit');
     return z;
