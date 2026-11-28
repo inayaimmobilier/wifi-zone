@@ -154,7 +154,7 @@
     <section id="p-code" class="pane on">
       $(if error)<div class="err" id="err" data-raw="$(error)">⚠️ <span id="errtxt">$(error)</span></div>$(endif)
       <p class="hint">Tape le code reçu après ton paiement ou sur ton ticket papier.</p>
-      <form name="login" action="$(link-login-only)" method="post" onsubmit="return go()">
+      <form name="login" action="$(link-login-only)" method="post" onsubmit="return seConnecter()">
         <input type="hidden" name="dst" value="$(link-orig)">
         <input type="hidden" name="popup" value="true">
         <div class="codebox">
@@ -163,7 +163,7 @@
           <button type="button" class="paste" id="paste" onclick="pasteCode()">Coller</button>
         </div>
         <input type="hidden" name="password" value="">
-        <button class="btn btn-go" id="go" type="submit"><span class="spin"></span><span>Me connecter</span></button>
+        <button class="btn btn-go" id="btn-go" type="submit"><span class="spin"></span><span>Me connecter</span></button>
       </form>
       <div class="row" style="margin-top:12px">
         <a class="btn btn-soft" id="lnk-found" href="#">🔎 J'ai payé, voir mon code</a>
@@ -258,15 +258,17 @@ if (!navigator.clipboard || !navigator.clipboard.readText) byId('paste').style.d
 function pasteCode() {
   navigator.clipboard.readText().then(function (t) {
     codeEl.value = t; codeEl.dispatchEvent(new Event('input'));
-    if (codeEl.value.length >= 5) go() && document.login.submit();
+    if (codeEl.value.length >= 5) seConnecter() && document.login.submit();
   }).catch(function () {});
 }
 
-function go() {
+// Attention : ne pas appeler cette fonction "go" — dans le formulaire, "go" désignait le bouton
+// du même nom et le code partait SANS mot de passe.
+function seConnecter() {
   var code = codeEl.value.trim().toUpperCase();
   if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
   try { localStorage.setItem('dernier_code', code); } catch (e) {}
-  byId('go').className = 'btn btn-go busy'; byId('go').disabled = true;
+  byId('btn-go').className = 'btn btn-go busy'; byId('btn-go').disabled = true;
   // Connexion simple (http-pap) : le code est le mot de passe. Pas de CHAP : le routeur
   // traitait parfois la réponse chiffrée comme un mot de passe en clair et refusait le code.
   document.login.username.value = code;

@@ -263,7 +263,7 @@ function pasteCode() {
 }
 
 // Attention : ne pas appeler cette fonction "go" — dans le formulaire, "go" désignait le bouton
-// (id="go") et le code partait SANS mot de passe.
+// du même nom et le code partait SANS mot de passe.
 function seConnecter() {
   var code = codeEl.value.trim().toUpperCase();
   if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
