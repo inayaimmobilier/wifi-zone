@@ -10,10 +10,15 @@
 //  Clé sk_test_... -> bac à sable https://api.cinetpay.net
 //  Clé sk_live_... -> production    https://api.cinetpay.co
 // =====================================================================
-const KEY = process.env.CINETPAY_API_KEY || '';
-const PASSWORD = process.env.CINETPAY_API_PASSWORD || '';
+// Nettoie un copier-coller : espaces, retours à la ligne et guillemets autour de la valeur
+const clean = (v) => String(v || '').trim().replace(/^["']|["']$/g, '').trim();
+const KEY = clean(process.env.CINETPAY_API_KEY);
+const PASSWORD = clean(process.env.CINETPAY_API_PASSWORD);
 const BASE = process.env.CINETPAY_BASE_URL ||
   (KEY.startsWith('sk_live_') ? 'https://api.cinetpay.co' : 'https://api.cinetpay.net');
+// Diagnostic au démarrage, sans jamais afficher la clé ni le mot de passe
+console.log(`CinetPay : clé ${KEY.startsWith('sk_live_') ? 'PRODUCTION (sk_live_)' : KEY.startsWith('sk_test_') ? 'TEST (sk_test_)' : 'au format inattendu (ne commence ni par sk_test_ ni par sk_live_)'}` +
+  `, ${KEY.length} caractères ; mot de passe API ${PASSWORD ? PASSWORD.length + ' caractères' : 'MANQUANT'} ; serveur ${BASE}`);
 
 const PAID = new Set(['SUCCESS']);
 const FAILED = new Set(['FAILED', 'EXPIRED', 'INSUFFICIENT_BALANCE', 'USER_NOT_FOUND',
