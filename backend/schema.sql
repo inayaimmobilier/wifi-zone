@@ -14,6 +14,9 @@ create table if not exists zones (
   last_sync_at  timestamptz,
   created_at    timestamptz not null default now()
 );
+-- Nom du Wi-Fi (SSID) poussé au routeur, et localité (plusieurs zones = plusieurs villages)
+alter table zones add column if not exists ssid text;
+alter table zones add column if not exists locality text;
 
 create table if not exists pricings (
   id         serial primary key,
@@ -25,6 +28,13 @@ create table if not exists pricings (
   sort       integer not null default 0,
   active     boolean not null default true
 );
+-- Type d'appareil, débit max par client (kbit/s) et appareils simultanés, poussés au routeur
+alter table pricings add column if not exists category text not null default 'smartphone';
+alter table pricings add column if not exists rate_up_k integer;
+alter table pricings add column if not exists rate_down_k integer;
+alter table pricings add column if not exists shared_users integer;
+alter table zones add column if not exists total_up_k integer;
+alter table zones add column if not exists total_down_k integer;
 
 -- Statuts d'un ticket :
 --   pending_router : créé par le serveur, pas encore sur le routeur

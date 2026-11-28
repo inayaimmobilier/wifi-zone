@@ -21,6 +21,8 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
 const cinetpay = require('./cinetpay');
+const { createZone, COUNTRIES } = require('./defaults');
+const { syncScript, portalPage } = require('./router-files');
 
 const { PORT = 3000, PUBLIC_URL, DATABASE_URL, STOCK_TARGET = 60 } = process.env;
 for (const k of ['PUBLIC_URL', 'DATABASE_URL', 'CINETPAY_API_KEY', 'CINETPAY_API_PASSWORD']) {
@@ -28,6 +30,29 @@ for (const k of ['PUBLIC_URL', 'DATABASE_URL', 'CINETPAY_API_KEY', 'CINETPAY_API
 }
 
 const db = new Pool({ connectionString: DATABASE_URL, ssl: /@(localhost|127.0.0.1)[:/]/.test(DATABASE_URL) ? false : { rejectUnauthorized: false }, max: 5 });
+// Mise à jour automatique de la base (sans effet si déjà faite)
+const migrated = (async () => {
+  for (const sql of [
+    'alter table zones add column if not exists ssid text',
+    'alter table zones add column if not exists locality text',
+    'alter table zones add column if not exists total_up_k integer',      // débit total de la zone (kbit/s)
+    'alter table zones add column if not exists total_down_k integer',
+    "alter table pricings add column if not exists category text not null default 'smartphone'",
+    'alter table pricings add column if not exists rate_up_k integer',     // débit par client (kbit/s)
+    'alter table pricings add column if not exists rate_down_k integer',
+    'alter table pricings add column if not exists shared_users integer',  // appareils en même temps
+    // Valeurs du script 01 pour les forfaits déjà créés
+    `update pricings set rate_up_k = case profile when '1H' then 1000 when '24H' then 1000 else 2000 end,
+       rate_down_k = case profile when '1H' then 3000 when '24H' then 4000 when '7J' then 5000 else 6000 end,
+       shared_users = case profile when '30J' then 2 else 1 end
+     where rate_down_k is null`,
+  ]) await db.query(sql);
+})().catch((e) => console.error('migration', e.message));
+const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
+const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
+const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M, 512 -> 512k
+const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
+
 const app = express();
 app.set('trust proxy', 1);
 
@@ -111,10 +136,10 @@ app.get('/api/zones/:id', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { rows: [z] } = await db.query(
-      'select id,name,country,dial_code,support_phone from zones where id=$1', [req.params.id]);
+      'select id,name,locality,ssid,country,dial_code,support_phone from zones where id=$1', [req.params.id]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
-      select p.id,p.label,p.price,
+      select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online')::int as stock
       from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [z.id]);
     res.json({ zone: z, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined })) });
@@ -239,7 +264,21 @@ app.get('/api/router/sync', async (req, res) => {
       returning t.code, p.profile, p.uptime, p.id as pid`, [z.id, statuses, batch]);
     await client.query('commit');
 
-    const lines = ['# sync ' + new Date().toISOString()];
+    // Débit et nombre d'appareils de chaque forfait, réglés dans le tableau de bord
+    const { rows: profs } = await db.query(
+      'select profile, rate_up_k, rate_down_k, shared_users from pricings where zone_id=$1', [z.id]);
+    const pre = [];   // profils AVANT les tickets : un nouveau forfait doit exister sur le routeur
+    for (const p of profs) {
+      if (!PROFILE_RE.test(p.profile)) continue;
+      const set = [];
+      if (p.rate_up_k > 0 && p.rate_down_k > 0) set.push(`rate-limit="${rate(p.rate_up_k)}/${rate(p.rate_down_k)}"`);
+      if (p.shared_users > 0) set.push(`shared-users=${p.shared_users}`);
+      pre.push(`:if ([:len [/ip hotspot user profile find name="${p.profile}"]]=0) do={/ip hotspot user profile add name="${p.profile}" keepalive-timeout=2m status-autorefresh=1m}`);
+      if (set.length) pre.push(`/ip hotspot user profile set [find name="${p.profile}"] ${set.join(' ')}`);
+    }
+    if (z.total_up_k > 0 && z.total_down_k > 0)
+      pre.push(`:do { /queue simple set [find name="TOTAL-VILLAGE"] max-limit="${rate(z.total_up_k)}/${rate(z.total_down_k)}" } on-error={}`);
+    const lines = ['# sync ' + new Date().toISOString(), ...pre];
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
         `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime} comment="auto:${t.pid}"}`);
@@ -248,6 +287,11 @@ app.get('/api/router/sync', async (req, res) => {
       const ack = `${PUBLIC_URL}/api/router/ack?zone=${z.id}&token=${z.router_token}&batch=${batch}`;
       lines.push(`/tool fetch url="${ack}" mode=https check-certificate=yes output=none`);
       lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
+    }
+    // Nom du Wi-Fi choisi dans le tableau de bord : appliqué seulement s'il a changé
+    if (z.ssid && SSID_RE.test(z.ssid)) {
+      lines.push(`:do { :foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } } } on-error={}`);
+      lines.push(`:do { :foreach i in=[/interface wireless find] do={ :if ([/interface wireless get $i ssid] != "${z.ssid}") do={ /interface wireless set $i ssid="${z.ssid}" } } } on-error={}`);
     }
     res.type('text/plain').send(lines.join('\n') + '\n');
   } catch (e) {
@@ -279,9 +323,106 @@ function admin(req, res, next) {
 }
 app.use('/api/admin', adminLimiter, admin);
 
+// ---------------------------------------------------------------- ZONES (plusieurs villages / routeurs)
 app.get('/api/admin/zones', async (_, res) => {
-  const { rows } = await db.query('select id, name, country, last_sync_at from zones order by created_at');
+  const { rows } = await db.query(`
+    select z.id, z.name, z.locality, z.ssid, z.support_phone, z.country, z.last_sync_at, z.total_up_k, z.total_down_k,
+      coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
+                and p.completed_at::date = now()::date),0)::int as today_gross,
+      coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
+                and p.completed_at > now()-interval '30 days'),0)::int as month_gross
+    from zones z order by z.created_at`);
   res.json(rows);
+});
+
+function zoneFields(body, partial) {
+  const out = {};
+  const b = body || {};
+  if (!partial || b.name !== undefined) {
+    const name = String(b.name || '').trim();
+    if (name.length < 2 || name.length > 40 || /[$<>"]/.test(name)) throw new Error('Nom : 2 à 40 caractères, sans $ < > "');
+    out.name = name;
+  }
+  if (b.locality !== undefined) out.locality = String(b.locality || '').trim().slice(0, 60) || null;
+  if (b.ssid !== undefined) {
+    const ssid = String(b.ssid || '').trim();
+    if (ssid && !SSID_RE.test(ssid)) throw new Error('Nom du Wi-Fi : 1 à 32 lettres, chiffres, espaces, - _ .');
+    out.ssid = ssid || null;
+  }
+  for (const k of ['total_up_k', 'total_down_k']) if (b[k] !== undefined) {
+    const n = b[k] === '' || b[k] === null ? null : Number(b[k]);
+    if (n !== null && (!Number.isInteger(n) || n < 1000 || n > 10000000)) throw new Error('Débit total : 1 Mbit/s minimum');
+    out[k] = n;
+  }
+  if (b.support_phone !== undefined) {
+    const d = String(b.support_phone || '').replace(/\D/g, '');
+    if (d && (d.length < 8 || d.length > 15)) throw new Error('Numéro : 8 à 15 chiffres');
+    out.support_phone = d || null;
+  }
+  return out;
+}
+
+app.post('/api/admin/zones', async (req, res) => {
+  try {
+    const f = zoneFields(req.body, false);
+    const country = String(req.body?.country || 'CI').toUpperCase();
+    if (!COUNTRIES[country]) throw new Error('Pays inconnu');
+    if (f.support_phone) {
+      f.support_phone = normalizePhone(f.support_phone, COUNTRIES[country].dial);
+      if (!f.support_phone) throw new Error('Numéro invalide');
+    }
+    const z = await createZone(db, { ...f, country });
+    res.json({ id: z.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.patch('/api/admin/zones/:id', async (req, res) => {
+  try {
+    const f = zoneFields(req.body, true);
+    const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [req.params.id]);
+    if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+    if (f.support_phone) {
+      f.support_phone = normalizePhone(f.support_phone, z.dial_code);
+      if (!f.support_phone) throw new Error('Numéro invalide');
+    }
+    const keys = Object.keys(f);
+    if (!keys.length) return res.json({ ok: true });
+    await db.query(`update zones set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`,
+      [req.params.id, ...keys.map((k) => f[k])]);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+async function zoneOr404(req, res) {
+  const { rows: [z] } = await db.query('select * from zones where id=$1', [req.params.id]).catch(() => ({ rows: [] }));
+  if (!z) res.status(404).json({ error: 'Zone inconnue' });
+  return z;
+}
+const fileName = (z, ext) => z.name.normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase() + ext;
+
+// Script de synchro du routeur de CETTE zone (contient son jeton secret)
+app.get('/api/admin/zones/:id/sync.rsc', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  const url = `${PUBLIC_URL}/api/router/sync?zone=${z.id}&token=${z.router_token}`;
+  res.type('text/plain; charset=utf-8')
+     .set('Content-Disposition', 'attachment; filename="sync-zone.rsc"')
+     .send(syncScript(url, z.name));
+});
+
+// Portail captif (login.html) de CETTE zone
+app.get('/api/admin/zones/:id/login.html', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  res.type('text/html; charset=utf-8')
+     .set('Content-Disposition', 'attachment; filename="login.html"')
+     .send(portalPage(PUBLIC_URL, z));
+});
+
+// Nouveau jeton routeur (si l'ancien a fuité) : il faudra réimporter le script de synchro
+app.post('/api/admin/zones/:id/token', async (req, res) => {
+  const { rowCount } = await db.query(
+    "update zones set router_token=encode(gen_random_bytes(24),'hex') where id=$1", [req.params.id])
+    .catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Zone inconnue' });
 });
 
 app.get('/api/admin/stats', async (req, res) => {
@@ -313,7 +454,8 @@ app.get('/api/admin/stats', async (req, res) => {
       q(`select coalesce(method,'inconnu') as method, count(*)::int as tickets, sum(amount)::int as gross
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),
-      q(`select p.id, p.label, p.price, p.profile, p.active,
+      q(`select p.id, p.label, p.price, p.profile, p.active, p.category, p.uptime,
+                p.rate_up_k, p.rate_down_k, p.shared_users,
                 count(t.id) filter (where t.status='free' and t.channel='online')::int as free,
                 count(t.id) filter (where t.status in ('pending_router','pushing') and t.channel='online')::int as waiting,
                 count(t.id) filter (where t.status='sold')::int as sold,
@@ -351,14 +493,59 @@ app.post('/api/admin/recheck/:id', async (req, res) => {
 });
 
 // Modifier un forfait : prix ou activation (le nom du profil MikroTik ne change pas)
+// Forfaits : prix, vente, catégorie d'appareil, débit, nombre d'appareils.
+// Le débit et les appareils sont appliqués par le routeur à sa prochaine synchro (2 min).
+function pricingFields(b, creating) {
+  const out = {};
+  const int = (v, min, max, msg) => { const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw new Error(msg); return n; };
+  if (b.label !== undefined || creating) {
+    const l = String(b.label || '').trim();
+    if (l.length < 2 || l.length > 30 || /[$<>"]/.test(l)) throw new Error('Nom du forfait : 2 à 30 caractères');
+    out.label = l;
+  }
+  if (b.price !== undefined || creating) out.price = int(b.price, 100, 1000000, 'Prix entier, minimum 100 F');
+  if (b.active !== undefined) out.active = !!b.active;
+  if (b.category !== undefined || creating) {
+    if (!CATEGORIES.includes(b.category)) throw new Error('Catégorie inconnue');
+    out.category = b.category;
+  }
+  if (b.rate_down_k !== undefined || creating) out.rate_down_k = int(b.rate_down_k, 64, 1000000, 'Débit descendant : 64 kbit/s minimum');
+  if (b.rate_up_k !== undefined || creating) out.rate_up_k = int(b.rate_up_k, 64, 1000000, 'Débit montant : 64 kbit/s minimum');
+  if (b.shared_users !== undefined || creating) out.shared_users = int(b.shared_users, 1, 20, 'Appareils : 1 à 20');
+  if (b.sort !== undefined) out.sort = int(b.sort, 0, 999, 'Ordre invalide');
+  return out;
+}
+
 app.patch('/api/admin/pricing/:id', async (req, res) => {
-  const { price, active } = req.body || {};
-  if (price !== undefined && !(Number.isInteger(price) && price >= 100))
-    return res.status(400).json({ error: 'Prix entier, minimum 100 F' });
-  const { rowCount } = await db.query(
-    'update pricings set price=coalesce($2,price), active=coalesce($3,active) where id=$1',
-    [req.params.id, price ?? null, typeof active === 'boolean' ? active : null]).catch(() => ({ rowCount: 0 }));
-  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Forfait inconnu' });
+  try {
+    const f = pricingFields(req.body || {}, false);
+    const keys = Object.keys(f);
+    if (!keys.length) return res.json({ ok: true });
+    const { rowCount } = await db.query(
+      `update pricings set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`,
+      [req.params.id, ...keys.map((k) => f[k])]);
+    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Forfait inconnu' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Nouveau forfait. La durée ne se modifie plus ensuite (les tickets déjà sur le routeur la portent) :
+// pour une autre durée, crée un autre forfait et retire l'ancien de la vente.
+app.post('/api/admin/pricing', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const f = pricingFields(b, true);
+    const n = Number(b.duration), unit = b.unit;
+    if (!Number.isInteger(n) || n < 1 || n > 365 || !['h', 'd'].includes(unit)) throw new Error('Durée : 1 à 365 heures ou jours');
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const { rows: [{ m }] } = await db.query('select coalesce(max(sort),0)+1 as m from pricings where zone_id=$1', [z.id]);
+    const { rows: [p] } = await db.query(
+      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users)
+       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+      [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users]);
+    await db.query("update pricings set profile='F' || id where id=$1", [p.id]);   // profil MikroTik : F12, F13...
+    res.json({ id: p.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ---------------------------------------------------------------- TICKETS PAPIER
@@ -424,4 +611,4 @@ app.get('/api/admin/export.csv', async (req, res) => {
      .send('﻿' + lines.join('\r\n'));
 });
 
-app.listen(PORT, () => console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`));
+migrated.then(() => app.listen(PORT, () => console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`)));

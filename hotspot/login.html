@@ -8,7 +8,8 @@
 <meta name="theme-color" content="#0E5A49">
 <title>VILLAGE WI-FI — Connexion</title>
 <!-- AUCUNE ressource externe : le client n'a pas encore internet.
-     A PERSONNALISER : la section CONFIG du script en bas de page. -->
+     Ce fichier est un MODELE : télécharge la version de ta zone depuis le tableau de bord
+     (Réglages de la zone > « Portail login.html »). Nom, numéro et prix y sont repris en direct. -->
 <style>
   :root {
     --brand:#0E5A49; --brand2:#18876C; --accent:#F2A93B; --accent-ink:#2A1A00;
@@ -71,6 +72,11 @@
          font-weight:600; display:flex; gap:8px; }
 
   .offers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .cats { display:flex; gap:6px; overflow-x:auto; margin:0 0 12px; padding-bottom:2px; }
+  .cats button { flex:none; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px;
+                 padding:7px 12px; font-weight:700; font-size:13px; cursor:pointer; }
+  .cats button.on { background:var(--brand2); border-color:var(--brand2); color:#fff; }
+  .offer .spec { font-size:12px; font-weight:700; color:var(--brand2); margin-top:4px; min-height:15px; }
   .offer { position:relative; border:2px solid var(--line); border-radius:16px; padding:14px 10px 12px; text-align:center;
            background:var(--card); color:var(--ink); text-decoration:none; display:block; transition:.15s; }
   .offer:active { transform:scale(.97); }
@@ -97,6 +103,21 @@
   details summary { cursor:pointer; font-weight:800; list-style:none; display:flex; justify-content:space-between; }
   details summary::after { content:"+"; font-size:20px; color:var(--brand2); } details[open] summary::after { content:"−"; }
   details summary::-webkit-details-marker { display:none; }
+  .help { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:20px; padding:14px 16px;
+          box-shadow:0 6px 24px rgba(0,0,0,.08); margin-bottom:14px; border:2px solid var(--accent); }
+  .help .ico { flex:0 0 46px; height:46px; border-radius:50%; background:var(--accent); display:flex; align-items:center;
+               justify-content:center; font-size:22px; animation:ring 3s infinite; }
+  @keyframes ring { 0%,86%,100% { transform:rotate(0) } 88% { transform:rotate(-14deg) } 92% { transform:rotate(14deg) } 96% { transform:rotate(-8deg) } }
+  .help .t { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.5px; }
+  .help a.num { display:block; font-size:24px; font-weight:900; color:var(--ink); text-decoration:none; letter-spacing:1px;
+                white-space:nowrap; }
+  .help .sub2 { font-size:12px; color:var(--muted); }
+  .dock { position:fixed; left:0; right:0; bottom:0; z-index:5; display:grid; grid-template-columns:1fr 1fr; gap:8px;
+          padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:var(--card); box-shadow:0 -4px 18px rgba(0,0,0,.12); }
+  .dock a { display:flex; align-items:center; justify-content:center; gap:8px; border-radius:14px; padding:13px 6px;
+            font-weight:800; font-size:15px; text-decoration:none; color:#fff; }
+  .dock .call { background:var(--brand2); } .dock .wa { background:#25D366; color:#06301A; }
+  body.has-dock { padding-bottom:84px; }
   .foot { text-align:center; color:var(--muted); font-size:12px; margin-top:6px; line-height:1.6; }
   .foot a { color:var(--brand2); font-weight:700; }
 </style>
@@ -118,12 +139,20 @@ $(endif)
     <path d="M10 26a32 32 0 0 1 44 0"/><path d="M18 34a20 20 0 0 1 28 0"/><path d="M25 42a9 9 0 0 1 14 0"/>
     <circle cx="32" cy="50" r="4"/>
   </svg>
-  <h1 id="zname">VILLAGE WI-FI</h1>
-  <p class="tag">Internet rapide par satellite, partout au village</p>
+  <h1 id="zname">WI-FI ZONE</h1>
+  <p class="tag" id="ztag">Internet rapide par satellite</p>
   <span class="pill"><span class="dot"></span><span id="live">Réseau en ligne</span></span>
 </header>
 
 <main class="wrap">
+  <div class="help" id="help" hidden>
+    <div class="ico">📞</div>
+    <div style="min-width:0">
+      <div class="t">Service client · Appel &amp; WhatsApp</div>
+      <a class="num" id="help-num" href="#">—</a>
+      <div class="sub2">Un souci, un code perdu ? Touche le numéro pour appeler.</div>
+    </div>
+  </div>
   <div class="card">
     <div class="tabs" role="tablist">
       <button type="button" id="t-code" class="on" onclick="tab('code')">🎟️ J'ai un code</button>
@@ -154,6 +183,7 @@ $(endif)
     <!-- ACHETER -->
     <section id="p-buy" class="pane">
       <p class="hint">Choisis ton forfait, paie par Mobile Money : ton code s'affiche tout de suite.</p>
+      <div class="cats" id="cats" hidden></div>
       <div class="offers" id="offers"></div>
       <div class="pay"><span class="om">Orange</span><span class="mtn">MTN</span><span class="moov">Moov</span><span class="wave">Wave</span></div>
     </section>
@@ -176,11 +206,16 @@ $(endif)
   </p>
 </main>
 
+<nav class="dock" id="dock" hidden>
+  <a class="call" id="dock-call" href="#">📞 Appeler</a>
+  <a class="wa" id="dock-wa" href="#">💬 WhatsApp</a>
+</nav>
+
 <script>
-/* ======================= CONFIG ======================= */
-var SITE = 'https://wifi-zone-production.up.railway.app';
-var ZONE = '02a78989-c240-4dd4-b724-b1e30e93dd27';
-var WHATSAPP = '2250700000000';   // remplacé automatiquement par le numéro de la zone si disponible
+/* ======================= CONFIG =======================
+   Rempli automatiquement quand tu télécharges le portail depuis le tableau de bord. */
+var CFG = {"site":"https://wifi-zone-production.up.railway.app","zone":"02a78989-c240-4dd4-b724-b1e30e93dd27","name":"VILLAGE WI-FI","locality":"","phone":"2250700000000","dial":"225"} || { site:'', zone:'', name:'WI-FI ZONE', locality:'', phone:'', dial:'225' };
+var SITE = CFG.site, ZONE = CFG.zone;
 var BEST = '24 heures';           // forfait mis en avant
 /* Prix affichés si le serveur ne répond pas (mets-les à jour si tu changes tes prix) */
 var FALLBACK = [
@@ -251,28 +286,72 @@ function buyUrl(id) {
   return SITE + '/acheter.html?zone=' + ZONE + (id ? '&offer=' + id : '') + '&mac=' + MAC + '&login=' + LOGIN;
 }
 byId('lnk-found').href = SITE + '/retrouver.html?zone=' + ZONE;
-function setWa(n) { byId('lnk-wa').href = 'https://wa.me/' + String(n).replace(/\D/g, ''); }
-setWa(WHATSAPP);
+/* Numéro d'assistance : très visible, appel en 1 geste, WhatsApp à côté */
+function localNum(intl, dial) {
+  var d = String(intl || '').replace(/\D/g, '');
+  if (dial && d.indexOf(dial) === 0 && d.length > dial.length + 6) d = d.slice(dial.length);
+  return d.replace(/(\d{2})(?=\d)/g, '$1 ');
+}
+function setPhone(intl, dial) {
+  var d = String(intl || '').replace(/\D/g, '');
+  if (d.length < 8) return;
+  var tel = 'tel:+' + d, wa = 'https://wa.me/' + d;
+  byId('help-num').textContent = localNum(d, dial);
+  byId('help-num').href = tel;
+  byId('help').hidden = false;
+  byId('dock-call').href = tel; byId('dock-wa').href = wa; byId('dock').hidden = false;
+  document.body.className = 'has-dock';
+  byId('lnk-wa').href = wa;
+}
+function setZone(name, locality) {
+  if (name) { byId('zname').textContent = name; document.title = name + ' — Connexion'; }
+  byId('ztag').textContent = locality ? 'Internet rapide par satellite · ' + locality : 'Internet rapide par satellite';
+}
+setZone(CFG.name, CFG.locality);
+setPhone(CFG.phone, CFG.dial);
 
 /* Forfaits : en direct depuis le serveur, sinon les prix par défaut */
+var CATS = { smartphone:['📱','Smartphone'], ordinateur:['💻','Ordinateur'], tv:['📺','TV'], famille:['👨‍👩‍👧','Famille'] };
+var ALL = [], CAT = '';
 function perDay(o) {
-  var l = o.label.toLowerCase(), m = l.match(/(\d+)\s*(jour|j)/);
-  if (m && +m[1] > 1) return '≈ ' + Math.round(o.price / +m[1]) + ' F / jour';
-  if (/24\s*h|1\s*jour/.test(l)) return 'Toute la journée';
-  if (/heure|\dh/.test(l)) return 'Idéal pour un appel';
-  return '';
+  var m = /^(\d+)([hd])$/.exec(o.uptime || ''), days = m && m[2] === 'd' ? +m[1] : 0;
+  if (!m) { var l = o.label.toLowerCase(), j = l.match(/(\d+)\s*(jour|j)/); days = j ? +j[1] : 0; }
+  if (days > 1) return '≈ ' + Math.round(o.price / days) + ' F / jour';
+  if (days === 1 || /24\s*h/.test(o.label)) return 'Toute la journée';
+  return 'Idéal pour un appel';
 }
 function render(list) {
+  ALL = list;
+  /* Filtres par type d'appareil, affichés seulement s'il y en a plusieurs */
+  var cats = [];
+  list.forEach(function (o) { var c = o.category || 'smartphone'; if (cats.indexOf(c) < 0) cats.push(c); });
+  var bar = byId('cats');
+  if (cats.length > 1) {
+    bar.innerHTML = ''; bar.hidden = false;
+    [''].concat(cats).forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button';
+      b.textContent = c ? (CATS[c] ? CATS[c][0] + ' ' + CATS[c][1] : c) : 'Tous';
+      b.className = c === CAT ? 'on' : '';
+      b.onclick = function () { CAT = c; render(ALL); };
+      bar.appendChild(b);
+    });
+  } else { bar.hidden = true; CAT = ''; }
+
   var box = byId('offers'); box.innerHTML = '';
-  list.forEach(function (o) {
+  list.filter(function (o) { return !CAT || (o.category || 'smartphone') === CAT; }).forEach(function (o) {
     var a = document.createElement('a');
     a.className = 'offer' + (o.label === BEST ? ' best' : '') + (o.available ? '' : ' out');
     a.href = buyUrl(o.id);
     a.innerHTML = (o.label === BEST && o.available ? '<span class="badge">⭐ Le plus choisi</span>' : '') +
-      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="cta"></div>';
-    a.querySelector('.lbl').textContent = o.label;
+      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="spec"></div><div class="cta"></div>';
+    var c = CATS[o.category] || null;
+    a.querySelector('.lbl').textContent = (cats.length > 1 && c ? c[0] + ' ' : '') + o.label;
     a.querySelector('.px').innerHTML = fcfa(o.price) + ' <small>F</small>';
     a.querySelector('.per').textContent = perDay(o);
+    if (o.rate_down_k) {
+      var n = o.shared_users || 1;
+      a.querySelector('.spec').textContent = '⚡ ' + String(o.rate_down_k / 1000).replace('.', ',') + ' Mb/s · ' + n + ' appareil' + (n > 1 ? 's' : '');
+    }
     a.querySelector('.cta').textContent = o.available ? 'Acheter' : 'Épuisé';
     box.appendChild(a);
   });
@@ -287,8 +366,7 @@ render(FALLBACK);
     .then(function (d) {
       if (!d || !d.offers) return;
       render(d.offers);
-      if (d.zone && d.zone.name) byId('zname').textContent = d.zone.name;
-      if (d.zone && d.zone.support_phone) setWa(d.zone.support_phone);
+      if (d.zone) { setZone(d.zone.name, d.zone.locality); setPhone(d.zone.support_phone, d.zone.dial_code); }
       var n = d.offers.filter(function (o) { return o.available; }).length;
       byId('live').textContent = n ? 'Réseau en ligne · ' + n + ' forfaits dispo' : 'Réseau en ligne';
     }).catch(function () {});

@@ -35,7 +35,14 @@ fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => 
   d.offers.forEach(o => {
     const b = document.createElement('button');
     b.className = 'offer'; b.disabled = !o.available;
-    const name = document.createElement('span'); name.textContent = o.label + (o.available ? '' : ' (épuisé)');
+    const ICON = { smartphone:'📱', ordinateur:'💻', tv:'📺', famille:'👨‍👩‍👧' };
+    const name = document.createElement('span');
+    name.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + o.label + (o.available ? '' : ' (épuisé)');
+    if (o.rate_down_k) {
+      const det = document.createElement('small'); det.style.cssText = 'display:block;font-weight:400;opacity:.75;font-size:13px';
+      det.textContent = 'Jusqu\'à ' + (o.rate_down_k / 1000).toLocaleString('fr-FR') + ' Mb/s · ' + (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1) > 1 ? 's' : '');
+      name.appendChild(det);
+    }
     const price = document.createElement('b'); price.textContent = fcfa(o.price);
     b.append(name, price);
     b.onclick = () => {

@@ -50,6 +50,12 @@ td.n,th.n{text-align:right}
 #login input{width:100%;padding:12px;margin:10px 0}
 #login button{width:100%;padding:12px}
 .err{color:var(--bad);font-weight:600;margin-top:8px}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;color:var(--muted)}
+.form input,.form select{font-size:15px;color:var(--txt);font-weight:400}
+.formact{display:flex;gap:8px;align-items:center;grid-column:1/-1}
+code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
+#zonesTbl tr[data-z]{cursor:pointer}#zonesTbl tr.cur td{background:var(--c1s)}
 @media (max-width:600px){.kpi .v{font-size:22px}.bar .lab{width:80px}header{position:static}}
 </style></head>
 <body>
@@ -71,11 +77,50 @@ td.n,th.n{text-align:right}
       <select id="days" aria-label="Période">
         <option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option>
       </select>
+      <button class="ghost" id="setBtn">⚙️ Réglages</button>
+      <button class="ghost" id="newBtn">＋ Nouvelle zone</button>
       <button class="ghost" id="csv">Export CSV</button>
       <button class="ghost" id="out">Quitter</button>
     </div>
   </header>
   <main>
+    <div class="card" id="zonesCard" style="margin-bottom:12px" hidden>
+      <h2>Mes zones Wi-Fi</h2>
+      <div class="scroll"><table id="zonesTbl"></table></div>
+    </div>
+
+    <div class="card" id="setCard" style="margin-bottom:12px" hidden>
+      <h2 id="setTitle">Réglages de la zone</h2>
+      <form id="setForm" class="form">
+        <label>Nom affiché sur le portail<input id="fName" maxlength="40" required placeholder="Ex : WAVE WIFI"></label>
+        <label>Localité<input id="fLoc" maxlength="60" placeholder="Ex : Dabou, quartier Mosquée"></label>
+        <label>Nom du réseau Wi-Fi (SSID)<input id="fSsid" maxlength="32" placeholder="Ex : WAVE WIFI"></label>
+        <label>Numéro du service client (appel + WhatsApp)<input id="fPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
+        <label>Débit total de la zone ↓ (Mbit/s)<input id="fTotDown" type="number" min="1" step="1" placeholder="Ex : 90 (≈ 90 % du Starlink)"></label>
+        <label>Débit total de la zone ↑ (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
+        <label id="fCountryL" hidden>Pays<select id="fCountry"><option value="CI">Côte d'Ivoire</option><option value="BJ">Bénin</option>
+          <option value="TG">Togo</option><option value="SN">Sénégal</option><option value="ML">Mali</option><option value="BF">Burkina Faso</option></select></label>
+        <div class="formact"><button id="fSave">Enregistrer</button><button type="button" class="ghost" id="fCancel">Fermer</button>
+          <span id="fMsg" class="muted"></span></div>
+      </form>
+      <p class="muted" style="font-size:13px;margin:6px 0 0">Le nom et le numéro changent tout de suite sur le portail et la page d'achat.
+        Le nom du Wi-Fi est appliqué par le routeur à sa prochaine synchro (2 min) : les téléphones devront se reconnecter au nouveau nom.</p>
+      <div id="install">
+        <h2 style="margin-top:16px">Installer le routeur de cette zone</h2>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" class="ghost" id="dlSync">⬇ Script de synchro (.rsc)</button>
+          <button type="button" class="ghost" id="dlPortal">⬇ Portail login.html</button>
+          <button type="button" class="ghost" id="newTok">🔄 Nouveau jeton routeur</button>
+        </div>
+        <ol class="muted" style="font-size:13px;margin:8px 0 0;padding-left:18px;line-height:1.6">
+          <li>Routeur neuf : importe <b>01-config-hotspot.rsc</b> (guide §4).</li>
+          <li>WinBox → Files : glisse <b>login.html</b> dans le dossier <b>hotspot</b>.</li>
+          <li>Glisse <b>sync-zone.rsc</b> à la racine, puis dans le Terminal :
+            <code>/import file-name=sync-zone.rsc</code> et <code>/file remove [find name="sync-zone.rsc"]</code></li>
+        </ol>
+      </div>
+    </div>
+
     <div id="alerts"></div>
     <div class="grid kpis" id="kpis"></div>
     <div class="card" style="margin-top:12px" id="chart">
@@ -88,10 +133,25 @@ td.n,th.n{text-align:right}
       <div class="card"><h2>Par opérateur</h2><div id="byMethod"></div></div>
     </div>
     <div class="card" style="margin-top:12px">
-      <h2>Forfaits &amp; stock de tickets</h2>
+      <h2>Forfaits, débits &amp; stock de tickets</h2>
       <div class="scroll"><table id="stock"></table></div>
-      <p class="muted" style="font-size:13px;margin:8px 0 0">Le stock se recharge tout seul à chaque synchro du routeur (toutes les 2 min).
-        « En route » = créés par le serveur, pas encore confirmés par le MikroTik.</p>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">Chaque modification est enregistrée dès que tu quittes la case.
+        Débit et appareils sont appliqués par le routeur à sa prochaine synchro (2 min), pour les nouvelles connexions.
+        Le stock se recharge tout seul ; « En route » = pas encore confirmés par le MikroTik.</p>
+      <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--c1)">＋ Ajouter un forfait</summary>
+        <form id="addForm" class="form" style="margin-top:10px">
+          <label>Nom affiché<input id="aLabel" maxlength="30" required placeholder="Ex : Mois ordinateur"></label>
+          <label>Type d'appareil<select id="aCat"></select></label>
+          <label>Durée<span style="display:flex;gap:6px"><input id="aDur" type="number" min="1" max="365" value="1" required style="width:80px">
+            <select id="aUnit"><option value="h">heure(s)</option><option value="d" selected>jour(s)</option></select></span></label>
+          <label>Prix (F CFA)<input id="aPrice" type="number" min="100" step="50" required value="500"></label>
+          <label>Débit ↓ par client (Mbit/s)<input id="aDown" type="number" min="0.1" step="0.5" required value="4"></label>
+          <label>Débit ↑ par client (Mbit/s)<input id="aUp" type="number" min="0.1" step="0.5" required value="1"></label>
+          <label>Appareils en même temps<input id="aDev" type="number" min="1" max="20" required value="1"></label>
+          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">La durée ne pourra plus changer ensuite
+            (les tickets déjà sur le routeur la portent) : pour une autre durée, crée un autre forfait.</span></div>
+        </form>
+      </details>
     </div>
     <div class="card" style="margin-top:12px">
       <h2>Tickets papier (revendeurs) &amp; affiche</h2>
@@ -147,19 +207,100 @@ $('lf').onsubmit = async (e) => {
 };
 $('out').onclick = () => logout();
 
-async function start() {
-  const zones = await api('/zones');
-  if (!zones.length) throw new Error('Aucune zone : lance « npm run zone:create » d\'abord');
-  $('zone').innerHTML = zones.map((z) => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join('');
-  try { const s = localStorage.getItem('zone'); if (zones.some((z) => z.id === s)) $('zone').value = s; } catch (e) {}
-  $('login').hidden = true; $('app').hidden = false;
-  await load();
-  clearInterval(timer); timer = setInterval(load, 60000);
+const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
+const dur = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); if (!m) return u || '';
+  const n = +m[1]; return m[2] === 'h' ? `${n} h` : m[2] === 'w' ? `${n} sem.` : `${n} jour${n > 1 ? 's' : ''}`; };
+let ZONES = [], creating = false;
+
+async function loadZones(keep) {
+  ZONES = await api('/zones');
+  $('zone').innerHTML = ZONES.map((z) => `<option value="${esc(z.id)}">${esc(z.name)}${z.locality ? ' — ' + esc(z.locality) : ''}</option>`).join('');
+  let s = keep; try { s = s || localStorage.getItem('zone'); } catch (e) {}
+  if (ZONES.some((z) => z.id === s)) $('zone').value = s;
+  $('zone').hidden = !ZONES.length;
+  // Vue d'ensemble de toutes les zones (utile dès 2 villages)
+  $('zonesCard').hidden = ZONES.length < 2;
+  $('zonesTbl').innerHTML = `<tr><th>Zone</th><th>Localité</th><th>Routeur</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th></tr>` +
+    ZONES.map((z) => { const m = ago(z.last_sync_at), on = m !== null && m <= 10;
+      return `<tr data-z="${esc(z.id)}" class="${z.id === $('zone').value ? 'cur' : ''}"><td><b>${esc(z.name)}</b></td><td>${esc(z.locality || '—')}</td>
+        <td><span class="dot" style="background:var(--${on ? 'ok' : 'bad'})"></span>${on ? 'En ligne' : m === null ? 'Jamais connecté' : 'Hors ligne'}</td>
+        <td class="n">${F(z.today_gross)}</td><td class="n">${F(z.month_gross)}</td></tr>`; }).join('');
 }
-$('zone').onchange = () => { try { localStorage.setItem('zone', $('zone').value); } catch (e) {} load(); };
+async function start() {
+  await loadZones();
+  $('login').hidden = true; $('app').hidden = false;
+  if (!ZONES.length) { openSettings(true); return; }
+  await load();
+  clearInterval(timer); timer = setInterval(() => { load(); loadZones($('zone').value).catch(() => {}); }, 60000);
+}
+$('zone').onchange = () => { try { localStorage.setItem('zone', $('zone').value); } catch (e) {} if (!$('setCard').hidden) openSettings(false); loadZones($('zone').value); load(); };
+$('zonesTbl').onclick = (e) => { const r = e.target.closest('tr[data-z]'); if (!r) return; $('zone').value = r.dataset.z; $('zone').onchange(); };
+
+// ---------- réglages / nouvelle zone
+function openSettings(isNew) {
+  creating = isNew;
+  const z = isNew ? {} : ZONES.find((x) => x.id === $('zone').value) || {};
+  $('setTitle').textContent = isNew ? 'Nouvelle zone Wi-Fi (un village, un routeur)' : 'Réglages de la zone';
+  $('fName').value = z.name || ''; $('fLoc').value = z.locality || ''; $('fSsid').value = z.ssid || '';
+  $('fPhone').value = z.support_phone || '';
+  $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
+  $('fCountryL').hidden = !isNew; $('install').hidden = isNew; $('fMsg').textContent = '';
+  $('fSave').textContent = isNew ? 'Créer la zone' : 'Enregistrer';
+  $('setCard').hidden = false; $('setCard').scrollIntoView({ behavior:'smooth', block:'start' });
+}
+$('setBtn').onclick = () => $('setCard').hidden ? openSettings(false) : ($('setCard').hidden = true);
+$('newBtn').onclick = () => openSettings(true);
+$('fCancel').onclick = () => { $('setCard').hidden = true; };
+$('setForm').onsubmit = async (e) => {
+  e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
+  const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
+  const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
+                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value) };
+  try {
+    if (creating) {
+      const r = await api('/zones', { method:'POST', body: JSON.stringify({ ...body, country: $('fCountry').value }) });
+      try { localStorage.setItem('zone', r.id); } catch (e) {}
+      await loadZones(r.id); openSettings(false);
+      $('fMsg').textContent = '✅ Zone créée avec 4 forfaits. Installe maintenant son routeur ci-dessous.';
+      clearInterval(timer); timer = setInterval(load, 60000);
+    } else {
+      await api('/zones/' + $('zone').value, { method:'PATCH', body: JSON.stringify(body) });
+      await loadZones($('zone').value); $('fMsg').textContent = '✅ Enregistré';
+    }
+    load();
+  } catch (err) { if (err.message !== '401') $('fMsg').textContent = '⚠️ ' + err.message; }
+  $('fSave').disabled = false;
+};
+async function download(path, name) {
+  try { const blob = await api(path); const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+  catch (err) { if (err.message !== '401') alert(err.message); }
+}
+$('dlSync').onclick = () => download(`/zones/${$('zone').value}/sync.rsc`, 'sync-zone.rsc');
+$('dlPortal').onclick = () => download(`/zones/${$('zone').value}/login.html`, 'login.html');
+$('newTok').onclick = async () => {
+  if (!confirm('Créer un nouveau jeton pour ce routeur ?\nL\'ancien ne marchera plus : il faudra retélécharger et réimporter le script de synchro.')) return;
+  try { await api(`/zones/${$('zone').value}/token`, { method:'POST' }); alert('Nouveau jeton créé. Télécharge le script de synchro et importe-le dans le routeur.'); }
+  catch (err) { if (err.message !== '401') alert(err.message); }
+};
+
+// ---------- nouveau forfait
+$('aCat').innerHTML = Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+$('addForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api('/pricing', { method:'POST', body: JSON.stringify({ zoneId: $('zone').value, label: $('aLabel').value,
+      category: $('aCat').value, duration: parseInt($('aDur').value, 10), unit: $('aUnit').value, price: parseInt($('aPrice').value, 10),
+      rate_down_k: Math.round(parseFloat($('aDown').value) * 1000), rate_up_k: Math.round(parseFloat($('aUp').value) * 1000),
+      shared_users: parseInt($('aDev').value, 10) }) });
+    $('aLabel').value = ''; alert('Forfait créé. Le routeur reçoit son profil et ses tickets à la prochaine synchro (2 min).');
+    load();
+  } catch (err) { if (err.message !== '401') alert(err.message); }
+};
 $('days').onchange = load;
 
 async function load() {
+  if (!$('zone').value) return;
   let d;
   try { d = await api(`/stats?zone=${encodeURIComponent($('zone').value)}&days=${$('days').value}`); }
   catch (e) { if (e.message !== '401') $('alerts').innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; return; }
@@ -193,17 +334,27 @@ async function load() {
   bars('byPricing', d.byPricing.map((r) => [r.label, r.gross, r.tickets]));
   bars('byMethod', d.byMethod.map((r) => [OPS[r.method] || r.method, r.gross, r.tickets]));
 
-  // ---------- stock
-  $('stock').innerHTML = `<tr><th>Forfait</th><th>Profil</th><th class="n">Prix</th><th>Libres</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
+  // ---------- forfaits & stock
+  const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#stock');
+  if (!editing) {   // ne pas effacer une saisie en cours
+  const catSel = (id, v) => `<select data-f="category" data-id="${id}">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const num = (id, f, v, w, step, min) => `<input type="number" data-f="${f}" data-id="${id}" value="${v}" step="${step}" min="${min}" style="width:${w}px;text-align:right">`;
+  const mb = (k) => k ? +(k / 1000).toFixed(2) : '';
+  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Libres</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
     d.stock.map((s) => {
       const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
-      return `<tr><td><b>${esc(s.label)}</b></td><td class="muted">${esc(s.profile)}</td>
-        <td class="n"><input type="number" min="100" step="50" value="${s.price}" style="width:90px;text-align:right" data-price="${s.id}"></td>
+      return `<tr><td><input data-f="label" data-id="${s.id}" value="${esc(s.label)}" maxlength="30" style="width:130px;font-weight:700"><div class="muted" style="font-size:11px">profil ${esc(s.profile)}</div></td>
+        <td>${catSel(s.id, s.category)}</td><td>${esc(dur(s.uptime))}</td>
+        <td class="n">${num(s.id, 'price', s.price, 80, 50, 100)}</td>
+        <td class="n">${num(s.id, 'down', mb(s.rate_down_k), 64, 0.5, 0.1)}</td>
+        <td class="n">${num(s.id, 'up', mb(s.rate_up_k), 64, 0.5, 0.1)}</td>
+        <td class="n">${num(s.id, 'shared_users', s.shared_users || 1, 54, 1, 1)}</td>
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
         <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
         <td><label><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''}> ${s.active ? 'oui' : 'non'}</label></td></tr>`;
     }).join('');
+  }
 
   // ---------- tickets papier
   const keep = $('pPricing').value;
@@ -275,7 +426,14 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   const t = e.target;
   try {
-    if (t.dataset.price) { await api('/pricing/' + t.dataset.price, { method:'PATCH', body: JSON.stringify({ price: parseInt(t.value, 10) }) }); t.style.borderColor = 'var(--ok)'; }
+    if (t.dataset.f && t.dataset.id) {
+      const f = t.dataset.f, v = t.value;
+      const body = f === 'down' ? { rate_down_k: Math.round(parseFloat(v) * 1000) }
+        : f === 'up' ? { rate_up_k: Math.round(parseFloat(v) * 1000) }
+        : f === 'price' || f === 'shared_users' ? { [f]: parseInt(v, 10) } : { [f]: v };
+      await api('/pricing/' + t.dataset.id, { method:'PATCH', body: JSON.stringify(body) });
+      t.style.borderColor = 'var(--ok)'; setTimeout(() => { t.style.borderColor = ''; }, 1500);
+    }
     if (t.dataset.active) { await api('/pricing/' + t.dataset.active, { method:'PATCH', body: JSON.stringify({ active: t.checked }) }); load(); }
   } catch (err) { if (err.message !== '401') { alert(err.message); load(); } }
 });
