@@ -124,15 +124,6 @@
 </head>
 <body>
 
-$(if chap-id)
-<form name="sendin" action="$(link-login-only)" method="post" style="display:none">
-  <input type="hidden" name="username">
-  <input type="hidden" name="password">
-  <input type="hidden" name="dst" value="$(link-orig)">
-  <input type="hidden" name="popup" value="true">
-</form>
-<script src="/md5.js"></script>
-$(endif)
 
 <header class="hero">
   <svg class="wifi" viewBox="0 0 64 64" aria-hidden="true">
@@ -214,7 +205,7 @@ $(endif)
 <script>
 /* ======================= CONFIG =======================
    Rempli automatiquement quand tu télécharges le portail depuis le tableau de bord. */
-var CFG = {"site":"https://wifi-zone-production.up.railway.app","zone":"02a78989-c240-4dd4-b724-b1e30e93dd27","name":"VILLAGE WI-FI","locality":"","phone":"2250700000000","dial":"225"} || { site:'', zone:'', name:'WI-FI ZONE', locality:'', phone:'', dial:'225' };
+var CFG = {"site":"https://wifi-zone-production.up.railway.app","zone":"02a78989-c240-4dd4-b724-b1e30e93dd27","name":"WAVE WIFI","locality":"ASSIEBLENOU","phone":"2250707840431","dial":"225"} || { site:'', zone:'', name:'WI-FI ZONE', locality:'', phone:'', dial:'225' };
 var SITE = CFG.site, ZONE = CFG.zone;
 var BEST = '24 heures';           // forfait mis en avant
 /* Prix affichés si le serveur ne répond pas (mets-les à jour si tu changes tes prix) */
@@ -227,7 +218,6 @@ var FALLBACK = [
 /* ====================================================== */
 
 var MAC = '$(mac-esc)', LOGIN = '$(link-login-only-esc)';
-var CHAP_ID = '$(chap-id)', CHAP_CH = '$(chap-challenge)';
 function byId(i) { return document.getElementById(i); }
 function fcfa(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
 
@@ -247,7 +237,14 @@ function tab(t) {
   else if (raw.indexOf('uptime') >= 0 || raw.indexOf('limit') >= 0) msg = "Ce code a fini son temps. Achète un nouveau forfait.";
   else if (raw.indexOf('session') >= 0) msg = "Ce code est déjà utilisé sur un autre appareil.";
   else if (raw.indexOf('radius') >= 0 || raw.indexOf('timeout') >= 0) msg = "Le réseau est occupé, réessaie dans un instant.";
-  if (msg) byId('errtxt').textContent = msg;
+  if (msg) {
+    byId('errtxt').textContent = msg;
+    // message exact du routeur, en petit : utile au service client pour comprendre le problème
+    var d = document.createElement('div');
+    d.style.cssText = 'font-size:11px;font-weight:400;opacity:.7;margin-top:4px';
+    d.textContent = 'Routeur : ' + e.getAttribute('data-raw');
+    e.appendChild(d);
+  }
   var c = byId('code'); c.className += ' shake';
 })();
 
@@ -270,12 +267,8 @@ function go() {
   if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
   try { localStorage.setItem('dernier_code', code); } catch (e) {}
   byId('go').className = 'btn btn-go busy'; byId('go').disabled = true;
-  if (CHAP_ID) {
-    document.sendin.username.value = code;
-    document.sendin.password.value = hexMD5(CHAP_ID + code + CHAP_CH);
-    document.sendin.submit();
-    return false;
-  }
+  // Connexion simple (http-pap) : le code est le mot de passe. Pas de CHAP : le routeur
+  // traitait parfois la réponse chiffrée comme un mot de passe en clair et refusait le code.
   document.login.username.value = code;
   document.login.password.value = code;
   return true;
