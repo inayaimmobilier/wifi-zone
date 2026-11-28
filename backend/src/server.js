@@ -419,7 +419,10 @@ app.get('/api/router/sync', async (req, res) => {
     // Liste écrite en clair (jamais reconstruite à partir de l'ancienne valeur) : le code reste toujours accepté.
     pre.push(':do { :foreach h in=[/ip hotspot profile find] do={ :local lb [:tostr [/ip hotspot profile get $h login-by]]; :if (([:typeof [:find $lb "http-chap"]] != "nil") || ([:typeof [:find $lb "http-pap"]] = "nil") || ([:typeof [:find $lb "mac-cookie"]] = "nil")) do={ /ip hotspot profile set $h login-by=http-pap,cookie,mac-cookie } } } on-error={ :log warning "sync-tickets : connexion automatique non activee" }');
     if (z.total_up_k > 0 && z.total_down_k > 0)
-      pre.push(`:do { /queue simple set [find name="TOTAL-VILLAGE"] max-limit="${rate(z.total_up_k)}/${rate(z.total_down_k)}" } on-error={}`);
+      // Réécrit seulement si la valeur a changé (le routeur la renvoie en bits/s : 10M -> 10000000)
+      pre.push(`:do { :local q [/queue simple find name="TOTAL-VILLAGE"]; :local m [:tostr [/queue simple get $q max-limit]]; ` +
+        `:if ($m != "${z.total_up_k * 1000}/${z.total_down_k * 1000}" && $m != "${rate(z.total_up_k)}/${rate(z.total_down_k)}") do={ ` +
+        `/queue simple set $q max-limit="${rate(z.total_up_k)}/${rate(z.total_down_k)}" } } on-error={}`);
     const lines = ['# sync ' + new Date().toISOString(), ...pre];
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
