@@ -43,7 +43,9 @@
   .wrap { max-width:440px; margin:-56px auto 0; padding:0 16px 28px; position:relative; z-index:1; }
   .card { background:var(--card); border-radius:20px; padding:18px; box-shadow:0 6px 24px rgba(0,0,0,.08);
           margin-bottom:14px; }
-  .tabs { display:grid; grid-template-columns:1fr 1fr; background:var(--line); border-radius:14px; padding:4px; margin-bottom:16px; }
+  .acc input { width:100%; font-size:18px; padding:14px; border:2px solid var(--line); border-radius:12px; margin-bottom:10px; background:var(--card); color:var(--txt); }
+  .acc input:focus { outline:0; border-color:var(--brand2); }
+  .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; background:var(--line); border-radius:14px; padding:4px; margin-bottom:16px; }
   .tabs button { border:0; background:transparent; color:var(--muted); font-weight:800; font-size:15px; padding:12px 6px;
                  border-radius:11px; cursor:pointer; transition:.2s; }
   .tabs button.on { background:var(--card); color:var(--brand2); box-shadow:0 2px 8px rgba(0,0,0,.08); }
@@ -146,7 +148,8 @@
   </div>
   <div class="card">
     <div class="tabs" role="tablist">
-      <button type="button" id="t-code" class="on" onclick="tab('code')">🎟️ J'ai un code</button>
+      <button type="button" id="t-code" class="on" onclick="tab('code')">🎟️ Code</button>
+      <button type="button" id="t-acc" onclick="tab('acc')">👤 Compte</button>
       <button type="button" id="t-buy" onclick="tab('buy')">🛒 Acheter</button>
     </div>
 
@@ -168,6 +171,23 @@
       <div class="row" style="margin-top:12px">
         <a class="btn btn-soft" id="lnk-found" href="#">🔎 J'ai payé, voir mon code</a>
         <button type="button" class="btn btn-soft" onclick="tab('buy')">💳 Pas de code ?</button>
+      </div>
+    </section>
+
+    <!-- COMPTE CLIENT (identifiant + mot de passe, crédit rechargeable) -->
+    <section id="p-acc" class="pane">
+      <div id="err-acc"></div>
+      <p class="hint">Tu as un compte ? Entre ton identifiant et ton mot de passe. Ton crédit de temps est conservé d'une fois sur l'autre.</p>
+      <form name="loginacc" class="acc" action="$(link-login-only)" method="post" onsubmit="return connexionCompte()">
+        <input type="hidden" name="dst" value="$(link-orig)">
+        <input type="hidden" name="popup" value="true">
+        <input id="acc-user" type="text" name="username" placeholder="Identifiant (ex : 0707840431)" autocomplete="username"
+               autocapitalize="none" autocorrect="off" spellcheck="false" required>
+        <input id="acc-pass" type="password" name="password" placeholder="Mot de passe" autocomplete="current-password" required>
+        <button class="btn btn-go" id="btn-acc" type="submit"><span class="spin"></span><span>Me connecter</span></button>
+      </form>
+      <div class="row" style="margin-top:12px">
+        <a class="btn btn-soft" id="lnk-recharge" href="#">💳 Recharger mon compte</a>
       </div>
     </section>
 
@@ -231,20 +251,38 @@ function byId(i) { return document.getElementById(i); }
 function fcfa(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
 
 function tab(t) {
-  byId('t-code').className = t === 'code' ? 'on' : '';
-  byId('t-buy').className = t === 'buy' ? 'on' : '';
-  byId('p-code').className = 'pane' + (t === 'code' ? ' on' : '');
-  byId('p-buy').className = 'pane' + (t === 'buy' ? ' on' : '');
+  ['code', 'acc', 'buy'].forEach(function (k) {
+    byId('t-' + k).className = t === k ? 'on' : '';
+    byId('p-' + k).className = 'pane' + (t === k ? ' on' : '');
+  });
   if (t === 'code') setTimeout(function () { byId('code').focus(); }, 50);
+  if (t === 'acc') setTimeout(function () { byId(byId('acc-user').value ? 'acc-pass' : 'acc-user').focus(); }, 50);
+}
+/* Connexion avec un compte client : l'identifiant est en minuscules */
+function connexionCompte() {
+  var u = byId('acc-user');
+  u.value = u.value.trim().toLowerCase().replace(/\s+/g, '');
+  try { localStorage.setItem('dernier_mode', 'acc'); localStorage.setItem('dernier_compte', u.value); } catch (e) {}
+  byId('btn-acc').className = 'btn btn-go busy'; byId('btn-acc').disabled = true;
+  return true;
 }
 
 /* Messages d'erreur du routeur traduits */
+var MODE = 'code'; try { MODE = localStorage.getItem('dernier_mode') || 'code'; } catch (e) {}
+try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('acc-user').value = lastAcc; } catch (e) {}
 (function () {
   var e = byId('err'); if (!e) return;
+  var acc = MODE === 'acc';
+  if (acc) { byId('err-acc').appendChild(e); tab('acc'); }   // l'erreur concerne la connexion par compte
   var raw = (e.getAttribute('data-raw') || '').toLowerCase(), msg = '';
-  if (raw.indexOf('invalid') >= 0 || raw.indexOf('password') >= 0) msg = "Code incorrect. Vérifie-le : les codes ne contiennent jamais de O, de I, de L, de 0 ni de 1.";
-  else if (raw.indexOf('uptime') >= 0 || raw.indexOf('limit') >= 0) msg = "Ce code a fini son temps. Achète un nouveau forfait.";
-  else if (raw.indexOf('session') >= 0) msg = "Ce code est déjà utilisé sur un autre appareil.";
+  if (raw.indexOf('invalid') >= 0 || raw.indexOf('password') >= 0) msg = acc
+    ? "Identifiant ou mot de passe incorrect. Vérifie-les ou appelle le service client."
+    : "Code incorrect. Vérifie-le : les codes ne contiennent jamais de O, de I, de L, de 0 ni de 1.";
+  else if (raw.indexOf('uptime') >= 0 || raw.indexOf('limit') >= 0) msg = acc
+    ? "Ton crédit de temps est épuisé : touche « Recharger mon compte »."
+    : "Ce code a fini son temps. Achète un nouveau forfait.";
+  else if (raw.indexOf('disabled') >= 0) msg = "Ce compte est suspendu. Appelle le service client.";
+  else if (raw.indexOf('session') >= 0) msg = acc ? "Ton compte est déjà connecté sur un autre appareil." : "Ce code est déjà utilisé sur un autre appareil.";
   else if (raw.indexOf('radius') >= 0 || raw.indexOf('timeout') >= 0) msg = "Le réseau est occupé, réessaie dans un instant.";
   if (msg) {
     byId('errtxt').textContent = msg;
@@ -254,7 +292,7 @@ function tab(t) {
     d.textContent = 'Routeur : ' + e.getAttribute('data-raw');
     e.appendChild(d);
   }
-  var c = byId('code'); c.className += ' shake';
+  if (!acc) { var c = byId('code'); c.className += ' shake'; }
 })();
 
 /* Saisie du code : majuscules, sans espaces ni tirets */
@@ -276,7 +314,7 @@ function pasteCode() {
 function seConnecter() {
   var code = codeEl.value.trim().toUpperCase();
   if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
-  try { localStorage.setItem('dernier_code', code); } catch (e) {}
+  try { localStorage.setItem('dernier_code', code); localStorage.setItem('dernier_mode', 'code'); } catch (e) {}
   byId('btn-go').className = 'btn btn-go busy'; byId('btn-go').disabled = true;
   // Connexion simple (http-pap) : le code est le mot de passe. Pas de CHAP : le routeur
   // traitait parfois la réponse chiffrée comme un mot de passe en clair et refusait le code.
@@ -290,6 +328,10 @@ function buyUrl(id) {
   return SITE + '/acheter.html?zone=' + ZONE + (id ? '&offer=' + id : '') + '&mac=' + MAC + '&login=' + LOGIN;
 }
 byId('lnk-found').href = SITE + '/retrouver.html?zone=' + ZONE;
+byId('lnk-recharge').onclick = function (e) {   // page d'achat en mode « recharger mon compte »
+  e.preventDefault();
+  location.href = SITE + '/acheter.html?zone=' + ZONE + '&compte=' + encodeURIComponent(byId('acc-user').value.trim().toLowerCase()) + '&mac=' + MAC + '&login=' + LOGIN;
+};
 /* Numéro d'assistance : très visible, appel en 1 geste, WhatsApp à côté */
 function localNum(intl, dial) {
   var d = String(intl || '').replace(/\D/g, '');

@@ -75,6 +75,16 @@ const migrated = (async () => {
     // Première / dernière connexion vue pour chaque code
     'alter table tickets add column if not exists first_used_at timestamptz',
     'alter table tickets add column if not exists last_used_at timestamptz',
+    // Comptes clients rechargeables (comme Cybercafé Pro) : identifiant + mot de passe gardés,
+    // crédit de temps en secondes (credit_s acheté, used_s consommé d'après le routeur)
+    `create table if not exists accounts (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
+       login text not null, password text not null, name text, phone text, profile text,
+       credit_s bigint not null default 0, used_s bigint not null default 0,
+       disabled boolean not null default false, sync_pending boolean not null default true, sync_batch uuid,
+       last_seen_at timestamptz, created_at timestamptz not null default now(), unique (zone_id, login))`,
+    'create index if not exists accounts_pending on accounts(zone_id) where sync_pending',
+    'alter table payments add column if not exists account_id integer references accounts(id) on delete set null',
     // Un code suspendu n'est jamais vendu en ligne
     `create or replace function assign_ticket(p_payment uuid, p_method text)
      returns text language plpgsql as $$
@@ -101,6 +111,16 @@ const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M, 512 -> 512k
 const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
+// Comptes : identifiant en minuscules/chiffres (jamais confondu avec un code en MAJUSCULES), mot de passe simple
+const LOGIN_RE = /^[a-z0-9._-]{3,20}$/;
+const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
+// Fin de session (temps écoulé, code pris par un autre appareil, suspension...) : le routeur décroche le
+// téléphone du Wi-Fi une seconde. Il se reconnecte tout seul, Android/iPhone revérifient l'accès à internet
+// et le portail captif s'ouvre automatiquement pour racheter un forfait ou entrer un code.
+const ON_LOGOUT = ':do { /interface wifi registration-table remove [find mac-address=$"mac-address"] } on-error={}; ' +
+  ':do { /interface wireless registration-table remove [find mac-address=$"mac-address"] } on-error={}';
+const ON_LOGOUT_RSC = ON_LOGOUT.replace(/[\\"$]/g, (c) => '\\' + c);   // échappé pour une chaîne RouterOS
+const durSec = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); return m ? Number(m[1]) * { h: 3600, d: 86400, w: 604800 }[m[2]] : 0; };
 
 const app = express();
 app.set('trust proxy', 1);
@@ -127,11 +147,32 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Appelée par la notification CinetPay ET par la page ticket (filet de sécurité).
 // On ne croit JAMAIS la notification seule : on redemande le statut à CinetPay.
 // Le montant est fixé par NOTRE serveur à la création : il ne vient jamais du navigateur.
+// Recharge de compte : la durée du forfait s'AJOUTE au crédit du compte (idempotent : une seule fois par paiement)
+async function creditPayment(paymentId, method) {
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [p] } = await c.query(
+      `update payments set status='success', method=$2, completed_at=now()
+        where id=$1 and status='pending' and account_id is not null returning account_id, pricing_id`, [paymentId, method]);
+    if (p) {
+      const { rows: [pr] } = await c.query('select profile, uptime from pricings where id=$1', [p.pricing_id]);
+      await c.query('update accounts set credit_s=credit_s+$2, profile=$3, sync_pending=true, sync_batch=null where id=$1',
+        [p.account_id, durSec(pr.uptime), pr.profile]);
+    }
+    await c.query('commit');
+    return Boolean(p);
+  } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
+  finally { c.release(); }
+}
+
 async function finalize(paymentId) {
   const { rows: [p] } = await db.query('select * from payments where id=$1', [paymentId]);
   if (!p || p.status !== 'pending' || !p.ref) return;
   const st = await cinetpay.getStatus(p.ref);
-  if (st.state === 'success') {
+  if (st.state === 'success' && p.account_id) {
+    await creditPayment(paymentId, st.method);
+  } else if (st.state === 'success') {
     await db.query('select assign_ticket($1,$2)', [paymentId, st.method]);
   } else if (st.state === 'failed') {
     await db.query("update payments set status='failed', completed_at=now() where id=$1 and status='pending'", [paymentId]);
@@ -207,18 +248,27 @@ app.post('/api/pay', payLimiter, async (req, res) => {
     const tel = normalizePhone(phone, z.dial_code);
     if (!tel) return res.status(400).json({ error: 'Numéro de téléphone invalide' });
 
-    // Ne JAMAIS faire payer s'il n'y a plus de ticket
-    const { rows: [s] } = await db.query(
-      "select count(*)::int n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
-    if (s.n < 1) return res.status(409).json({ error: 'Forfait momentanément épuisé, réessayez dans 2 minutes' });
+    // Recharge d'un compte client : pas besoin de stock de codes
+    let account = null;
+    if (req.body.account) {
+      const login = String(req.body.account).trim().toLowerCase();
+      ({ rows: [account] } = await db.query('select id, login from accounts where zone_id=$1 and login=$2', [z.id, login]));
+      if (!account) return res.status(404).json({ error: 'Compte introuvable : vérifie ton identifiant' });
+    } else {
+      // Ne JAMAIS faire payer s'il n'y a plus de ticket
+      const { rows: [s] } = await db.query(
+        "select count(*)::int n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
+      if (s.n < 1) return res.status(409).json({ error: 'Forfait momentanément épuisé, réessayez dans 2 minutes' });
+    }
 
     // Adresse de connexion du hotspot transmise par login.html (http://login.wifi/login)
     const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '') ? login : null;
     // Référence courte et imprévisible (CinetPay : 30 caractères max) — sert aussi de clé à la page ticket
     const ref = 'WZ' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const { rows: [pay] } = await db.query(
-      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url)
-       values($1,$2,$3,$4,$5,$6,$7) returning id`, [z.id, p.id, p.label, p.price, tel, ref, loginUrl]);
+      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id)
+       values($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
+      [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null]);
 
     const back = `${PUBLIC_URL}/ticket.html?r=${ref}`;
     const cp = await cinetpay.initPayment({
@@ -252,9 +302,11 @@ app.get('/api/payment/:key', async (req, res) => {
       await finalize(p.id).catch((e) => console.error('finalize', e.message));
       ({ rows: [p] } = await db.query('select * from payments where id=$1', [p.id]));
     }
-    let code = null;
+    let code = null, account = null;
     if (p.ticket_id) ({ rows: [{ code }] } = await db.query('select code from tickets where id=$1', [p.ticket_id]));
-    res.json({ status: p.status, label: p.pricing_label, amount: p.amount, code, login: p.login_url });
+    if (p.account_id) ({ rows: [account] } = await db.query(
+      'select login, greatest(credit_s-used_s,0)::int as remaining_s from accounts where id=$1', [p.account_id]));
+    res.json({ status: p.status, label: p.pricing_label, amount: p.amount, code, login: p.login_url, account });
   } catch { res.status(400).json({ error: 'Paiement invalide' }); }
 });
 
@@ -316,6 +368,11 @@ app.get('/api/router/sync', async (req, res) => {
       update tickets set flag_batch=$2
        where id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
       returning code, disabled`, [z.id, batch]);
+    // Comptes clients créés, rechargés, suspendus ou modifiés : à (re)écrire sur le routeur
+    const { rows: accts } = await client.query(`
+      update accounts set sync_batch=$2
+       where id in (select id from accounts where zone_id=$1 and sync_pending order by id limit 200)
+      returning id, login, password, profile, credit_s, disabled`, [z.id, batch]);
     await client.query('commit');
 
     // Débit, appareils et reconnexion automatique de chaque forfait, réglés dans le tableau de bord.
@@ -329,7 +386,8 @@ app.get('/api/router/sync', async (req, res) => {
       const days = /^(\d+)d$/.exec(p.uptime);
       const cookie = days && Number(days[1]) > 30 ? `${days[1]}d` : '30d';
       const g = (f) => `[/ip hotspot user profile get $p ${f}]`;
-      const want = [`add-mac-cookie=yes`, `mac-cookie-timeout=${cookie}`], diff = [`${g('add-mac-cookie')} != true`, `${g('mac-cookie-timeout')} != [:totime "${cookie}"]`];
+      const want = [`add-mac-cookie=yes`, `mac-cookie-timeout=${cookie}`, `on-logout="${ON_LOGOUT_RSC}"`],
+        diff = [`${g('add-mac-cookie')} != true`, `${g('mac-cookie-timeout')} != [:totime "${cookie}"]`, `${g('on-logout')} != "${ON_LOGOUT_RSC}"`];
       if (p.rate_up_k > 0 && p.rate_down_k > 0) {
         const rl = `${rate(p.rate_up_k)}/${rate(p.rate_down_k)}`;
         want.push(`rate-limit="${rl}"`); diff.push(`${g('rate-limit')} != "${rl}"`);
@@ -354,11 +412,24 @@ app.get('/api/router/sync', async (req, res) => {
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; /ip hotspot active remove [find user="${f.code}"]; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
-    if (list.length || flags.length) {
+    // Comptes : créer ou mettre à jour (mot de passe, débit, crédit total). Le compteur "uptime" du routeur
+    // n'est jamais remis à zéro : crédit restant = crédit total acheté - temps déjà consommé.
+    const defProfile = profs.find((p) => PROFILE_RE.test(p.profile))?.profile;
+    for (const a of accts) {
+      const prof = a.profile || defProfile;
+      if (!LOGIN_RE.test(a.login) || !PASS_RE.test(a.password) || !PROFILE_RE.test(prof || '')) continue;
+      const off = a.disabled || Number(a.credit_s) <= 0;   // sans crédit : bloqué (limit-uptime=0 voudrait dire illimité)
+      const set = `password="${a.password}" profile="${prof}" limit-uptime=${Math.max(1, Number(a.credit_s))}s comment="acct:${a.id}" disabled=${off ? 'yes' : 'no'}`;
+      lines.push(`:do { :local u [/ip hotspot user find name="${a.login}"]; :if ([:len $u]=0) do={ /ip hotspot user add server=all name="${a.login}" ${set} } else={ /ip hotspot user set $u ${set} }` +
+        (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
+        ` } on-error={ :log warning "sync-tickets : compte ${a.login} non mis a jour" }`);
+    }
+    if (list.length || flags.length || accts.length) {
       const ack = `${PUBLIC_URL}/api/router/ack?zone=${z.id}&token=${z.router_token}&batch=${batch}`;
       lines.push(`/tool fetch url="${ack}" mode=https check-certificate=yes output=none`);
       if (list.length) lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
       if (flags.length) lines.push(`:log info "sync-tickets : ${flags.length} code(s) suspendu(s) ou reactive(s)"`);
+      if (accts.length) lines.push(`:log info "sync-tickets : ${accts.length} compte(s) client mis a jour"`);
     }
     // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
     const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
@@ -372,6 +443,8 @@ app.get('/api/router/sync', async (req, res) => {
       ` :do { :set tl ${ag('session-time-left')} } on-error={};` +
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
       ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl) } };` +
+      // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
+      ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' +
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
       ' http-header-field="Content-Type: text/plain" http-data=$d output=none }' +
       ' on-error={ :log warning "sync-tickets : rapport en direct impossible" }');
@@ -396,6 +469,8 @@ app.get('/api/router/ack', async (req, res) => {
     [z.id, req.query.batch]).catch(() => ({ rowCount: 0 }));
   // Suspensions appliquées (sauf si le gérant a encore changé d'avis entre-temps : flag_batch remis à null)
   await db.query('update tickets set flag_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
+    [z.id, req.query.batch]).catch(() => {});
+  await db.query('update accounts set sync_pending=false where zone_id=$1 and sync_batch=$2 and sync_pending',
     [z.id, req.query.batch]).catch(() => {});
   res.type('text/plain').send(`# ${rowCount} ok\n`);
 });
@@ -436,11 +511,14 @@ const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n)
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [];
+    const kv = {}, sessions = [], used = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
-      if (k === 's') {
+      if (k === 'a') {                                   // compte client : identifiant ; temps consommé
+        const [login, up] = v.split(';');
+        if (LOGIN_RE.test(login || '') && used.length < 2000) used.push([login, durS(up) || 0]);
+      } else if (k === 's') {
         const [user, ip, mac, up, bin, bout, left] = v.split(';');
         if (sessions.length < 150) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17),
           up: durS(up), dl: int(bout), ul: int(bin), left: durS(left) });   // bytes-out = ce que le client télécharge
@@ -468,7 +546,11 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       const codes = sessions.map((s) => s.user);
       await db.query('update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code = any($2)', [z.id, codes]);
       await countPaperSales(z.id);   // un ticket papier qui se connecte = une vente (espèces chez le revendeur)
+      await db.query('update accounts set last_seen_at=now() where zone_id=$1 and login = any($2)', [z.id, codes]);
     }
+    if (used.length) await db.query(`
+      update accounts a set used_s=x.u from unnest($2::text[], $3::bigint[]) as x(l, u)
+       where a.zone_id=$1 and a.login=x.l`, [z.id, used.map((x) => x[0]), used.map((x) => x[1])]);
     // Redémarrage détecté (coupure de courant ?) : le compteur "en marche depuis" est reparti de zéro
     if (prev?.uptime_s && uptime !== null && uptime + 120 < prev.uptime_s) {
       await raise(z, 'reboot', 'warn', `Le routeur a redémarré (en marche depuis ${Math.round(uptime / 60)} min). Coupure de courant ?`, true);
@@ -725,7 +807,7 @@ app.get('/api/admin/stats', async (req, res) => {
           where zone_id=$1 and status='paid_no_stock' order by created_at`),
       q(`select count(*)::int as n from payments
           where zone_id=$1 and status='pending' and created_at between now()-interval '1 day' and now()-interval '10 minutes'`),
-      q(`select case when method='PAPIER' then 'papier' when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as channel,
+      q(`select case when account_id is not null then 'compte' when method='PAPIER' then 'papier' when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as channel,
                 count(*)::int as tickets, sum(amount)::int as gross
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),
@@ -756,6 +838,10 @@ app.get('/api/admin/live', async (req, res) => {
       `select t.code, p.label from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)`,
       [zone, sessions.map((s) => s.user)]) : { rows: [] };
     const label = Object.fromEntries(codes.map((c) => [c.code, c.label]));
+    if (sessions.length) {   // clients connectés avec un compte : on affiche leur nom
+      const { rows: acc } = await db.query('select login, name from accounts where zone_id=$1 and login = any($2)', [zone, sessions.map((s) => s.user)]);
+      acc.forEach((a) => { label[a.login] = '👤 Compte' + (a.name ? ' · ' + a.name : ''); });
+    }
     const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
     res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
       sessions: sessions.map((s) => ({ ...s, label: label[s.user] || null })),
@@ -796,6 +882,103 @@ app.post('/api/admin/sell', async (req, res) => {
     }
     res.json({ code: r.code, label: p.label, price: p.price });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ---------------------------------------------------------------- COMPTES CLIENTS (rechargeables)
+const newPin = () => String(crypto.randomInt(1000, 10000));   // mot de passe à 4 chiffres, facile à donner au téléphone
+async function accountOr404(req, res) {
+  const { rows: [a] } = await db.query('select * from accounts where id=$1 and zone_id=$2', [req.params.id, req.body?.zone || req.query.zone])
+    .catch(() => ({ rows: [] }));
+  if (!a) res.status(404).json({ error: 'Compte inconnu dans cette zone' });
+  return a;
+}
+// Recharge par le gérant (espèces / Mobile Money reçu) : paiement enregistré + crédit ajouté
+async function adminRecharge(zoneId, accountId, pricingId, method, phone) {
+  if (!['ESPECES', 'MOMO_DIRECT'].includes(method)) throw new Error('Mode de paiement inconnu');
+  const { rows: [p] } = await db.query('select * from pricings where id=$1 and zone_id=$2', [pricingId, zoneId]);
+  if (!p) throw new Error('Forfait inconnu');
+  const { rows: [pay] } = await db.query(
+    `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,account_id) values($1,$2,$3,$4,$5,$6) returning id`,
+    [zoneId, p.id, 'Recharge ' + p.label, p.price, phone || '', accountId]);
+  await creditPayment(pay.id, method);
+  return p;
+}
+
+app.get('/api/admin/accounts', async (req, res) => {
+  try {
+    const zone = req.query.zone, q = String(req.query.q || '').trim().toLowerCase().slice(0, 40);
+    const { rows } = await db.query(`
+      select a.id, a.login, a.password, a.name, a.phone, a.profile, a.disabled, a.sync_pending, a.last_seen_at, a.created_at,
+             a.credit_s::bigint::float8 as credit_s, a.used_s::bigint::float8 as used_s,
+             greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
+             (select p.label from pricings p where p.zone_id=a.zone_id and p.profile=a.profile limit 1) as plan,
+             (select coalesce(sum(amount),0) from payments y where y.account_id=a.id and y.status='success')::int as spent
+        from accounts a
+       where a.zone_id=$1 and ($2 = '' or lower(a.login) like '%'||$2||'%' or lower(coalesce(a.name,'')) like '%'||$2||'%'
+                               or coalesce(a.phone,'') like '%'||regexp_replace($2,'\\D','','g')||'%' and length(regexp_replace($2,'\\D','','g')) >= 4)
+       order by a.last_seen_at desc nulls last, a.created_at desc limit 500`, [zone, q]);
+    const { rows: [st] } = await db.query(
+      "select sessions from router_status where zone_id=$1 and reported_at > now() - interval '10 minutes'", [zone]);
+    const online = new Set((st?.sessions || []).map((s) => s.user));
+    res.json(rows.map((r) => ({ ...r, online: online.has(r.login) })));
+  } catch (e) { console.error('admin/accounts', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+
+app.post('/api/admin/accounts', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (name.length < 2) throw new Error('Nom du client : 2 caractères minimum');
+    const phone = String(b.phone || '').replace(/\D/g, '') ? normalizePhone(b.phone, z.dial_code) : '';
+    if (phone === null) throw new Error('Numéro du client invalide');
+    // Identifiant : celui choisi, sinon le numéro local du client (ex. 0707840431)
+    const login = String(b.login || '').trim().toLowerCase() || (phone ? phone.slice(z.dial_code.length) : '');
+    if (!LOGIN_RE.test(login)) throw new Error('Identifiant : 3 à 20 caractères (minuscules, chiffres, . _ -)');
+    const password = String(b.password || '').trim() || newPin();
+    if (!PASS_RE.test(password)) throw new Error('Mot de passe : 4 à 20 lettres ou chiffres');
+    const { rows: [clash] } = await db.query('select 1 from tickets where zone_id=$1 and code=$2', [z.id, login]);
+    if (clash) throw new Error('Cet identifiant existe déjà comme code de ticket');
+    const { rows: [a] } = await db.query(
+      `insert into accounts(zone_id,login,password,name,phone) values($1,$2,$3,$4,$5)
+       on conflict (zone_id, login) do nothing returning id`, [z.id, login, password, name, phone || null]);
+    if (!a) throw new Error('Cet identifiant est déjà utilisé dans cette zone');
+    let plan = null;
+    if (b.pricingId) plan = await adminRecharge(z.id, a.id, b.pricingId, b.method, phone);
+    res.json({ id: a.id, login, password, plan: plan?.label || null });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.patch('/api/admin/accounts/:id', async (req, res) => {
+  try {
+    const a = await accountOr404(req, res); if (!a) return;
+    const b = req.body, set = {};
+    if (b.name !== undefined) { set.name = String(b.name).trim().slice(0, 60); if (set.name.length < 2) throw new Error('Nom : 2 caractères minimum'); }
+    if (b.password !== undefined) { set.password = String(b.password).trim() || newPin(); if (!PASS_RE.test(set.password)) throw new Error('Mot de passe : 4 à 20 lettres ou chiffres'); }
+    if (b.disabled !== undefined) set.disabled = Boolean(b.disabled);
+    const keys = Object.keys(set);
+    if (!keys.length) return res.json({ ok: true });
+    await db.query(`update accounts set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')}, sync_pending=true, sync_batch=null where id=$1`,
+      [a.id, ...keys.map((k) => set[k])]);
+    res.json({ ok: true, password: set.password });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/admin/accounts/:id/recharge', async (req, res) => {
+  try {
+    const a = await accountOr404(req, res); if (!a) return;
+    const p = await adminRecharge(a.zone_id, a.id, req.body.pricingId, req.body.method, a.phone);
+    const { rows: [n] } = await db.query('select greatest(credit_s-used_s,0)::float8 as remaining_s from accounts where id=$1', [a.id]);
+    res.json({ plan: p.label, remaining_s: n.remaining_s });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/api/admin/accounts/:id/history', async (req, res) => {
+  const a = await accountOr404(req, res); if (!a) return;
+  const { rows } = await db.query(`select completed_at, pricing_label as label, amount, method, status from payments
+     where account_id=$1 and status='success' order by completed_at desc limit 100`, [a.id]);
+  res.json(rows);
 });
 
 // Re-tenter l'attribution d'un ticket à un client payé sans stock (quand le stock est revenu)

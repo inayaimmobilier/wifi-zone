@@ -19,6 +19,13 @@ async function poll() {
   tries++;
   try {
     const d = await (await fetch('/api/payment/' + encodeURIComponent(pid))).json();
+    if (d.account && d.status === 'success') {   // recharge de compte client
+      const h = Math.floor(d.account.remaining_s / 3600), m = Math.floor(d.account.remaining_s % 3600 / 60);
+      const left = h >= 24 ? Math.floor(h / 24) + ' j ' + (h % 24) + ' h' : h + ' h ' + String(m).padStart(2, '0');
+      return show('<p>✅ ' + d.label.replace(/[<>&]/g, '') + ' — paiement reçu</p>' +
+        '<p>Compte <b>' + d.account.login.replace(/[<>&]/g, '') + '</b> rechargé.<br><span class="muted">Crédit disponible : ' + left + '</span></p>' +
+        '<p class="muted">Le routeur prend la recharge en compte dans 2 minutes maximum. Retourne sur la page Wi-Fi, onglet « Compte », et connecte-toi avec ton identifiant et ton mot de passe.</p>');
+    }
     if (d.code) {
       const code = d.code.replace(/[^A-Z0-9]/g, '');
       login = login || d.login;

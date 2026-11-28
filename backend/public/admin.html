@@ -207,6 +207,35 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </div>
     </section>
 
+    <!-- ===================== COMPTES CLIENTS ===================== -->
+    <section class="page" id="p-accounts">
+      <div class="pagehead"><h2>Comptes clients rechargeables</h2></div>
+      <div class="card"><h3>＋ Nouveau compte</h3>
+        <form id="accForm" class="form">
+          <label>Nom du client<input id="kName" maxlength="60" required placeholder="Ex : Mohamed Koné"></label>
+          <label>Téléphone<input id="kPhone" inputmode="tel" placeholder="Ex : 07 07 84 04 31"></label>
+          <label>Identifiant de connexion<input id="kLogin" maxlength="20" placeholder="Vide = son numéro (0707840431)" autocapitalize="none"></label>
+          <label>Mot de passe<input id="kPass" maxlength="20" placeholder="Vide = 4 chiffres au hasard" autocapitalize="none"></label>
+          <label>Première recharge<select id="kPlan"></select></label>
+          <label>Paiement reçu<select id="kMethod"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu sur mon numéro</option></select></label>
+          <div class="formact"><button id="kGo">Créer le compte</button>
+            <span class="muted" style="font-size:13px">Le compte est créé sur le routeur de cette zone à la prochaine synchro (2 min).</span></div>
+        </form>
+        <div id="accRes" hidden style="margin-top:14px;padding:14px;border-radius:12px;background:var(--okbg)"></div>
+      </div>
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+          <input id="kq" type="search" placeholder="🔎 Nom, identifiant ou numéro" style="flex:1;min-width:220px">
+          <span class="muted" id="kInfo" style="font-size:13px"></span>
+        </div>
+        <div class="scroll"><table id="accTbl"></table></div>
+        <p class="note">Chaque recharge <b>ajoute</b> la durée du forfait au crédit du compte et applique le débit de ce forfait.
+          Le temps n'est décompté que lorsque le client est connecté. Le client se connecte avec son identifiant et son mot de passe
+          dans l'onglet « Compte » du portail, et peut aussi recharger en ligne depuis la page d'achat.</p>
+      </div>
+      <div class="card" id="accHist" hidden><h3 id="accHistT">Historique</h3><div class="scroll"><table id="accHistTbl"></table></div></div>
+    </section>
+
     <!-- ===================== VENTES ===================== -->
     <section class="page" id="p-sales">
       <div class="pagehead"><h2>Ventes</h2>
@@ -323,12 +352,12 @@ const OPS = { OM_CI:'Orange Money', MTN_CI:'MTN MoMo', MOOV_CI:'Moov Money', WAV
   freemoney_sn:'Free Money', orange_ml:'Orange Money', moov_ml:'Moov Money', orange_bf:'Orange Money',
   moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé',
   PAPIER:'🎫 Ticket papier', ESPECES:'💵 Espèces', MOMO_DIRECT:'📲 Mobile Money direct' };
-const CHANNELS = { en_ligne:'🌐 En ligne (CinetPay)', papier:'🎫 Tickets papier (revendeurs)', direct:'🤝 Vente directe (appel, WhatsApp)' };
+const CHANNELS = { en_ligne:'🌐 En ligne (CinetPay)', papier:'🎫 Tickets papier (revendeurs)', direct:'🤝 Vente directe (appel, WhatsApp)', compte:'👤 Recharges de comptes' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
 const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
-  ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['sales','💰','Ventes'],
+  ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['sales','💰','Ventes'],
   ['plans','📦','Forfaits'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
@@ -420,9 +449,10 @@ function selectZone(id) {
   if (!id || id === ZID) return;
   ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
   $('zone').value = id; $('zoneM').value = id;
-  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo']
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes']
     .forEach((x) => { $(x).innerHTML = ''; });
-  $('svg').innerHTML = ''; $('cq').value = ''; cFilter = 'all'; cRows = [];
+  $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
+  $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true;
   $('cPricing').innerHTML = ''; $('pPricing').innerHTML = '';
   if (creating) { creating = false; }
   renderContext(); loadPage();
@@ -447,13 +477,14 @@ async function loadPage(auto) {
   if (!ZID || creating) return;
   const zid = ZID;
   try {
-    const need = { home:['stats','live'], live:['live'], codes:['stats','codes','lots'], sales:['stats'], plans:['stats'],
+    const need = { home:['stats','live'], live:['live'], codes:['stats','codes','lots'], accounts:['stats'], sales:['stats'], plans:['stats'],
                    alerts:['live'], settings:['live'], zones:[] }[PAGE] || [];
     if (need.includes('stats')) { const d = await api(`/stats?zone=${encodeURIComponent(zid)}&days=${$('days').value}`); if (zid !== ZID) return; STATS = d; }
     if (need.includes('live')) { const d = await api('/live?zone=' + encodeURIComponent(zid)); if (zid !== ZID) return; LIVE = d; }
     if (PAGE === 'home') renderHome();
     if (PAGE === 'live') renderLive();
     if (PAGE === 'sales') renderSales();
+    if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
     if (PAGE === 'settings') renderSettings();
@@ -632,6 +663,94 @@ $('pMake').onclick = async () => {
   } catch (err) { oops(err); }
   $('pMake').disabled = false;
 };
+
+// ---------------------------------------------------------------- comptes clients
+let ACC = [], kTimer;
+const planOpts = (withNone) => (withNone ? '<option value="">— aucune pour l\'instant —</option>' : '') +
+  (STATS?.stock || []).filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.label)} — ${F(s.price)} (${esc(dur(s.uptime))})</option>`).join('');
+function fillPlanSelects() {
+  if (!STATS) return;
+  const keep = $('kPlan').value; $('kPlan').innerHTML = planOpts(true);
+  if ([...$('kPlan').options].some((o) => o.value === keep)) $('kPlan').value = keep;
+}
+async function loadAccounts() {
+  const zid = ZID;
+  const rows = await api(`/accounts?zone=${encodeURIComponent(zid)}&q=${encodeURIComponent($('kq').value)}`);
+  if (zid !== ZID) return;
+  ACC = rows;
+  $('kInfo').textContent = `${rows.length} compte(s)`;
+  const state = (a) => a.disabled ? '<span class="chip bad">Suspendu</span>'
+    : a.online ? '<span class="chip ok">🟢 Connecté</span>'
+    : a.remaining_s <= 0 ? '<span class="chip warn">Sans crédit</span>' : '<span class="chip grey">Actif</span>';
+  $('accTbl').innerHTML = rows.length ? `<tr><th>Client</th><th>Identifiant</th><th>Mot de passe</th><th class="n">Crédit restant</th><th class="n">Consommé</th><th>Débit</th><th>État</th><th>Dernière connexion</th><th class="n">Total payé</th><th>Recharger</th><th></th></tr>` +
+    rows.map((a) => `<tr><td><b>${esc(a.name || '—')}</b><div class="muted" style="font-size:12px">${esc(a.phone || '')}</div></td>
+      <td><span class="code" style="font-size:14px">${esc(a.login)}</span></td>
+      <td><span class="code" style="font-size:14px">${esc(a.password)}</span></td>
+      <td class="n"><b>${dhm(a.remaining_s)}</b></td><td class="n muted">${dhm(a.used_s)}</td>
+      <td>${esc(a.plan || '—')}</td>
+      <td>${state(a)}${a.sync_pending ? ' <span class="chip pending" title="Pas encore appliqué par le routeur">⏳</span>' : ''}</td>
+      <td class="muted">${dt(a.last_seen_at)}</td><td class="n">${F(a.spent)}</td>
+      <td style="white-space:nowrap"><select data-kplan="${a.id}" style="max-width:150px">${planOpts(false)}</select>
+        <select data-kmeth="${a.id}"><option value="ESPECES">💵</option><option value="MOMO_DIRECT">📲</option></select>
+        <button class="small" type="button" data-krech="${a.id}">＋</button></td>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-kdis="${a.id}" data-v="${a.disabled ? 0 : 1}">${a.disabled ? 'Réactiver' : 'Suspendre'}</button>
+        <button class="small ghost" type="button" data-kpw="${a.id}">🔑</button>
+        <button class="small ghost" type="button" data-khist="${a.id}">📜</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun compte client dans cette zone.</td></tr>';
+}
+$('kq').oninput = () => { clearTimeout(kTimer); kTimer = setTimeout(() => loadAccounts().catch(() => {}), 350); };
+$('accForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const zid = ZID, z = ZONES.find((x) => x.id === zid);
+  $('kGo').disabled = true;
+  try {
+    const r = await api('/accounts', { method:'POST', body: JSON.stringify({ zoneId: zid, name: $('kName').value, phone: $('kPhone').value,
+      login: $('kLogin').value, password: $('kPass').value, pricingId: $('kPlan').value ? parseInt($('kPlan').value, 10) : null, method: $('kMethod').value }) });
+    const msg = `Votre compte Wi-Fi ${z?.name || ''} : identifiant ${r.login}, mot de passe ${r.password}. Sur la page Wi-Fi, touchez « Compte » puis entrez-les.`;
+    const phone = $('kPhone').value.replace(/\D/g, ''), dial = z?.dial_code || '225';
+    const intl = phone ? (phone.startsWith(dial) ? phone : dial + phone) : '';
+    $('accRes').hidden = false;
+    $('accRes').innerHTML = `<div class="muted" style="font-size:13px">Compte créé${r.plan ? ' et rechargé : ' + esc(r.plan) : ' (sans crédit : recharge-le ci-dessous)'}</div>
+      <div style="margin:8px 0;font-size:18px">Identifiant <span class="code">${esc(r.login)}</span> · Mot de passe <span class="code">${esc(r.password)}</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="kCopy">📋 Copier le message</button>
+      ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>` : ''}</div>`;
+    $('kCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('kCopy').textContent = '✅ Copié'; });
+    ['kName','kPhone','kLogin','kPass'].forEach((x) => { $(x).value = ''; });
+    loadAccounts();
+  } catch (err) { oops(err); }
+  $('kGo').disabled = false;
+};
+$('accTbl').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.krech || b.dataset.kdis || b.dataset.kpw || b.dataset.khist; if (!id) return;
+  const a = ACC.find((x) => String(x.id) === id); if (!a) return;
+  try {
+    if (b.dataset.krech) {
+      const sel = document.querySelector(`[data-kplan="${id}"]`), meth = document.querySelector(`[data-kmeth="${id}"]`);
+      if (!confirm(`Recharger le compte ${a.login} (${a.name || ''}) avec « ${sel.selectedOptions[0]?.textContent} » ?\nPaiement : ${meth.value === 'ESPECES' ? 'espèces' : 'Mobile Money reçu'}`)) return;
+      b.disabled = true;
+      const r = await api(`/accounts/${id}/recharge`, { method:'POST', body: JSON.stringify({ zone: ZID, pricingId: parseInt(sel.value, 10), method: meth.value }) });
+      alert(`Compte ${a.login} rechargé : ${r.plan}.\nCrédit restant : ${dhm(r.remaining_s)}.\nLe routeur l'applique à la prochaine synchro (2 min).`);
+    } else if (b.dataset.kdis) {
+      const dis = b.dataset.v === '1';
+      if (dis && !confirm(`Suspendre le compte ${a.login} ? Le client sera déconnecté dans 2 min. Son crédit est conservé.`)) return;
+      await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, disabled: dis }) });
+    } else if (b.dataset.kpw) {
+      const pw = prompt(`Nouveau mot de passe pour ${a.login} (4 à 20 lettres ou chiffres).\nLaisse vide pour 4 chiffres au hasard :`, '');
+      if (pw === null) return;
+      const r = await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
+      alert(`Nouveau mot de passe de ${a.login} : ${r.password}\nActif sur le routeur dans 2 min.`);
+    } else if (b.dataset.khist) {
+      const h = await api(`/accounts/${id}/history?zone=${encodeURIComponent(ZID)}`);
+      $('accHist').hidden = false; $('accHistT').textContent = `Historique des recharges — ${a.name || a.login}`;
+      $('accHistTbl').innerHTML = h.length ? `<tr><th>Date</th><th>Recharge</th><th class="n">Montant</th><th>Paiement</th></tr>` +
+        h.map((x) => `<tr><td>${dt(x.completed_at)}</td><td>${esc(x.label)}</td><td class="n">${F(x.amount)}</td><td>${esc(OPS[x.method] || x.method || '—')}</td></tr>`).join('')
+        : '<tr><td class="empty">Aucune recharge.</td></tr>';
+      $('accHist').scrollIntoView({ behavior:'smooth' }); return;
+    }
+    loadAccounts();
+  } catch (err) { oops(err); b.disabled = false; }
+});
 
 // ---------------------------------------------------------------- ventes
 function renderSales() {
