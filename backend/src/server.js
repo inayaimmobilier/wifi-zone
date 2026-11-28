@@ -46,6 +46,24 @@ const migrated = (async () => {
        rate_down_k = case profile when '1H' then 3000 when '24H' then 4000 when '7J' then 5000 else 6000 end,
        shared_users = case profile when '30J' then 2 else 1 end
      where rate_down_k is null`,
+    // Suivi en direct : dernier rapport du routeur (clients connectés, CPU, mémoire...)
+    `create table if not exists router_status (
+       zone_id uuid primary key references zones(id) on delete cascade,
+       reported_at timestamptz not null default now(),
+       active integer not null default 0, users integer, uptime_s bigint, cpu integer,
+       free_mem bigint, total_mem bigint, version text, board text,
+       sessions jsonb not null default '[]'::jsonb)`,
+    // Historique du nombre de connectés (un point toutes les 2 min, gardé 30 jours)
+    `create table if not exists router_samples (
+       zone_id uuid not null references zones(id) on delete cascade,
+       at timestamptz not null default now(), active integer not null)`,
+    'create index if not exists router_samples_zone_at on router_samples(zone_id, at)',
+    // Alertes : une seule alerte ouverte par zone et par sujet
+    `create table if not exists alerts (
+       id bigserial primary key, zone_id uuid references zones(id) on delete cascade,
+       kind text not null, level text not null default 'bad', message text not null,
+       created_at timestamptz not null default now(), resolved_at timestamptz, sent text)`,
+    'create unique index if not exists alerts_open_uniq on alerts(zone_id, kind) where resolved_at is null',
   ]) await db.query(sql);
 })().catch((e) => console.error('migration', e.message));
 const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
@@ -288,6 +306,20 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(`/tool fetch url="${ack}" mode=https check-certificate=yes output=none`);
       lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
     }
+    // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
+    const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
+    const ag = (f) => `[/ip hotspot active get $a ${f}]`;
+    lines.push(':do { :local d ("v=1\\nuptime=" . [/system resource get uptime] . "\\ncpu=" . [/system resource get cpu-load]' +
+      ' . "\\nfree=" . [/system resource get free-memory] . "\\ntotal=" . [/system resource get total-memory]' +
+      ' . "\\nversion=" . [/system resource get version] . "\\nboard=" . [/system resource get board-name]' +
+      ' . "\\nusers=" . [/ip hotspot user print count-only]); :local n 0;' +
+      ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 150) do={ :local tl "";' +
+      ` :do { :set tl ${ag('session-time-left')} } on-error={};` +
+      ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
+      ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl) } };` +
+      ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
+      ' http-header-field="Content-Type: text/plain" http-data=$d output=none }' +
+      ' on-error={ :log warning "sync-tickets : rapport en direct impossible" }');
     // Nom du Wi-Fi choisi dans le tableau de bord : appliqué seulement s'il a changé
     if (z.ssid && SSID_RE.test(z.ssid)) {
       lines.push(`:do { :foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } } } on-error={}`);
@@ -310,6 +342,135 @@ app.get('/api/router/ack', async (req, res) => {
   res.type('text/plain').send(`# ${rowCount} ok\n`);
 });
 
+// ---------------------------------------------------------------- SUIVI EN DIRECT
+// Durée RouterOS -> secondes : "1w2d03:04:05", "03:04:05" ou "3h4m5s"
+function durS(v) {
+  const s = String(v || '');
+  let t = 0;
+  for (const [re, k] of [[/(\d+)w/, 604800], [/(\d+)d/, 86400]]) { const m = re.exec(s); if (m) t += m[1] * k; }
+  const hms = /(\d+):(\d+):(\d+)/.exec(s);
+  if (hms) return t + hms[1] * 3600 + hms[2] * 60 + +hms[3];
+  for (const [re, k] of [[/(\d+)h/, 3600], [/(\d+)m(?!s)/, 60], [/(\d+)s/, 1]]) { const m = re.exec(s); if (m) t += m[1] * k; }
+  return s ? t : null;
+}
+const int = (v) => (/^\d{1,15}$/.test(String(v || '').trim()) ? Number(v) : null);
+const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n);
+
+// Le routeur envoie son état toutes les 2 minutes (texte "clé=valeur", une ligne "s=" par client)
+app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  try {
+    const kv = {}, sessions = [];
+    for (const line of String(req.body || '').split(/\r?\n/)) {
+      const i = line.indexOf('='); if (i < 1) continue;
+      const k = line.slice(0, i), v = line.slice(i + 1);
+      if (k === 's') {
+        const [user, ip, mac, up, bin, bout, left] = v.split(';');
+        if (sessions.length < 150) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17),
+          up: durS(up), dl: int(bout), ul: int(bin), left: durS(left) });   // bytes-out = ce que le client télécharge
+      } else kv[k] = v;
+    }
+    const active = int(kv.active) ?? sessions.length;
+    const uptime = durS(kv.uptime);
+    const { rows: [prev] } = await db.query('select uptime_s from router_status where zone_id=$1', [z.id]);
+    await db.query(`
+      insert into router_status(zone_id,reported_at,active,users,uptime_s,cpu,free_mem,total_mem,version,board,sessions)
+      values($1,now(),$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      on conflict (zone_id) do update set reported_at=now(), active=$2, users=$3, uptime_s=$4, cpu=$5,
+        free_mem=$6, total_mem=$7, version=$8, board=$9, sessions=$10`,
+      [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
+       txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions)]);
+    await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
+    // Redémarrage détecté (coupure de courant ?) : le compteur "en marche depuis" est reparti de zéro
+    if (prev?.uptime_s && uptime !== null && uptime + 120 < prev.uptime_s) {
+      await raise(z, 'reboot', 'warn', `Le routeur a redémarré (en marche depuis ${Math.round(uptime / 60)} min). Coupure de courant ?`, true);
+    }
+    res.type('text/plain').send('# ok\n');
+  } catch (e) { console.error('report', e.message); res.status(400).send('# erreur\n'); }
+});
+
+// ---------------------------------------------------------------- ALERTES (WhatsApp / Telegram)
+// WhatsApp via CallMeBot (gratuit) : ALERT_WHATSAPP=225XXXXXXXXXX et CALLMEBOT_APIKEY=...
+// Telegram : TELEGRAM_BOT_TOKEN=... et TELEGRAM_CHAT_ID=...
+const channels = () => ({
+  whatsapp: Boolean(process.env.ALERT_WHATSAPP && process.env.CALLMEBOT_APIKEY),
+  telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+});
+async function notify(text) {
+  const c = channels(), jobs = [];
+  if (c.whatsapp) {
+    const phone = '+' + process.env.ALERT_WHATSAPP.replace(/\D/g, '');
+    jobs.push(['WhatsApp', fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phone)}` +
+      `&text=${encodeURIComponent(text)}&apikey=${encodeURIComponent(process.env.CALLMEBOT_APIKEY.trim())}`,
+      { signal: AbortSignal.timeout(20000) })]);
+  }
+  if (c.telegram) {
+    jobs.push(['Telegram', fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN.trim()}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID.trim(), text }) })]);
+  }
+  const out = await Promise.allSettled(jobs.map(([, p]) => p.then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); })));
+  const sent = [], errors = [];
+  out.forEach((r, i) => (r.status === 'fulfilled' ? sent : errors).push(jobs[i][0] + (r.status === 'rejected' ? ' : ' + r.reason.message : '')));
+  if (errors.length) console.error('alerte non envoyée', errors.join(', '));
+  return { sent, errors };
+}
+
+// Ouvre une alerte (une seule à la fois par sujet) et prévient le gérant
+async function raise(z, kind, level, message, oneShot = false) {
+  const { rows: [a] } = await db.query(`
+    insert into alerts(zone_id,kind,level,message,resolved_at) values($1,$2,$3,$4,${oneShot ? 'now()' : 'null'})
+    on conflict (zone_id, kind) where resolved_at is null do nothing returning id`, [z.id, kind, level, message]);
+  if (!a) return;
+  const r = await notify(`${level === 'bad' ? '🔴' : '🟠'} ${z.name} : ${message}`);
+  await db.query('update alerts set sent=$2 where id=$1', [a.id, r.sent.join(', ') || null]);
+}
+// Ferme l'alerte ; message optionnel pour annoncer le retour à la normale
+async function clear(z, kind, message) {
+  const { rowCount } = await db.query(
+    'update alerts set resolved_at=now() where zone_id=$1 and kind=$2 and resolved_at is null', [z.id, kind]);
+  if (rowCount && message) await notify(`🟢 ${z.name} : ${message}`);
+}
+
+const OFFLINE_MIN = Number(process.env.ALERT_OFFLINE_MIN || 10);
+const LOW_STOCK = Number(process.env.ALERT_LOW_STOCK || 5);
+async function monitor() {
+  const { rows: zones } = await db.query(
+    'select id, name, last_sync_at, extract(epoch from now()-last_sync_at)::int as idle from zones');
+  for (const z of zones) {
+    if (!z.last_sync_at) continue;                         // routeur pas encore installé
+    const off = z.idle > OFFLINE_MIN * 60;
+    if (off) await raise(z, 'offline', 'bad', `routeur hors ligne depuis ${Math.round(z.idle / 60)} min (courant, Starlink ou internet ?). Les ventes continuent tant qu'il reste du stock.`);
+    else await clear(z, 'offline', 'routeur de nouveau en ligne.');
+    const { rows: stock } = await db.query(`
+      select p.id, p.label, count(t.id) filter (where t.status='free' and t.channel='online')::int as free
+        from pricings p left join tickets t on t.pricing_id=p.id
+       where p.zone_id=$1 and p.active group by p.id`, [z.id]);
+    for (const s of stock) {
+      if (s.free < LOW_STOCK) await raise(z, 'stock:' + s.id, s.free === 0 ? 'bad' : 'warn',
+        s.free === 0 ? `forfait « ${s.label} » épuisé : plus aucun ticket à vendre.` : `stock bas pour « ${s.label} » : ${s.free} ticket(s).`);
+      else if (s.free >= LOW_STOCK * 2) await clear(z, 'stock:' + s.id);
+    }
+    const { rows: [n] } = await db.query(
+      "select count(*)::int as n from payments where zone_id=$1 and status='paid_no_stock'", [z.id]);
+    if (n.n) await raise(z, 'paid_no_stock', 'bad', `${n.n} client(s) ont payé sans recevoir de ticket : ouvre le tableau de bord pour leur en attribuer un.`);
+    else await clear(z, 'paid_no_stock');
+  }
+  // Ménage : historique gardé 30 jours, alertes fermées 90 jours
+  await db.query("delete from router_samples where at < now() - interval '30 days'");
+  await db.query("delete from alerts where resolved_at < now() - interval '90 days'");
+}
+let monitoring = false;
+function startMonitor() {
+  const run = () => {
+    if (monitoring) return;
+    monitoring = true;
+    monitor().catch((e) => console.error('surveillance', e.message)).finally(() => { monitoring = false; });
+  };
+  setTimeout(run, Number(process.env.ALERT_FIRST_RUN_S || 180) * 1000);   // laisse 3 min aux routeurs pour se manifester après un redémarrage du serveur
+  setInterval(run, 60_000);
+}
+
 // ============================================================ TABLEAU DE BORD GÉRANT
 // Page : https://mazone.com/admin.html  —  mot de passe = ADMIN_PASSWORD (fichier .env / Render)
 const FEE = Number(process.env.COMMISSION_PERCENT || 3) / 100;  // commission CinetPay de ton contrat
@@ -330,8 +491,10 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at::date = now()::date),0)::int as today_gross,
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
-                and p.completed_at > now()-interval '30 days'),0)::int as month_gross
-    from zones z order by z.created_at`);
+                and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
+      rs.active, rs.reported_at,
+      (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
+    from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
 });
 
@@ -477,6 +640,41 @@ app.get('/api/admin/stats', async (req, res) => {
   } catch (e) { console.error('admin/stats', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 
+// Suivi en direct d'une zone : état du routeur, clients connectés, courbe 24 h, alertes
+app.get('/api/admin/live', async (req, res) => {
+  try {
+    const zone = req.query.zone;
+    const [{ rows: [st] }, { rows: hours }, { rows: [peak] }, { rows: alerts }] = await Promise.all([
+      db.query(`select *, extract(epoch from now()-reported_at)::int as age from router_status where zone_id=$1`, [zone]),
+      db.query(`select to_char(h,'HH24') as h, coalesce(max(s.active),0)::int as max
+                  from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
+                  left join router_samples s on s.zone_id=$1 and s.at >= h and s.at < h + interval '1 hour'
+                 group by h order by h`, [zone]),
+      db.query(`select coalesce(max(active),0)::int as today from router_samples where zone_id=$1 and at::date = now()::date`, [zone]),
+      db.query(`select id, kind, level, message, created_at, resolved_at, sent from alerts
+                 where zone_id=$1 order by resolved_at is null desc, created_at desc limit 30`, [zone]),
+    ]);
+    // Forfait de chaque client connecté (retrouvé grâce à son code de ticket)
+    const sessions = st?.sessions || [];
+    const { rows: codes } = sessions.length ? await db.query(
+      `select t.code, p.label from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)`,
+      [zone, sessions.map((s) => s.user)]) : { rows: [] };
+    const label = Object.fromEntries(codes.map((c) => [c.code, c.label]));
+    const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
+    res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
+      sessions: sessions.map((s) => ({ ...s, label: label[s.user] || null })),
+      hours, peak_today: peak.today, alerts, channels: channels(), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK });
+  } catch (e) { console.error('admin/live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+
+// Envoie un message d'essai sur WhatsApp / Telegram
+app.post('/api/admin/alerts/test', async (_, res) => {
+  const c = channels();
+  if (!c.whatsapp && !c.telegram) return res.status(400).json({ error: 'Aucun canal configuré : ajoute les variables WhatsApp ou Telegram dans Railway.' });
+  const r = await notify('✅ Test : les alertes de ta plateforme Wi-Fi arrivent bien ici.');
+  r.sent.length ? res.json(r) : res.status(502).json({ error: 'Envoi impossible : ' + r.errors.join(', ') });
+});
+
 // Re-tenter l'attribution d'un ticket à un client payé sans stock (quand le stock est revenu)
 app.post('/api/admin/resolve/:id', async (req, res) => {
   try {
@@ -611,4 +809,9 @@ app.get('/api/admin/export.csv', async (req, res) => {
      .send('﻿' + lines.join('\r\n'));
 });
 
-migrated.then(() => app.listen(PORT, () => console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`)));
+migrated.then(() => app.listen(PORT, () => {
+  console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`);
+  const c = channels();
+  console.log(`Alertes : WhatsApp ${c.whatsapp ? 'activé' : 'non configuré'}, Telegram ${c.telegram ? 'activé' : 'non configuré'}`);
+  startMonitor();
+}));

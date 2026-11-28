@@ -55,6 +55,15 @@ td.n,th.n{text-align:right}
 .form input,.form select{font-size:15px;color:var(--txt);font-weight:400}
 .formact{display:flex;gap:8px;align-items:center;grid-column:1/-1}
 code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
+.minis{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.mini{background:var(--bg);border-radius:10px;padding:10px 12px}
+.mini .v{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+.mini .s{color:var(--muted);font-size:12px}
+.hbars{display:flex;align-items:flex-end;gap:3px;height:90px}
+.hbars div{flex:1;background:var(--c1);border-radius:3px 3px 0 0;min-height:2px;position:relative}
+.hbars div:hover{opacity:.75}
+.hlab{display:flex;gap:3px;font-size:10px;color:var(--muted);margin-top:3px}.hlab span{flex:1;text-align:center}
+.chip.bad{background:#fde8e8;color:var(--bad)}.chip.warn{background:#fff4dc;color:var(--warn)}.chip.ok{background:#dcf3e5;color:var(--ok)}
 #zonesTbl tr[data-z]{cursor:pointer}#zonesTbl tr.cur td{background:var(--c1s)}
 @media (max-width:600px){.kpi .v{font-size:22px}.bar .lab{width:80px}header{position:static}}
 </style></head>
@@ -123,6 +132,20 @@ code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div id="alerts"></div>
     <div class="grid kpis" id="kpis"></div>
+    <div class="card" style="margin-top:12px" id="live">
+      <h2 style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span>En direct <span id="liveDot" class="dot" style="margin-left:4px"></span><span id="liveAge" class="muted" style="text-transform:none;font-weight:400"></span></span>
+      </h2>
+      <div class="grid minis" id="liveKpis"></div>
+      <div id="liveChart" style="margin-top:12px"></div>
+      <h2 style="margin-top:14px">Clients connectés</h2>
+      <div class="scroll"><table id="sessions"></table></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Alertes WhatsApp / Telegram</h2>
+      <div id="chan"></div>
+      <div class="scroll" style="margin-top:10px"><table id="alertLog"></table></div>
+    </div>
     <div class="card" style="margin-top:12px" id="chart">
       <h2>Ventes par jour (F CFA)</h2>
       <div class="tip" id="tip">Touchez une barre pour le détail</div>
@@ -220,10 +243,12 @@ async function loadZones(keep) {
   $('zone').hidden = !ZONES.length;
   // Vue d'ensemble de toutes les zones (utile dès 2 villages)
   $('zonesCard').hidden = ZONES.length < 2;
-  $('zonesTbl').innerHTML = `<tr><th>Zone</th><th>Localité</th><th>Routeur</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th></tr>` +
+  $('zonesTbl').innerHTML = `<tr><th>Zone</th><th>Localité</th><th>Routeur</th><th class="n">Connectés</th><th>Alertes</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th></tr>` +
     ZONES.map((z) => { const m = ago(z.last_sync_at), on = m !== null && m <= 10;
       return `<tr data-z="${esc(z.id)}" class="${z.id === $('zone').value ? 'cur' : ''}"><td><b>${esc(z.name)}</b></td><td>${esc(z.locality || '—')}</td>
         <td><span class="dot" style="background:var(--${on ? 'ok' : 'bad'})"></span>${on ? 'En ligne' : m === null ? 'Jamais connecté' : 'Hors ligne'}</td>
+        <td class="n">${on && z.active != null ? z.active : '—'}</td>
+        <td>${z.open_alerts ? `<span class="chip bad">${z.open_alerts}</span>` : '<span class="chip ok">0</span>'}</td>
         <td class="n">${F(z.today_gross)}</td><td class="n">${F(z.month_gross)}</td></tr>`; }).join('');
 }
 async function start() {
@@ -331,6 +356,7 @@ async function load() {
   ].map(([t, v, s]) => `<div class="card kpi"><h2>${t}</h2><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
 
   chart(d.daily);
+  live().catch((e) => { if (e.message !== '401') $('liveKpis').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
   bars('byPricing', d.byPricing.map((r) => [r.label, r.gross, r.tickets]));
   bars('byMethod', d.byMethod.map((r) => [OPS[r.method] || r.method, r.gross, r.tickets]));
 
@@ -378,6 +404,62 @@ async function load() {
       <td><b>${esc(p.code || '')}</b></td></tr>`).join('')
       : '<tr><td colspan="7" class="muted">Aucun paiement pour l\'instant.</td></tr>');
 }
+
+// ---------- en direct
+const bytes = (n) => n == null ? '—' : n < 1e6 ? Math.round(n / 1e3) + ' Ko' : n < 1e9 ? (n / 1e6).toFixed(1).replace('.', ',') + ' Mo' : (n / 1e9).toFixed(2).replace('.', ',') + ' Go';
+const dhm = (s) => { if (s == null) return '—'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d} j ${h} h` : h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`; };
+const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket' };
+async function live() {
+  const d = await api('/live?zone=' + encodeURIComponent($('zone').value));
+  const s = d.status, fresh = s && s.age <= d.offline_min * 60;
+  $('liveDot').style.background = `var(--${fresh ? 'ok' : 'bad'})`;
+  $('liveAge').textContent = s ? ` · rapport ${s.age < 90 ? 'à l\'instant' : 'il y a ' + dhm(s.age)}` : '';
+  if (!s) {
+    $('liveKpis').innerHTML = '<p class="muted" style="margin:0">Pas encore de rapport du routeur. Il arrive tout seul à la prochaine synchro (2 min) après la mise à jour du serveur.</p>';
+    $('liveChart').innerHTML = ''; $('sessions').innerHTML = '';
+  } else {
+    const memPct = s.total_mem ? Math.round((1 - s.free_mem / s.total_mem) * 100) : null;
+    $('liveKpis').innerHTML = [
+      ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`],
+      ['Tickets sur le routeur', s.users ?? '—', 'comptes hotspot'],
+      ['Routeur en marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
+      ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? '⚠️ très chargé' : 'charge actuelle'],
+      ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
+    ].map(([t, v, x]) => `<div class="mini"><div class="s">${t}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
+    const max = Math.max(1, ...d.hours.map((h) => h.max));
+    $('liveChart').innerHTML = `<div class="s muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>
+      <div class="hbars">${d.hours.map((h) => `<div style="height:${h.max / max * 100}%" title="${h.h} h : ${h.max} connecté(s)"></div>`).join('')}</div>
+      <div class="hlab">${d.hours.map((h, i) => `<span>${i % 3 === 0 ? h.h + 'h' : ''}</span>`).join('')}</div>`;
+    const list = fresh ? d.sessions : [];
+    $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th></tr>` +
+      list.sort((a, b) => (b.dl || 0) - (a.dl || 0)).map((c) => `<tr><td><b>${esc(c.user)}</b></td><td>${esc(c.label || '—')}</td>
+        <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
+        <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td></tr>`).join('')
+      : `<tr><td class="muted">${fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
+  }
+  // canaux d'alerte + historique
+  const c = d.channels;
+  $('chan').innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <span class="chip ${c.whatsapp ? 'ok' : 'warn'}">WhatsApp : ${c.whatsapp ? 'activé' : 'non configuré'}</span>
+      <span class="chip ${c.telegram ? 'ok' : 'warn'}">Telegram : ${c.telegram ? 'activé' : 'non configuré'}</span>
+      ${c.whatsapp || c.telegram ? '<button class="small ghost" id="testAlert" type="button">Envoyer un message test</button>' : ''}</div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">Tu es prévenu quand un routeur est hors ligne depuis ${d.offline_min} min, quand il redémarre,
+      quand un forfait passe sous ${d.low_stock} tickets, et quand un client a payé sans recevoir de ticket. Une seule alerte par problème, puis un message quand c'est réglé.</p>`;
+  $('alertLog').innerHTML = d.alerts.length ? `<tr><th>Date</th><th>Sujet</th><th>Message</th><th>État</th><th>Envoyée par</th></tr>` +
+    d.alerts.map((a) => `<tr><td>${dt(a.created_at)}</td><td>${esc(KIND[a.kind] || (a.kind.startsWith('stock') ? 'Stock' : a.kind))}</td>
+      <td style="white-space:normal;min-width:220px">${esc(a.message)}</td>
+      <td>${a.resolved_at ? (a.kind === 'reboot' ? '<span class="chip warn">info</span>' : `<span class="chip ok">réglée ${dt(a.resolved_at)}</span>`) : `<span class="chip ${esc(a.level)}">en cours</span>`}</td>
+      <td class="muted">${esc(a.sent || '—')}</td></tr>`).join('')
+    : '<tr><td class="muted">Aucune alerte pour cette zone. 👍</td></tr>';
+}
+document.addEventListener('click', async (e) => {
+  if (e.target.id !== 'testAlert') return;
+  e.target.disabled = true;
+  try { const r = await api('/alerts/test', { method:'POST' }); alert('Message envoyé sur : ' + r.sent.join(', ')); }
+  catch (err) { if (err.message !== '401') alert(err.message); }
+  e.target.disabled = false;
+});
 
 function bars(id, rows) {
   const max = Math.max(1, ...rows.map((r) => r[1]));
