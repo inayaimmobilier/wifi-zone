@@ -114,7 +114,7 @@ set winbox address=10.10.0.0/22
 
 # ---------- 12. HOTSPOT (portail captif) ----------
 /ip hotspot profile add name=hsprof-village hotspot-address=10.10.0.1 dns-name=$DNSNAME \
-    html-directory=hotspot login-by=http-chap,http-pap,cookie http-cookie-lifetime=1d \
+    html-directory=hotspot login-by=http-chap,http-pap,cookie,mac-cookie http-cookie-lifetime=1d \
     use-radius=no
 /ip hotspot add name=hotspot1 interface=HOTSPOT address-pool=pool-clients \
     profile=hsprof-village addresses-per-mac=2 idle-timeout=5m disabled=no

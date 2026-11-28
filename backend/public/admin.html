@@ -188,6 +188,22 @@ code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
         ils ne sont jamais vendus en ligne. Imprime, découpe, confie-les aux revendeurs.</p>
       <div class="scroll"><table id="lots"></table></div>
     </div>
+    <div class="card" style="margin-top:12px" id="codesCard">
+      <h2>Codes de connexion</h2>
+      <div id="cTabs" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center">
+        <input id="cq" type="search" placeholder="Code, lot ou numéro du client" style="flex:1;min-width:200px">
+        <select id="cPricing" aria-label="Forfait"></select>
+        <button class="ghost small" id="cSusp" type="button">⛔ Suspendre la sélection</button>
+        <button class="ghost small" id="cReact" type="button">✅ Réactiver la sélection</button>
+        <button class="ghost small" id="cPrint" type="button">🖨 Imprimer la liste</button>
+      </div>
+      <div class="scroll"><table id="codes"></table></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button>
+        <span class="muted" id="cInfo" style="font-size:13px"></span></div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">Un code suspendu ne peut plus se connecter : le routeur le bloque à sa prochaine synchro (2 min)
+        et coupe la connexion en cours. Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait.</p>
+    </div>
     <div class="card" style="margin-top:12px">
       <h2>Derniers paiements</h2>
       <div class="scroll"><table id="recent"></table></div>
@@ -386,6 +402,11 @@ async function load() {
   const keep = $('pPricing').value;
   $('pPricing').innerHTML = d.stock.map((s) => `<option value="${s.id}">${esc(s.label)} — ${F(s.price)}</option>`).join('');
   if (keep) $('pPricing').value = keep;
+  const keepC = $('cPricing').value;
+  $('cPricing').innerHTML = '<option value="">Tous les forfaits</option>' + d.stock.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join('');
+  $('cPricing').value = keepC;
+  // liste des codes : pas de rafraîchissement pendant une sélection ou une recherche en cours
+  if (!checked().length && document.activeElement !== $('cq')) loadCodes().catch(() => {});
   $('aff').href = 'affiche.html?zone=' + encodeURIComponent($('zone').value);
   const lots = await api('/paper?zone=' + encodeURIComponent($('zone').value)).catch(() => []);
   $('lots').innerHTML = lots.length ? `<tr><th>Créé le</th><th>Lot</th><th>Forfait</th><th class="n">Tickets</th><th class="n">Valeur</th><th>Routeur</th><th></th></tr>` +
@@ -404,6 +425,66 @@ async function load() {
       <td><b>${esc(p.code || '')}</b></td></tr>`).join('')
       : '<tr><td colspan="7" class="muted">Aucun paiement pour l\'instant.</td></tr>');
 }
+
+// ---------- codes de connexion
+const CF = [['all','Tous'],['available','Disponibles en ligne'],['sold','Vendus'],['paper','Papier'],['waiting','En route'],['disabled','Suspendus']];
+let cFilter = 'all', cRows = [], cOffset = 0, cTimer;
+async function loadCodes(more) {
+  if (!$('zone').value) return;
+  if (!more) cOffset = 0;
+  const qs = new URLSearchParams({ zone: $('zone').value, filter: cFilter, q: $('cq').value, pricing: $('cPricing').value, offset: cOffset, limit: 100 });
+  const d = await api('/tickets?' + qs);
+  cRows = more ? cRows.concat(d.rows) : d.rows; cOffset = cRows.length;
+  const c = d.count;
+  $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="small ${k === cFilter ? '' : 'ghost'}" data-cf="${k}">${l} · ${k === 'all' ? c.total : c[k]}</button>`).join('');
+  const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? '⏳ suspension en cours' : 'Suspendu'}</span>`
+    : r.flag_pending ? '<span class="chip pending">⏳ réactivation en cours</span>'
+    : r.status === 'sold' ? '<span class="chip success">Vendu</span>'
+    : r.status === 'free' ? `<span class="chip ok">${r.channel === 'paper' ? 'Prêt (papier)' : 'Disponible'}</span>`
+    : '<span class="chip pending">En route vers le routeur</span>';
+  $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code</th><th>Forfait</th><th>Origine</th><th>État</th><th>Client</th><th>Date</th><th></th></tr>` +
+    cRows.map((r) => `<tr><td><input type="checkbox" data-cid="${r.id}"></td>
+      <td><b style="font-family:ui-monospace,Consolas,monospace;font-size:16px;letter-spacing:.06em">${esc(r.code)}</b>${r.online ? ' <span title="Connecté en ce moment">🟢</span>' : ''}</td>
+      <td>${esc(r.label)} <span class="muted">· ${F(r.price)}</span></td>
+      <td class="muted">${r.channel === 'paper' ? 'Papier · ' + esc(r.lot || '') : 'Vente en ligne'}</td>
+      <td>${state(r)}</td><td>${esc(r.phone || '—')}</td>
+      <td class="muted">${dt(r.sold_at || r.created_at)}${r.sold_at ? '' : ' (créé)'}</td>
+      <td><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled ? 0 : 1}">${r.disabled ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
+    : '<tr><td class="muted">Aucun code ne correspond.</td></tr>';
+  $('cMore').hidden = cRows.length >= c.matching;
+  $('cInfo').textContent = `${cRows.length} affiché(s) sur ${c.matching}`;
+}
+async function setDisabled(ids, disabled) {
+  if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
+  if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro (2 min).`)) return;
+  try { const r = await api('/tickets/disable', { method:'POST', body: JSON.stringify({ zone: $('zone').value, ids, disabled }) });
+    $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'} — appliqué par le routeur dans 2 min.`; await loadCodes(); }
+  catch (err) { if (err.message !== '401') alert(err.message); }
+}
+const checked = () => [...document.querySelectorAll('input[data-cid]:checked')].map((x) => +x.dataset.cid);
+$('cSusp').onclick = () => setDisabled(checked(), true);
+$('cReact').onclick = () => setDisabled(checked(), false);
+$('cMore').onclick = () => loadCodes(true).catch(() => {});
+$('cq').oninput = () => { clearTimeout(cTimer); cTimer = setTimeout(() => loadCodes().catch(() => {}), 350); };
+$('cPricing').onchange = () => loadCodes().catch(() => {});
+$('codesCard').addEventListener('click', (e) => {
+  const f = e.target.closest('[data-cf]'); if (f) { cFilter = f.dataset.cf; loadCodes().catch(() => {}); return; }
+  const t = e.target.closest('[data-ctoggle]'); if (t) setDisabled([+t.dataset.ctoggle], t.dataset.dis === '1');
+  if (e.target.id === 'cAll') document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = e.target.checked; });
+});
+$('cPrint').onclick = () => {
+  if (!cRows.length) return;
+  const w = window.open('', '_blank'); if (!w) return alert('Autorise les fenêtres pour imprimer.');
+  const zn = ZONES.find((z) => z.id === $('zone').value)?.name || '';
+  w.document.write(`<!DOCTYPE html><meta charset="utf-8"><title>Codes ${esc(zn)}</title>
+    <style>body{font-family:system-ui,Arial;font-size:12px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 6px;text-align:left}
+    td.c{font-family:Consolas,monospace;font-size:15px;font-weight:700;letter-spacing:.08em}</style>
+    <h2>${esc(zn)} — codes (${esc(CF.find((x) => x[0] === cFilter)[1])}) — ${new Date().toLocaleString('fr-FR')}</h2>
+    <table><tr><th>Code</th><th>Forfait</th><th>Prix</th><th>Origine</th><th>État</th><th>Client</th></tr>
+    ${cRows.map((r) => `<tr><td class="c">${esc(r.code)}</td><td>${esc(r.label)}</td><td>${F(r.price)}</td><td>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'En ligne'}</td>
+      <td>${r.disabled ? 'Suspendu' : r.status === 'sold' ? 'Vendu' : r.status === 'free' ? 'Disponible' : 'En route'}</td><td>${esc(r.phone || '')}</td></tr>`).join('')}</table>`);
+  w.document.close(); w.focus(); w.print();
+};
 
 // ---------- en direct
 const bytes = (n) => n == null ? '—' : n < 1e6 ? Math.round(n / 1e3) + ' Ko' : n < 1e9 ? (n / 1e6).toFixed(1).replace('.', ',') + ' Mo' : (n / 1e9).toFixed(2).replace('.', ',') + ' Go';

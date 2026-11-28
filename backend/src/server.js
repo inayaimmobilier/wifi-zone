@@ -64,6 +64,30 @@ const migrated = (async () => {
        kind text not null, level text not null default 'bad', message text not null,
        created_at timestamptz not null default now(), resolved_at timestamptz, sent text)`,
     'create unique index if not exists alerts_open_uniq on alerts(zone_id, kind) where resolved_at is null',
+    // Codes suspendus : appliqué par le routeur à la synchro, confirmé par l'accusé de réception
+    'alter table tickets add column if not exists disabled boolean not null default false',
+    'alter table tickets add column if not exists flag_pending boolean not null default false',
+    'alter table tickets add column if not exists flag_batch uuid',
+    'create index if not exists tickets_flag_idx on tickets(zone_id) where flag_pending',
+    // Un code suspendu n'est jamais vendu en ligne
+    `create or replace function assign_ticket(p_payment uuid, p_method text)
+     returns text language plpgsql as $$
+     declare pay payments%rowtype; t tickets%rowtype;
+     begin
+       select * into pay from payments where id = p_payment for update;
+       if not found then return null; end if;
+       if pay.ticket_id is not null then return (select code from tickets where id = pay.ticket_id); end if;
+       select * into t from tickets
+        where zone_id = pay.zone_id and pricing_id = pay.pricing_id and status = 'free' and channel = 'online' and not disabled
+        order by id limit 1 for update skip locked;
+       if not found then
+         update payments set status = 'paid_no_stock', method = p_method, completed_at = now() where id = p_payment;
+         return null;
+       end if;
+       update tickets set status = 'sold', payment_id = p_payment, sold_at = now() where id = t.id;
+       update payments set status = 'success', ticket_id = t.id, method = p_method, completed_at = now() where id = p_payment;
+       return t.code;
+     end $$`,
   ]) await db.query(sql);
 })().catch((e) => console.error('migration', e.message));
 const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
@@ -158,7 +182,7 @@ app.get('/api/zones/:id', async (req, res) => {
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
       select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,
-        (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online')::int as stock
+        (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
       from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [z.id]);
     res.json({ zone: z, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined })) });
   } catch (e) { res.status(400).json({ error: 'Zone invalide' }); }
@@ -178,7 +202,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
 
     // Ne JAMAIS faire payer s'il n'y a plus de ticket
     const { rows: [s] } = await db.query(
-      "select count(*)::int n from tickets where pricing_id=$1 and status='free' and channel='online'", [p.id]);
+      "select count(*)::int n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
     if (s.n < 1) return res.status(409).json({ error: 'Forfait momentanément épuisé, réessayez dans 2 minutes' });
 
     // Adresse de connexion du hotspot transmise par login.html (http://login.wifi/login)
@@ -279,32 +303,54 @@ app.get('/api/router/sync', async (req, res) => {
         from pricings p
        where t.pricing_id=p.id and t.zone_id=$1 and t.status = any($2)
          and t.id in (select id from tickets where zone_id=$1 and status = any($2) order by id limit 300)
-      returning t.code, p.profile, p.uptime, p.id as pid`, [z.id, statuses, batch]);
+      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled`, [z.id, statuses, batch]);
+    // Codes suspendus / réactivés depuis le tableau de bord, pas encore appliqués par le routeur
+    const { rows: flags } = await client.query(`
+      update tickets set flag_batch=$2
+       where id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
+      returning code, disabled`, [z.id, batch]);
     await client.query('commit');
 
-    // Débit et nombre d'appareils de chaque forfait, réglés dans le tableau de bord
+    // Débit, appareils et reconnexion automatique de chaque forfait, réglés dans le tableau de bord.
+    // Appliqués seulement s'ils ont changé (évite d'écrire dans la mémoire du routeur toutes les 2 min).
     const { rows: profs } = await db.query(
-      'select profile, rate_up_k, rate_down_k, shared_users from pricings where zone_id=$1', [z.id]);
+      'select profile, uptime, rate_up_k, rate_down_k, shared_users from pricings where zone_id=$1', [z.id]);
     const pre = [];   // profils AVANT les tickets : un nouveau forfait doit exister sur le routeur
     for (const p of profs) {
       if (!PROFILE_RE.test(p.profile)) continue;
-      const set = [];
-      if (p.rate_up_k > 0 && p.rate_down_k > 0) set.push(`rate-limit="${rate(p.rate_up_k)}/${rate(p.rate_down_k)}"`);
-      if (p.shared_users > 0) set.push(`shared-users=${p.shared_users}`);
+      // Reconnexion sans retaper le code : le téléphone est reconnu par son adresse MAC pendant toute la validité
+      const days = /^(\d+)d$/.exec(p.uptime);
+      const cookie = days && Number(days[1]) > 30 ? `${days[1]}d` : '30d';
+      const g = (f) => `[/ip hotspot user profile get $p ${f}]`;
+      const want = [`add-mac-cookie=yes`, `mac-cookie-timeout=${cookie}`], diff = [`${g('add-mac-cookie')} != true`, `${g('mac-cookie-timeout')} != [:totime "${cookie}"]`];
+      if (p.rate_up_k > 0 && p.rate_down_k > 0) {
+        const rl = `${rate(p.rate_up_k)}/${rate(p.rate_down_k)}`;
+        want.push(`rate-limit="${rl}"`); diff.push(`${g('rate-limit')} != "${rl}"`);
+      }
+      if (p.shared_users > 0) { want.push(`shared-users=${p.shared_users}`); diff.push(`${g('shared-users')} != ${p.shared_users}`); }
       pre.push(`:if ([:len [/ip hotspot user profile find name="${p.profile}"]]=0) do={/ip hotspot user profile add name="${p.profile}" keepalive-timeout=2m status-autorefresh=1m}`);
-      if (set.length) pre.push(`/ip hotspot user profile set [find name="${p.profile}"] ${set.join(' ')}`);
+      pre.push(`:do { :local p [/ip hotspot user profile find name="${p.profile}"]; :if (${diff.map((d) => `(${d})`).join(' || ')}) do={ /ip hotspot user profile set $p ${want.join(' ')} } } on-error={ :log warning "sync-tickets : profil ${p.profile} non modifie" }`);
     }
+    // Le portail accepte la connexion automatique par adresse MAC (en plus du code)
+    pre.push(':do { :foreach h in=[/ip hotspot profile find] do={ :local lb [/ip hotspot profile get $h login-by]; :if ([:typeof [:find $lb "mac-cookie"]] = "nil") do={ /ip hotspot profile set $h login-by=($lb, "mac-cookie") } } } on-error={ :log warning "sync-tickets : connexion automatique non activee" }');
     if (z.total_up_k > 0 && z.total_down_k > 0)
       pre.push(`:do { /queue simple set [find name="TOTAL-VILLAGE"] max-limit="${rate(z.total_up_k)}/${rate(z.total_down_k)}" } on-error={}`);
     const lines = ['# sync ' + new Date().toISOString(), ...pre];
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
-        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime} comment="auto:${t.pid}"}`);
+        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
     }
-    if (list.length) {
+    // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
+    for (const f of flags) {
+      lines.push(f.disabled
+        ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; /ip hotspot active remove [find user="${f.code}"]; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
+        : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
+    }
+    if (list.length || flags.length) {
       const ack = `${PUBLIC_URL}/api/router/ack?zone=${z.id}&token=${z.router_token}&batch=${batch}`;
       lines.push(`/tool fetch url="${ack}" mode=https check-certificate=yes output=none`);
-      lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
+      if (list.length) lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
+      if (flags.length) lines.push(`:log info "sync-tickets : ${flags.length} code(s) suspendu(s) ou reactive(s)"`);
     }
     // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
     const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
@@ -339,6 +385,9 @@ app.get('/api/router/ack', async (req, res) => {
   const { rowCount } = await db.query(
     "update tickets set status='free' where zone_id=$1 and batch_id=$2 and status='pushing'",
     [z.id, req.query.batch]).catch(() => ({ rowCount: 0 }));
+  // Suspensions appliquées (sauf si le gérant a encore changé d'avis entre-temps : flag_batch remis à null)
+  await db.query('update tickets set flag_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
+    [z.id, req.query.batch]).catch(() => {});
   res.type('text/plain').send(`# ${rowCount} ok\n`);
 });
 
@@ -443,7 +492,7 @@ async function monitor() {
     if (off) await raise(z, 'offline', 'bad', `routeur hors ligne depuis ${Math.round(z.idle / 60)} min (courant, Starlink ou internet ?). Les ventes continuent tant qu'il reste du stock.`);
     else await clear(z, 'offline', 'routeur de nouveau en ligne.');
     const { rows: stock } = await db.query(`
-      select p.id, p.label, count(t.id) filter (where t.status='free' and t.channel='online')::int as free
+      select p.id, p.label, count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free
         from pricings p left join tickets t on t.pricing_id=p.id
        where p.zone_id=$1 and p.active group by p.id`, [z.id]);
     for (const s of stock) {
@@ -619,7 +668,7 @@ app.get('/api/admin/stats', async (req, res) => {
           group by 1 order by 3 desc`, [zone, days]),
       q(`select p.id, p.label, p.price, p.profile, p.active, p.category, p.uptime,
                 p.rate_up_k, p.rate_down_k, p.shared_users,
-                count(t.id) filter (where t.status='free' and t.channel='online')::int as free,
+                count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free,
                 count(t.id) filter (where t.status in ('pending_router','pushing') and t.channel='online')::int as waiting,
                 count(t.id) filter (where t.status='sold')::int as sold,
                 count(t.id) filter (where t.channel='paper')::int as paper
@@ -783,14 +832,75 @@ app.get('/api/admin/paper', async (req, res) => {
 
 app.get('/api/admin/paper/:lot', async (req, res) => {
   const { rows } = await db.query(`
-    select t.code, t.status, p.label, p.price, z.name as zone, z.support_phone
+    select t.code, t.status, p.label, p.price, z.name as zone, z.support_phone, z.ssid
       from tickets t join pricings p on p.id=t.pricing_id join zones z on z.id=t.zone_id
      where t.lot=$1 and t.channel='paper' order by t.id`, [req.params.lot]);
   if (!rows.length) return res.status(404).json({ error: 'Lot inconnu' });
-  res.json({ lot: req.params.lot, zone: rows[0].zone, support: rows[0].support_phone,
+  res.json({ lot: req.params.lot, zone: rows[0].zone, support: rows[0].support_phone, ssid: rows[0].ssid || rows[0].zone,
     label: rows[0].label, price: rows[0].price,
     on_router: rows.filter((r) => r.status === 'free' || r.status === 'sold').length,
     codes: rows.map((r) => r.code) });
+});
+
+// ---------------------------------------------------------------- CODES DE CONNEXION
+// Liste de tous les codes d'une zone, avec recherche et filtre ; suspendre / réactiver.
+const CODE_FILTERS = {
+  all: 'true',
+  available: "t.status='free' and t.channel='online' and not t.disabled",
+  sold: "t.status='sold'",
+  paper: "t.channel='paper'",
+  waiting: "t.status in ('pending_router','pushing')",
+  disabled: 't.disabled',
+};
+app.get('/api/admin/tickets', async (req, res) => {
+  try {
+    const where = CODE_FILTERS[req.query.filter] || 'true';
+    const search = String(req.query.q || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+    const phone = String(req.query.q || '').replace(/\D/g, '');
+    const params = [req.query.zone];
+    let extra = '';
+    if (search || phone.length >= 4) {
+      params.push(search ? search + '%' : '', phone.length >= 4 ? '%' + phone + '%' : '');   // code / lot, ou morceau du numéro
+      extra = ` and ((length($2) > 0 and (t.code like $2 or t.lot ilike $2)) or (length($3) > 0 and pay.phone like $3))`;
+    }
+    const pid = parseInt(req.query.pricing, 10);
+    if (pid) { params.push(pid); extra += ` and t.pricing_id=$${params.length}`; }
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 1000);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+    const [{ rows }, { rows: [count] }, { rows: [st] }] = await Promise.all([
+      db.query(`
+        select t.id, t.code, t.status, t.channel, t.lot, t.disabled, t.flag_pending, t.created_at, t.sold_at,
+               p.label, p.price, p.uptime, pay.phone
+          from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
+         where t.zone_id=$1 and ${where}${extra}
+         order by coalesce(t.sold_at, t.created_at) desc, t.id desc
+         limit ${limit} offset ${offset}`, params),
+      db.query(`
+        select count(*)::int as total,
+          count(*) filter (where ${CODE_FILTERS.available})::int as available,
+          count(*) filter (where ${CODE_FILTERS.sold})::int as sold,
+          count(*) filter (where ${CODE_FILTERS.paper})::int as paper,
+          count(*) filter (where ${CODE_FILTERS.waiting})::int as waiting,
+          count(*) filter (where t.disabled)::int as disabled,
+          count(*) filter (where ${where}${extra})::int as matching
+          from tickets t left join payments pay on pay.id=t.payment_id where t.zone_id=$1`, params),
+      db.query('select sessions from router_status where zone_id=$1 and reported_at > now() - interval \'10 minutes\'', [req.query.zone]),
+    ]);
+    const online = new Set((st?.sessions || []).map((s) => s.user));
+    res.json({ count, rows: rows.map((r) => ({ ...r, online: online.has(r.code) })) });
+  } catch (e) { console.error('admin/tickets', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+
+// Suspendre / réactiver un ou plusieurs codes (appliqué par le routeur à la prochaine synchro)
+app.post('/api/admin/tickets/disable', async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);
+  if (!ids.length) return res.status(400).json({ error: 'Aucun code choisi' });
+  const disabled = !!req.body.disabled;
+  const { rowCount } = await db.query(
+    `update tickets set disabled=$2, flag_pending=true, flag_batch=null
+      where id = any($1) and zone_id=$3 and disabled <> $2`, [ids, disabled, req.body.zone])
+    .catch(() => ({ rowCount: 0 }));
+  res.json({ changed: rowCount });
 });
 
 // Export comptable CSV (s'ouvre dans Excel)

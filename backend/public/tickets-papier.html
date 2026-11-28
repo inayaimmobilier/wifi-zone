@@ -62,10 +62,13 @@ function render() {
 }
 
 async function load() {
-  if (!PW) { $('msg').innerHTML = '<span class="warn">Connecte-toi d\'abord au tableau de bord (admin.html), puis reviens.</span>'; return; }
+  if (!PW) return askPw('');
   const r = await fetch('/api/admin/paper/' + encodeURIComponent(lot), { headers: { Authorization: 'Bearer ' + PW } });
   const d = await r.json();
+  if (r.status === 401) { PW = ''; return askPw('Mot de passe incorrect'); }
   if (!r.ok) { $('msg').innerHTML = `<span class="warn">${esc(d.error)}</span>`; return; }
+  let saved = null; try { saved = localStorage.getItem('ssid'); } catch (e) {}
+  if (!saved && d.ssid) $('ssid').value = d.ssid;   // nom du Wi-Fi de la zone par défaut
   data = d; render();
   const pages = Math.ceil(d.codes.length / 40);
   const ready = d.on_router === d.codes.length;
@@ -75,7 +78,16 @@ async function load() {
   $('print').disabled = !ready;
   if (!ready) setTimeout(load, 20000);
 }
-$('ssid').oninput = () => { try { localStorage.setItem('ssid', $('ssid').value); } catch (e) {} if (data) render(); };
+// Page ouverte dans un nouvel onglet : on redemande le mot de passe gérant ici
+function askPw(err) {
+  $('msg').innerHTML = `<form id="pwf" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+    Mot de passe gérant : <input id="pwi" type="password" autocomplete="current-password" required style="padding:6px 8px">
+    <button style="padding:6px 12px">Afficher les codes</button> <span class="warn">${esc(err)}</span></form>`;
+  $('pwi').focus();
+  $('pwf').onsubmit = (e) => { e.preventDefault(); PW = $('pwi').value;
+    try { sessionStorage.setItem('pw', PW); } catch (x) {} load(); };
+}
+$('ssid').oninput =() => { try { localStorage.setItem('ssid', $('ssid').value); } catch (e) {} if (data) render(); };
 $('print').onclick = () => window.print();
 load();
 </script>
