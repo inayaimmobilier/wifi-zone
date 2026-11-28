@@ -8,7 +8,6 @@ const COUNTRIES = {
   BF: { dial: '226', methods: ['OM_BF', 'MOOV_BF', 'WAVE_BF'] },
 };
 // profile = nom EXACT du profil MikroTik ; uptime = temps de connexion du ticket
-const FORFAITS = [
 // rate_up_k / rate_down_k = débit max par client en kbit/s ; shared_users = appareils en même temps
 const FORFAITS = [
   { profile: '1H',  label: '1 heure',   price: 100,  uptime: '1h',  sort: 1, category: 'smartphone', rate_up_k: 1000, rate_down_k: 3000, shared_users: 1 },
