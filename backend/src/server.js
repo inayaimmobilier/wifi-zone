@@ -333,7 +333,7 @@ app.get('/api/router/sync', async (req, res) => {
     }
     // Le portail accepte la connexion automatique par adresse MAC (en plus du code)
     // Liste écrite en clair (jamais reconstruite à partir de l'ancienne valeur) : le code reste toujours accepté.
-    pre.push(':do { :foreach h in=[/ip hotspot profile find] do={ :local lb [:tostr [/ip hotspot profile get $h login-by]]; :if (([:typeof [:find $lb "http-chap"]] = "nil") || ([:typeof [:find $lb "mac-cookie"]] = "nil")) do={ /ip hotspot profile set $h login-by=http-chap,http-pap,cookie,mac-cookie } } } on-error={ :log warning "sync-tickets : connexion automatique non activee" }');
+    pre.push(':do { :foreach h in=[/ip hotspot profile find] do={ :local lb [:tostr [/ip hotspot profile get $h login-by]]; :if (([:typeof [:find $lb "http-chap"]] != "nil") || ([:typeof [:find $lb "http-pap"]] = "nil") || ([:typeof [:find $lb "mac-cookie"]] = "nil")) do={ /ip hotspot profile set $h login-by=http-pap,cookie,mac-cookie } } } on-error={ :log warning "sync-tickets : connexion automatique non activee" }');
     if (z.total_up_k > 0 && z.total_down_k > 0)
       pre.push(`:do { /queue simple set [find name="TOTAL-VILLAGE"] max-limit="${rate(z.total_up_k)}/${rate(z.total_down_k)}" } on-error={}`);
     const lines = ['# sync ' + new Date().toISOString(), ...pre];

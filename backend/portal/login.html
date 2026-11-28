@@ -124,15 +124,6 @@
 </head>
 <body>
 
-$(if chap-id)
-<form name="sendin" action="$(link-login-only)" method="post" style="display:none">
-  <input type="hidden" name="username">
-  <input type="hidden" name="password">
-  <input type="hidden" name="dst" value="$(link-orig)">
-  <input type="hidden" name="popup" value="true">
-</form>
-<script src="/md5.js"></script>
-$(endif)
 
 <header class="hero">
   <svg class="wifi" viewBox="0 0 64 64" aria-hidden="true">
@@ -227,7 +218,6 @@ var FALLBACK = [
 /* ====================================================== */
 
 var MAC = '$(mac-esc)', LOGIN = '$(link-login-only-esc)';
-var CHAP_ID = '$(chap-id)', CHAP_CH = '$(chap-challenge)';
 function byId(i) { return document.getElementById(i); }
 function fcfa(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
 
@@ -277,12 +267,8 @@ function go() {
   if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
   try { localStorage.setItem('dernier_code', code); } catch (e) {}
   byId('go').className = 'btn btn-go busy'; byId('go').disabled = true;
-  if (CHAP_ID) {
-    document.sendin.username.value = code;
-    document.sendin.password.value = hexMD5(CHAP_ID + code + CHAP_CH);
-    document.sendin.submit();
-    return false;
-  }
+  // Connexion simple (http-pap) : le code est le mot de passe. Pas de CHAP : le routeur
+  // traitait parfois la réponse chiffrée comme un mot de passe en clair et refusait le code.
   document.login.username.value = code;
   document.login.password.value = code;
   return true;
