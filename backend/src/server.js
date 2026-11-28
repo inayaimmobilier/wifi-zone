@@ -69,6 +69,12 @@ const migrated = (async () => {
     'alter table tickets add column if not exists flag_pending boolean not null default false',
     'alter table tickets add column if not exists flag_batch uuid',
     'create index if not exists tickets_flag_idx on tickets(zone_id) where flag_pending',
+    // Identité du MikroTik de chaque zone (numéro de série) : un routeur = une zone, jamais de mélange
+    'alter table router_status add column if not exists serial text',
+    'alter table router_status add column if not exists identity text',
+    // Première / dernière connexion vue pour chaque code
+    'alter table tickets add column if not exists first_used_at timestamptz',
+    'alter table tickets add column if not exists last_used_at timestamptz',
     // Un code suspendu n'est jamais vendu en ligne
     `create or replace function assign_ticket(p_payment uuid, p_method text)
      returns text language plpgsql as $$
@@ -356,7 +362,8 @@ app.get('/api/router/sync', async (req, res) => {
     // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
     const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
     const ag = (f) => `[/ip hotspot active get $a ${f}]`;
-    lines.push(':do { :local d ("v=1\\nuptime=" . [/system resource get uptime] . "\\ncpu=" . [/system resource get cpu-load]' +
+    lines.push(':do { :local sn ""; :do { :set sn [/system routerboard get serial-number] } on-error={};' +
+      ' :local d ("v=1\\nserial=" . $sn . "\\nidentity=" . [/system identity get name] . "\\nuptime=" . [/system resource get uptime] . "\\ncpu=" . [/system resource get cpu-load]' +
       ' . "\\nfree=" . [/system resource get free-memory] . "\\ntotal=" . [/system resource get total-memory]' +
       ' . "\\nversion=" . [/system resource get version] . "\\nboard=" . [/system resource get board-name]' +
       ' . "\\nusers=" . [/ip hotspot user print count-only]); :local n 0;' +
@@ -422,15 +429,25 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
     }
     const active = int(kv.active) ?? sessions.length;
     const uptime = durS(kv.uptime);
-    const { rows: [prev] } = await db.query('select uptime_s from router_status where zone_id=$1', [z.id]);
+    const serial = txt(kv.serial, 30) || null, identity = txt(kv.identity, 40) || null;
+    const { rows: [prev] } = await db.query('select uptime_s, serial from router_status where zone_id=$1', [z.id]);
+    // Un AUTRE MikroTik utilise le jeton de cette zone (script copié, routeur remplacé) : on prévient
+    if (prev?.serial && serial && prev.serial !== serial) {
+      await raise(z, 'router_changed', 'bad', `un autre routeur (n° ${serial}) utilise le jeton de cette zone à la place du n° ${prev.serial}. ` +
+        `Si tu as remplacé le routeur, ignore ce message ; sinon crée un nouveau jeton dans Réglages.`, true);
+    }
     await db.query(`
-      insert into router_status(zone_id,reported_at,active,users,uptime_s,cpu,free_mem,total_mem,version,board,sessions)
-      values($1,now(),$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      insert into router_status(zone_id,reported_at,active,users,uptime_s,cpu,free_mem,total_mem,version,board,sessions,serial,identity)
+      values($1,now(),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       on conflict (zone_id) do update set reported_at=now(), active=$2, users=$3, uptime_s=$4, cpu=$5,
-        free_mem=$6, total_mem=$7, version=$8, board=$9, sessions=$10`,
+        free_mem=$6, total_mem=$7, version=$8, board=$9, sessions=$10, serial=coalesce($11, router_status.serial), identity=$12`,
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
-       txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions)]);
+       txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
+    // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
+    if (sessions.length) await db.query(
+      'update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code = any($2)',
+      [z.id, sessions.map((s) => s.user)]);
     // Redémarrage détecté (coupure de courant ?) : le compteur "en marche depuis" est reparti de zéro
     if (prev?.uptime_s && uptime !== null && uptime + 120 < prev.uptime_s) {
       await raise(z, 'reboot', 'warn', `Le routeur a redémarré (en marche depuis ${Math.round(uptime / 60)} min). Coupure de courant ?`, true);
@@ -542,7 +559,7 @@ app.get('/api/admin/zones', async (_, res) => {
                 and p.completed_at::date = now()::date),0)::int as today_gross,
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
-      rs.active, rs.reported_at,
+      rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -852,6 +869,7 @@ const CODE_FILTERS = {
   paper: "t.channel='paper'",
   waiting: "t.status in ('pending_router','pushing')",
   disabled: 't.disabled',
+  used: 't.first_used_at is not null',
 };
 app.get('/api/admin/tickets', async (req, res) => {
   try {
@@ -871,6 +889,7 @@ app.get('/api/admin/tickets', async (req, res) => {
     const [{ rows }, { rows: [count] }, { rows: [st] }] = await Promise.all([
       db.query(`
         select t.id, t.code, t.status, t.channel, t.lot, t.disabled, t.flag_pending, t.created_at, t.sold_at,
+               t.first_used_at, t.last_used_at,
                p.label, p.price, p.uptime, pay.phone
           from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
          where t.zone_id=$1 and ${where}${extra}
@@ -883,6 +902,7 @@ app.get('/api/admin/tickets', async (req, res) => {
           count(*) filter (where ${CODE_FILTERS.paper})::int as paper,
           count(*) filter (where ${CODE_FILTERS.waiting})::int as waiting,
           count(*) filter (where t.disabled)::int as disabled,
+          count(*) filter (where t.first_used_at is not null)::int as used,
           count(*) filter (where ${where}${extra})::int as matching
           from tickets t left join payments pay on pay.id=t.payment_id where t.zone_id=$1`, params),
       db.query('select sessions from router_status where zone_id=$1 and reported_at > now() - interval \'10 minutes\'', [req.query.zone]),

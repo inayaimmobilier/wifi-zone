@@ -1,77 +1,133 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Tableau de bord — Wi-Fi Zone</title>
+<title>Gestion — Wi-Fi Zone</title>
 <style>
 :root{--c1:#126B57;--c1s:#e3f1ec;--c2:#E3A23B;--txt:#1d2421;--muted:#66716b;--bg:#f3f6f4;--card:#fff;--line:#e4e9e6;
-  --ok:#1f8a4c;--warn:#b7791f;--bad:#c53030}
-@media (prefers-color-scheme:dark){:root{--c1:#3fb68f;--c1s:#173a30;--txt:#e8eeea;--muted:#9fb0a7;--bg:#0f1714;--card:#18231f;--line:#26332e}}
+  --side:#0f3d33;--sidetxt:#d7ebe4;--ok:#1f8a4c;--warn:#b7791f;--bad:#c53030;--okbg:#dcf3e5;--warnbg:#fff4dc;--badbg:#fde8e8}
+@media (prefers-color-scheme:dark){:root{--c1:#3fb68f;--c1s:#173a30;--txt:#e8eeea;--muted:#9fb0a7;--bg:#0f1714;--card:#18231f;--line:#26332e;
+  --side:#0b1512;--okbg:#173a26;--warnbg:#3a2f14;--badbg:#3d1b1b}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--txt);font-size:15px}
-header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
-header h1{font-size:18px;margin:0;color:var(--c1)}
-.tools{display:flex;gap:8px;flex-wrap:wrap}
 select,button,input{font:inherit;color:inherit}
 select,input{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
 button{background:var(--c1);color:#fff;border:0;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
 button.ghost{background:transparent;color:var(--c1);border:1px solid var(--line)}
 button.small{padding:4px 9px;font-size:13px}
-main{max-width:1150px;margin:0 auto;padding:16px}
+.muted{color:var(--muted)}
+code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
+
+/* ---------- structure : menu latéral + contenu ---------- */
+.layout{display:grid;grid-template-columns:250px 1fr;min-height:100vh}
+aside{background:var(--side);color:var(--sidetxt);padding:16px 12px;display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{font-weight:800;font-size:17px;color:#fff;display:flex;align-items:center;gap:8px;padding:2px 6px}
+.brand small{display:block;font-weight:500;font-size:12px;color:var(--sidetxt);opacity:.8}
+.zonebox{background:rgba(255,255,255,.07);border-radius:12px;padding:10px}
+.zonebox label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.75;font-weight:700}
+.zonebox select{width:100%;margin:6px 0 8px;background:#fff;color:#1d2421;border:0;font-weight:700}
+.zonebox button{width:100%;background:transparent;border:1px dashed rgba(255,255,255,.35);color:#fff;font-size:13px;padding:6px}
+nav{display:flex;flex-direction:column;gap:2px}
+nav a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;color:var(--sidetxt);text-decoration:none;font-weight:600}
+nav a:hover{background:rgba(255,255,255,.07)}
+nav a.on{background:#fff;color:var(--side)}
+nav a .badge{margin-left:auto;background:var(--bad);color:#fff;border-radius:99px;font-size:11px;padding:1px 7px}
+nav .sep{height:1px;background:rgba(255,255,255,.12);margin:8px 4px}
+.sidefoot{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+.sidefoot button{background:transparent;color:var(--sidetxt);border:1px solid rgba(255,255,255,.2);font-weight:600}
+
+main{padding:18px 22px 40px;min-width:0;max-width:1240px;width:100%}
+.ctx{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-bottom:16px}
+.ctx h1{margin:0;font-size:22px}
+.ctx .loc{color:var(--muted);font-size:14px;margin-top:2px}
+.router{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 14px;font-size:13px}
+.page{display:none}.page.on{display:block}
+.pagehead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:2px 0 12px}
+.pagehead h2{margin:0;font-size:18px}
+.pagehead .tools{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ---------- composants ---------- */
 .grid{display:grid;gap:12px}
-.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}
 .two{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
-.card h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+.card + .card,.grid + .card,.card + .grid{margin-top:12px}
+.card h3{font-size:13px;margin:0 0 12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em}
 .kpi .v{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
 .kpi .s{color:var(--muted);font-size:13px;margin-top:2px}
-.alert{border-radius:12px;padding:12px 14px;margin-bottom:12px;font-weight:600}
-.alert.bad{background:#fde8e8;color:#9b1c1c}.alert.warn{background:#fff4dc;color:#7a5200}
+.kpi h3{margin-bottom:6px}
+.alert{border-radius:12px;padding:12px 14px;margin-bottom:10px;font-weight:600}
+.alert.bad{background:var(--badbg);color:var(--bad)}.alert.warn{background:var(--warnbg);color:var(--warn)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
-th{font-size:12px;color:var(--muted);text-transform:uppercase}
+th,td{padding:9px 7px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--muted);text-transform:uppercase;font-weight:700}
 td.n,th.n{text-align:right}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
 .scroll{overflow-x:auto}
-.chip{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700}
-.chip.success{background:#dcf3e5;color:var(--ok)}.chip.pending{background:#fff4dc;color:var(--warn)}
-.chip.failed,.chip.cancelled,.chip.paid_no_stock{background:#fde8e8;color:var(--bad)}
+.chip{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700}
+.chip.ok,.chip.success{background:var(--okbg);color:var(--ok)}
+.chip.warn,.chip.pending{background:var(--warnbg);color:var(--warn)}
+.chip.bad,.chip.failed,.chip.cancelled,.chip.paid_no_stock{background:var(--badbg);color:var(--bad)}
+.chip.grey{background:var(--c1s);color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
 .bar{display:flex;align-items:center;gap:8px;margin:7px 0}
-.bar .lab{width:110px;flex:none;font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.bar .lab{width:120px;flex:none;font-size:14px;overflow:hidden;text-overflow:ellipsis}
 .bar .trk{flex:1;background:var(--c1s);border-radius:6px;height:22px;overflow:hidden}
 .bar .fill{background:var(--c1);height:100%}
-.bar .val{width:96px;text-align:right;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
-.muted{color:var(--muted)}
+.bar .val{width:100px;text-align:right;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
 #chart svg{width:100%;height:220px;display:block}
-#chart .tip{font-size:13px;color:var(--muted);min-height:18px}
+.tip{font-size:13px;color:var(--muted);min-height:18px}
 .stockbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;min-width:80px}
 .stockbar div{height:100%}
-#login{max-width:360px;margin:12vh auto;padding:0 16px}
-#login .card{padding:22px}
-#login input{width:100%;padding:12px;margin:10px 0}
-#login button{width:100%;padding:12px}
-.err{color:var(--bad);font-weight:600;margin-top:8px}
-.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
-.form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;color:var(--muted)}
-.form input,.form select{font-size:15px;color:var(--txt);font-weight:400}
-.formact{display:flex;gap:8px;align-items:center;grid-column:1/-1}
-code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
-.minis{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.minis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .mini{background:var(--bg);border-radius:10px;padding:10px 12px}
 .mini .v{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
 .mini .s{color:var(--muted);font-size:12px}
 .hbars{display:flex;align-items:flex-end;gap:3px;height:90px}
-.hbars div{flex:1;background:var(--c1);border-radius:3px 3px 0 0;min-height:2px;position:relative}
-.hbars div:hover{opacity:.75}
+.hbars div{flex:1;background:var(--c1);border-radius:3px 3px 0 0;min-height:2px}
 .hlab{display:flex;gap:3px;font-size:10px;color:var(--muted);margin-top:3px}.hlab span{flex:1;text-align:center}
-.chip.bad{background:#fde8e8;color:var(--bad)}.chip.warn{background:#fff4dc;color:var(--warn)}.chip.ok{background:#dcf3e5;color:var(--ok)}
-#zonesTbl tr[data-z]{cursor:pointer}#zonesTbl tr.cur td{background:var(--c1s)}
-@media (max-width:600px){.kpi .v{font-size:22px}.bar .lab{width:80px}header{position:static}}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{background:transparent;color:var(--txt);border:1px solid var(--line);font-weight:600;font-size:13px;padding:6px 11px}
+.seg button.on{background:var(--c1);color:#fff;border-color:var(--c1)}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.form label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:700;color:var(--muted)}
+.form input,.form select{font-size:15px;color:var(--txt);font-weight:400}
+.formact{display:flex;gap:8px;align-items:center;grid-column:1/-1;flex-wrap:wrap}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;line-height:1.5}
+.info{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.info div{background:var(--bg);border-radius:10px;padding:10px 12px}
+.info b{display:block;font-size:15px;margin-top:2px;word-break:break-all}
+.info span{font-size:12px;color:var(--muted)}
+.code{font-family:ui-monospace,Consolas,monospace;font-size:16px;letter-spacing:.06em;font-weight:800}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+#login{max-width:360px;margin:12vh auto;padding:0 16px}
+#login .card{padding:24px}
+#login input{width:100%;padding:12px;margin:10px 0}
+#login button{width:100%;padding:12px}
+.err{color:var(--bad);font-weight:600;margin-top:8px}
+#mtop{display:none}
+
+/* ---------- téléphone : menu en haut, onglets défilants ---------- */
+@media (max-width:900px){
+  .layout{display:block}
+  aside{display:none}
+  #mtop{display:block;position:sticky;top:0;z-index:5;background:var(--side);color:#fff;padding:10px 12px 0}
+  #mtop .row{display:flex;gap:8px;align-items:center}
+  #mtop select{flex:1;background:#fff;color:#1d2421;border:0;font-weight:700}
+  #mtop button{background:transparent;border:1px solid rgba(255,255,255,.3);padding:6px 10px}
+  #mnav{display:flex;gap:4px;overflow-x:auto;padding:10px 0;scrollbar-width:none}
+  #mnav a{flex:none;color:var(--sidetxt);text-decoration:none;font-weight:600;font-size:14px;padding:7px 11px;border-radius:99px}
+  #mnav a.on{background:#fff;color:var(--side)}
+  main{padding:14px 12px 40px}
+  .kpi .v{font-size:22px}.bar .lab{width:84px}
+}
 </style></head>
 <body>
 
 <div id="login" hidden>
   <div class="card">
-    <h1 style="color:var(--c1);margin-top:0">Tableau de bord</h1>
+    <h1 style="color:var(--c1);margin-top:0">Gestion Wi-Fi Zone</h1>
     <p class="muted">Mot de passe gérant (ADMIN_PASSWORD)</p>
     <form id="lf"><input id="pw" type="password" autocomplete="current-password" required>
     <button>Se connecter</button><div class="err" id="lerr"></div></form>
@@ -79,90 +135,105 @@ code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
 </div>
 
 <div id="app" hidden>
-  <header>
-    <h1 id="title">Wi-Fi Zone</h1>
-    <div class="tools">
-      <select id="zone" aria-label="Zone"></select>
-      <select id="days" aria-label="Période">
-        <option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option>
-      </select>
-      <button class="ghost" id="setBtn">⚙️ Réglages</button>
-      <button class="ghost" id="newBtn">＋ Nouvelle zone</button>
-      <button class="ghost" id="csv">Export CSV</button>
-      <button class="ghost" id="out">Quitter</button>
+<div id="mtop">
+  <div class="row"><select id="zoneM" aria-label="Zone Wi-Fi"></select><button id="newM" type="button" title="Nouvelle zone">＋</button><button id="outM" type="button">Quitter</button></div>
+  <div id="mnav"></div>
+</div>
+<div class="layout">
+  <aside>
+    <div class="brand">📶 <div>Wi-Fi Zone<small>Espace gérant</small></div></div>
+    <div class="zonebox">
+      <label for="zone">Zone Wi-Fi (un réseau = un MikroTik)</label>
+      <select id="zone"></select>
+      <button type="button" id="newBtn">＋ Ajouter une zone</button>
     </div>
-  </header>
+    <nav id="nav"></nav>
+    <div class="sidefoot"><button type="button" id="out">Quitter</button></div>
+  </aside>
+
   <main>
-    <div class="card" id="zonesCard" style="margin-bottom:12px" hidden>
-      <h2>Mes zones Wi-Fi</h2>
-      <div class="scroll"><table id="zonesTbl"></table></div>
+    <div class="ctx">
+      <div><h1 id="title">—</h1><div class="loc" id="loc"></div></div>
+      <div class="router" id="routerChip">…</div>
     </div>
 
-    <div class="card" id="setCard" style="margin-bottom:12px" hidden>
-      <h2 id="setTitle">Réglages de la zone</h2>
-      <form id="setForm" class="form">
-        <label>Nom affiché sur le portail<input id="fName" maxlength="40" required placeholder="Ex : WAVE WIFI"></label>
-        <label>Localité<input id="fLoc" maxlength="60" placeholder="Ex : Dabou, quartier Mosquée"></label>
-        <label>Nom du réseau Wi-Fi (SSID)<input id="fSsid" maxlength="32" placeholder="Ex : WAVE WIFI"></label>
-        <label>Numéro du service client (appel + WhatsApp)<input id="fPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
-        <label>Débit total de la zone ↓ (Mbit/s)<input id="fTotDown" type="number" min="1" step="1" placeholder="Ex : 90 (≈ 90 % du Starlink)"></label>
-        <label>Débit total de la zone ↑ (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
-        <label id="fCountryL" hidden>Pays<select id="fCountry"><option value="CI">Côte d'Ivoire</option><option value="BJ">Bénin</option>
-          <option value="TG">Togo</option><option value="SN">Sénégal</option><option value="ML">Mali</option><option value="BF">Burkina Faso</option></select></label>
-        <div class="formact"><button id="fSave">Enregistrer</button><button type="button" class="ghost" id="fCancel">Fermer</button>
-          <span id="fMsg" class="muted"></span></div>
-      </form>
-      <p class="muted" style="font-size:13px;margin:6px 0 0">Le nom et le numéro changent tout de suite sur le portail et la page d'achat.
-        Le nom du Wi-Fi est appliqué par le routeur à sa prochaine synchro (2 min) : les téléphones devront se reconnecter au nouveau nom.</p>
-      <div id="install">
-        <h2 style="margin-top:16px">Installer le routeur de cette zone</h2>
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
-          <button type="button" class="ghost" id="dlSync">⬇ Script de synchro (.rsc)</button>
-          <button type="button" class="ghost" id="dlPortal">⬇ Portail login.html</button>
-          <button type="button" class="ghost" id="newTok">🔄 Nouveau jeton routeur</button>
-        </div>
-        <ol class="muted" style="font-size:13px;margin:8px 0 0;padding-left:18px;line-height:1.6">
-          <li>Routeur neuf : importe <b>01-config-hotspot.rsc</b> (guide §4).</li>
-          <li>WinBox → Files : glisse <b>login.html</b> dans le dossier <b>hotspot</b>.</li>
-          <li>Glisse <b>sync-zone.rsc</b> à la racine, puis dans le Terminal :
-            <code>/import file-name=sync-zone.rsc</code> et <code>/file remove [find name="sync-zone.rsc"]</code></li>
-        </ol>
+    <!-- ===================== VUE D'ENSEMBLE ===================== -->
+    <section class="page" id="p-home">
+      <div id="alerts"></div>
+      <div class="grid kpis" id="kpis"></div>
+      <div class="grid two" style="margin-top:12px">
+        <div class="card"><h3>Codes disponibles à la vente</h3><div id="homeStock"></div></div>
+        <div class="card"><h3>Connectés, heure par heure (24 h)</h3><div id="homeChart"></div></div>
       </div>
-    </div>
+      <div class="card"><h3>Derniers paiements</h3><div class="scroll"><table id="homeRecent"></table></div></div>
+    </section>
 
-    <div id="alerts"></div>
-    <div class="grid kpis" id="kpis"></div>
-    <div class="card" style="margin-top:12px" id="live">
-      <h2 style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <span>En direct <span id="liveDot" class="dot" style="margin-left:4px"></span><span id="liveAge" class="muted" style="text-transform:none;font-weight:400"></span></span>
-      </h2>
-      <div class="grid minis" id="liveKpis"></div>
-      <div id="liveChart" style="margin-top:12px"></div>
-      <h2 style="margin-top:14px">Clients connectés</h2>
-      <div class="scroll"><table id="sessions"></table></div>
-    </div>
-    <div class="card" style="margin-top:12px">
-      <h2>Alertes WhatsApp / Telegram</h2>
-      <div id="chan"></div>
-      <div class="scroll" style="margin-top:10px"><table id="alertLog"></table></div>
-    </div>
-    <div class="card" style="margin-top:12px" id="chart">
-      <h2>Ventes par jour (F CFA)</h2>
-      <div class="tip" id="tip">Touchez une barre pour le détail</div>
-      <svg id="svg" role="img" aria-label="Ventes par jour"></svg>
-    </div>
-    <div class="grid two" style="margin-top:12px">
-      <div class="card"><h2>Par forfait</h2><div id="byPricing"></div></div>
-      <div class="card"><h2>Par opérateur</h2><div id="byMethod"></div></div>
-    </div>
-    <div class="card" style="margin-top:12px">
-      <h2>Forfaits, débits &amp; stock de tickets</h2>
-      <div class="scroll"><table id="stock"></table></div>
-      <p class="muted" style="font-size:13px;margin:8px 0 0">Chaque modification est enregistrée dès que tu quittes la case.
-        Débit et appareils sont appliqués par le routeur à sa prochaine synchro (2 min), pour les nouvelles connexions.
-        Le stock se recharge tout seul ; « En route » = pas encore confirmés par le MikroTik.</p>
-      <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--c1)">＋ Ajouter un forfait</summary>
-        <form id="addForm" class="form" style="margin-top:10px">
+    <!-- ===================== EN DIRECT ===================== -->
+    <section class="page" id="p-live">
+      <div class="pagehead"><h2>En direct <span id="liveAge" class="muted" style="font-size:14px;font-weight:400"></span></h2></div>
+      <div class="card"><div class="grid minis" id="liveKpis"></div><div id="liveChart" style="margin-top:14px"></div></div>
+      <div class="card"><h3>Clients connectés</h3><div class="scroll"><table id="sessions"></table></div></div>
+    </section>
+
+    <!-- ===================== CODES & TICKETS ===================== -->
+    <section class="page" id="p-codes">
+      <div class="pagehead"><h2>Codes de connexion</h2>
+        <div class="tools"><button class="ghost" type="button" id="cPrint">🖨 Imprimer la liste</button></div></div>
+      <div class="card" id="codesCard">
+        <div class="seg" id="cTabs"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center">
+          <input id="cq" type="search" placeholder="🔎 Code, lot ou numéro du client" style="flex:1;min-width:220px">
+          <select id="cPricing" aria-label="Forfait"></select>
+          <button class="ghost small" id="cSusp" type="button">⛔ Suspendre la sélection</button>
+          <button class="ghost small" id="cReact" type="button">✅ Réactiver la sélection</button>
+        </div>
+        <div class="scroll"><table id="codes"></table></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button>
+          <span class="muted" id="cInfo" style="font-size:13px"></span></div>
+        <p class="note">Un code suspendu est bloqué par le routeur à sa prochaine synchro (2 min) et la connexion en cours est coupée.
+          Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait.</p>
+      </div>
+      <div class="pagehead" style="margin-top:22px"><h2>Tickets papier (revendeurs)</h2>
+        <div class="tools"><a id="aff" href="affiche.html" target="_blank"><button class="ghost" type="button">🪧 Créer l'affiche</button></a></div></div>
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <select id="pPricing" aria-label="Forfait"></select>
+          <input id="pQty" type="number" min="1" max="400" value="40" style="width:90px" aria-label="Quantité">
+          <button id="pMake" type="button">Créer le lot</button>
+        </div>
+        <p class="note">40 tickets par page A4. Les codes partent sur le routeur de CETTE zone à la prochaine synchro (2 min) ;
+          ils ne sont jamais vendus en ligne. Imprime, découpe, confie-les aux revendeurs.</p>
+        <div class="scroll" style="margin-top:8px"><table id="lots"></table></div>
+      </div>
+    </section>
+
+    <!-- ===================== VENTES ===================== -->
+    <section class="page" id="p-sales">
+      <div class="pagehead"><h2>Ventes</h2>
+        <div class="tools">
+          <select id="days" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
+          <button class="ghost" type="button" id="csv">⬇ Export Excel (CSV)</button>
+        </div></div>
+      <div class="grid kpis" id="saleKpis"></div>
+      <div class="card" id="chart"><h3>Ventes par jour (F CFA)</h3>
+        <div class="tip" id="tip">Touchez une barre pour le détail</div><svg id="svg" role="img" aria-label="Ventes par jour"></svg></div>
+      <div class="grid two" style="margin-top:12px">
+        <div class="card"><h3>Par forfait</h3><div id="byPricing"></div></div>
+        <div class="card"><h3>Par opérateur</h3><div id="byMethod"></div></div>
+      </div>
+      <div class="card"><h3>Paiements</h3><div class="scroll"><table id="recent"></table></div></div>
+    </section>
+
+    <!-- ===================== FORFAITS ===================== -->
+    <section class="page" id="p-plans">
+      <div class="pagehead"><h2>Forfaits, débits &amp; stock</h2></div>
+      <div class="card">
+        <div class="scroll"><table id="stock"></table></div>
+        <p class="note">Chaque modification est enregistrée dès que tu quittes la case. Débit et appareils sont appliqués par le routeur
+          de cette zone à sa prochaine synchro (2 min), pour les nouvelles connexions. « En route » = pas encore confirmés par le MikroTik.</p>
+      </div>
+      <div class="card"><h3>＋ Ajouter un forfait</h3>
+        <form id="addForm" class="form">
           <label>Nom affiché<input id="aLabel" maxlength="30" required placeholder="Ex : Mois ordinateur"></label>
           <label>Type d'appareil<select id="aCat"></select></label>
           <label>Durée<span style="display:flex;gap:6px"><input id="aDur" type="number" min="1" max="365" value="1" required style="width:80px">
@@ -171,45 +242,66 @@ code{background:var(--c1s);padding:1px 5px;border-radius:5px;font-size:12px}
           <label>Débit ↓ par client (Mbit/s)<input id="aDown" type="number" min="0.1" step="0.5" required value="4"></label>
           <label>Débit ↑ par client (Mbit/s)<input id="aUp" type="number" min="0.1" step="0.5" required value="1"></label>
           <label>Appareils en même temps<input id="aDev" type="number" min="1" max="20" required value="1"></label>
-          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">La durée ne pourra plus changer ensuite
-            (les tickets déjà sur le routeur la portent) : pour une autre durée, crée un autre forfait.</span></div>
+          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">La durée ne pourra plus changer ensuite :
+            pour une autre durée, crée un autre forfait.</span></div>
         </form>
-      </details>
-    </div>
-    <div class="card" style="margin-top:12px">
-      <h2>Tickets papier (revendeurs) &amp; affiche</h2>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <select id="pPricing" aria-label="Forfait"></select>
-        <input id="pQty" type="number" min="1" max="400" value="40" style="width:90px" aria-label="Quantité">
-        <button id="pMake">Créer le lot</button>
-        <a id="aff" href="affiche.html" target="_blank" style="margin-left:auto"><button class="ghost" type="button">🪧 Créer l'affiche</button></a>
       </div>
-      <p class="muted" style="font-size:13px;margin:8px 0">40 tickets par page A4. Les codes partent sur le routeur à la prochaine synchro (2 min) ;
-        ils ne sont jamais vendus en ligne. Imprime, découpe, confie-les aux revendeurs.</p>
-      <div class="scroll"><table id="lots"></table></div>
-    </div>
-    <div class="card" style="margin-top:12px" id="codesCard">
-      <h2>Codes de connexion</h2>
-      <div id="cTabs" style="display:flex;flex-wrap:wrap;gap:6px"></div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center">
-        <input id="cq" type="search" placeholder="Code, lot ou numéro du client" style="flex:1;min-width:200px">
-        <select id="cPricing" aria-label="Forfait"></select>
-        <button class="ghost small" id="cSusp" type="button">⛔ Suspendre la sélection</button>
-        <button class="ghost small" id="cReact" type="button">✅ Réactiver la sélection</button>
-        <button class="ghost small" id="cPrint" type="button">🖨 Imprimer la liste</button>
+    </section>
+
+    <!-- ===================== ALERTES ===================== -->
+    <section class="page" id="p-alerts">
+      <div class="pagehead"><h2>Alertes</h2></div>
+      <div class="card"><h3>Canaux de notification</h3><div id="chan"></div></div>
+      <div class="card"><h3>Historique de cette zone</h3><div class="scroll"><table id="alertLog"></table></div></div>
+    </section>
+
+    <!-- ===================== RÉGLAGES & ROUTEUR ===================== -->
+    <section class="page" id="p-settings">
+      <div class="pagehead"><h2 id="setTitle">Réglages de la zone</h2></div>
+      <div class="card">
+        <form id="setForm" class="form">
+          <label>Nom affiché sur le portail<input id="fName" maxlength="40" required placeholder="Ex : WAVE WIFI"></label>
+          <label>Localité<input id="fLoc" maxlength="60" placeholder="Ex : Dabou, quartier Mosquée"></label>
+          <label>Nom du réseau Wi-Fi (SSID)<input id="fSsid" maxlength="32" placeholder="Ex : WAVE WIFI"></label>
+          <label>Numéro du service client (appel + WhatsApp)<input id="fPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
+          <label>Débit total ↓ téléchargement (Mbit/s)<input id="fTotDown" type="number" min="1" step="1" placeholder="Ex : 90 (≈ 90 % du Starlink)"></label>
+          <label>Débit total ↑ envoi (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
+          <label id="fCountryL" hidden>Pays<select id="fCountry"><option value="CI">Côte d'Ivoire</option><option value="BJ">Bénin</option>
+            <option value="TG">Togo</option><option value="SN">Sénégal</option><option value="ML">Mali</option><option value="BF">Burkina Faso</option></select></label>
+          <div class="formact"><button id="fSave">Enregistrer</button><button type="button" class="ghost" id="fCancel" hidden>Annuler</button>
+            <span id="fMsg" class="muted"></span></div>
+        </form>
+        <p class="note">Le nom et le numéro changent tout de suite sur le portail et la page d'achat. Le nom du Wi-Fi est appliqué
+          par le routeur à sa prochaine synchro (2 min) : les téléphones devront se reconnecter au nouveau nom.</p>
       </div>
-      <div class="scroll"><table id="codes"></table></div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button>
-        <span class="muted" id="cInfo" style="font-size:13px"></span></div>
-      <p class="muted" style="font-size:13px;margin:8px 0 0">Un code suspendu ne peut plus se connecter : le routeur le bloque à sa prochaine synchro (2 min)
-        et coupe la connexion en cours. Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait.</p>
-    </div>
-    <div class="card" style="margin-top:12px">
-      <h2>Derniers paiements</h2>
-      <div class="scroll"><table id="recent"></table></div>
-    </div>
-    <p class="muted" style="text-align:center;font-size:13px">Actualisation automatique toutes les 60 s · <span id="upd"></span></p>
+      <div class="card" id="routerCard"><h3>Le MikroTik de cette zone</h3><div class="info" id="routerInfo"></div>
+        <p class="note">Chaque zone a son propre jeton secret : seul le routeur qui a importé le script de CETTE zone peut y envoyer
+          ses données. Si un autre MikroTik utilise ce jeton, une alerte est levée.</p></div>
+      <div class="card" id="install"><h3>Installer ou réinstaller le routeur</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" class="ghost" id="dlSync">⬇ Script de synchro (.rsc)</button>
+          <button type="button" class="ghost" id="dlPortal">⬇ Portail login.html</button>
+          <button type="button" class="ghost" id="newTok">🔄 Nouveau jeton routeur</button>
+        </div>
+        <ol class="note" style="padding-left:18px">
+          <li>Routeur neuf : importe <b>01-config-hotspot.rsc</b> (guide §4).</li>
+          <li>WinBox → Files : <b>ouvre le dossier hotspot</b> (double-clic) puis glisse <b>login.html</b> dedans.</li>
+          <li>Glisse <b>sync-zone.rsc</b> à la racine, puis dans le Terminal :
+            <code>/import file-name=sync-zone.rsc</code> et <code>/file remove [find name="sync-zone.rsc"]</code></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ===================== TOUTES LES ZONES ===================== -->
+    <section class="page" id="p-zones">
+      <div class="pagehead"><h2>Toutes mes zones Wi-Fi</h2><div class="tools"><button type="button" id="newBtn2">＋ Ajouter une zone</button></div></div>
+      <div class="card"><div class="scroll"><table id="zonesTbl"></table></div>
+        <p class="note">Chaque ligne est un réseau séparé avec son propre MikroTik, ses codes, ses ventes et ses alertes. Clique une zone pour l'ouvrir.</p></div>
+    </section>
+
+    <p class="muted" style="text-align:center;font-size:12px;margin-top:20px">Actualisation automatique toutes les 60 s · <span id="upd"></span></p>
   </main>
+</div>
 </div>
 
 <script>
@@ -220,14 +312,28 @@ const OPS = { OM_CI:'Orange Money', MTN_CI:'MTN MoMo', MOOV_CI:'Moov Money', WAV
   freemoney_sn:'Free Money', orange_ml:'Orange Money', moov_ml:'Moov Money', orange_bf:'Orange Money',
   moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
+const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
+const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
+const PAGES = [
+  ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['sales','💰','Ventes'],
+  ['plans','📦','Forfaits'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
+];
 const $ = (id) => document.getElementById(id);
 const F = (n) => (n || 0).toLocaleString('fr-FR') + ' F';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dt = (d) => d ? new Date(d).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—';
-const ago = (d) => { if (!d) return null; const m = Math.round((Date.now() - new Date(d)) / 60000); return m; };
-let PW = ''; try { PW = sessionStorage.getItem('pw') || ''; } catch (e) {}
-let timer;
+const ago = (d) => d ? Math.round((Date.now() - new Date(d)) / 60000) : null;
+const dur = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); if (!m) return u || '';
+  const n = +m[1]; return m[2] === 'h' ? `${n} h` : m[2] === 'w' ? `${n} sem.` : `${n} jour${n > 1 ? 's' : ''}`; };
+const bytes = (n) => n == null ? '—' : n < 1e6 ? Math.round(n / 1e3) + ' Ko' : n < 1e9 ? (n / 1e6).toFixed(1).replace('.', ',') + ' Mo' : (n / 1e9).toFixed(2).replace('.', ',') + ' Go';
+const dhm = (s) => { if (s == null) return '—'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d} j ${h} h` : h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`; };
+const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 
+let PW = ''; try { PW = sessionStorage.getItem('pw') || ''; } catch (e) {}
+let timer, ZONES = [], ZID = '', PAGE = 'home', creating = false, STATS = null, LIVE = null;
+
+// ---------------------------------------------------------------- accès
 async function api(path, opt = {}) {
   const r = await fetch('/api/admin' + path, { ...opt, headers: { 'Content-Type':'application/json', Authorization:'Bearer ' + PW, ...(opt.headers||{}) } });
   if (r.status === 401) { logout('Mot de passe incorrect'); throw new Error('401'); }
@@ -235,236 +341,238 @@ async function api(path, opt = {}) {
   if (!r.ok) throw new Error(d.error || 'Erreur ' + r.status);
   return d;
 }
+const oops = (err) => { if (err.message !== '401') alert(err.message); };
 function logout(msg) {
   PW = ''; try { sessionStorage.removeItem('pw'); } catch (e) {}
   clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('lerr').textContent = msg || '';
 }
 $('lf').onsubmit = async (e) => {
   e.preventDefault(); PW = $('pw').value; $('lerr').textContent = '';
-  try { await start(); try { sessionStorage.setItem('pw', PW); } catch (e) {} }
+  try { await start(); try { sessionStorage.setItem('pw', PW); } catch (x) {} }
   catch (err) { if (err.message !== '401') $('lerr').textContent = err.message; }
 };
-$('out').onclick = () => logout();
+$('out').onclick = $('outM').onclick = () => logout();
 
-const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
-const dur = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); if (!m) return u || '';
-  const n = +m[1]; return m[2] === 'h' ? `${n} h` : m[2] === 'w' ? `${n} sem.` : `${n} jour${n > 1 ? 's' : ''}`; };
-let ZONES = [], creating = false;
+// ---------------------------------------------------------------- navigation
+function renderNav() {
+  const z = ZONES.find((x) => x.id === ZID);
+  const badge = (k) => k === 'alerts' && z?.open_alerts ? `<span class="badge">${z.open_alerts}</span>` : '';
+  $('nav').innerHTML = PAGES.map(([k, i, l]) => k === '-' ? '<div class="sep"></div>'
+    : `<a href="#${k}" data-p="${k}" class="${k === PAGE ? 'on' : ''}"><span>${i}</span>${l}${badge(k)}</a>`).join('');
+  $('mnav').innerHTML = PAGES.filter(([k]) => k !== '-').map(([k, i, l]) =>
+    `<a href="#${k}" data-p="${k}" class="${k === PAGE ? 'on' : ''}">${i} ${l}</a>`).join('');
+}
+function show(p, noLoad) {
+  if (!PAGES.some(([k]) => k === p)) p = 'home';
+  PAGE = p; ls.set('page', p);
+  document.querySelectorAll('.page').forEach((s) => s.classList.toggle('on', s.id === 'p-' + p));
+  renderNav();
+  if (p !== 'settings' && creating) { creating = false; }
+  if (!noLoad) loadPage();
+}
+window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
-async function loadZones(keep) {
+// ---------------------------------------------------------------- zones
+function zoneLabel(z) { return esc(z.name) + (z.locality ? ' — ' + esc(z.locality) : ''); }
+async function loadZones() {
   ZONES = await api('/zones');
-  $('zone').innerHTML = ZONES.map((z) => `<option value="${esc(z.id)}">${esc(z.name)}${z.locality ? ' — ' + esc(z.locality) : ''}</option>`).join('');
-  let s = keep; try { s = s || localStorage.getItem('zone'); } catch (e) {}
-  if (ZONES.some((z) => z.id === s)) $('zone').value = s;
-  $('zone').hidden = !ZONES.length;
-  // Vue d'ensemble de toutes les zones (utile dès 2 villages)
-  $('zonesCard').hidden = ZONES.length < 2;
-  $('zonesTbl').innerHTML = `<tr><th>Zone</th><th>Localité</th><th>Routeur</th><th class="n">Connectés</th><th>Alertes</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th></tr>` +
+  const opts = ZONES.map((z) => { const m = ago(z.last_sync_at), on = m !== null && m <= 10;
+    return `<option value="${esc(z.id)}">${on ? '🟢' : '🔴'} ${zoneLabel(z)}</option>`; }).join('');
+  $('zone').innerHTML = opts; $('zoneM').innerHTML = opts;
+  if (!ZONES.some((z) => z.id === ZID)) ZID = ZONES.some((z) => z.id === ls.get('zone')) ? ls.get('zone') : (ZONES[0]?.id || '');
+  $('zone').value = ZID; $('zoneM').value = ZID;
+  $('zonesTbl').innerHTML = `<tr><th>Zone</th><th>Localité</th><th>Routeur MikroTik</th><th>État</th><th class="n">Connectés</th><th>Alertes</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th></tr>` +
     ZONES.map((z) => { const m = ago(z.last_sync_at), on = m !== null && m <= 10;
-      return `<tr data-z="${esc(z.id)}" class="${z.id === $('zone').value ? 'cur' : ''}"><td><b>${esc(z.name)}</b></td><td>${esc(z.locality || '—')}</td>
-        <td><span class="dot" style="background:var(--${on ? 'ok' : 'bad'})"></span>${on ? 'En ligne' : m === null ? 'Jamais connecté' : 'Hors ligne'}</td>
+      return `<tr class="click" data-z="${esc(z.id)}"><td><b>${esc(z.name)}</b></td><td>${esc(z.locality || '—')}</td>
+        <td class="muted">${z.board ? esc(z.board) : '—'}${z.serial ? ' · n° ' + esc(z.serial) : ''}</td>
+        <td><span class="chip ${on ? 'ok' : 'bad'}">${on ? 'En ligne' : m === null ? 'Jamais connecté' : 'Hors ligne'}</span></td>
         <td class="n">${on && z.active != null ? z.active : '—'}</td>
         <td>${z.open_alerts ? `<span class="chip bad">${z.open_alerts}</span>` : '<span class="chip ok">0</span>'}</td>
         <td class="n">${F(z.today_gross)}</td><td class="n">${F(z.month_gross)}</td></tr>`; }).join('');
+  renderContext();
 }
+function renderContext() {
+  const z = ZONES.find((x) => x.id === ZID);
+  if (!z) { $('title').textContent = 'Aucune zone'; $('loc').textContent = ''; $('routerChip').innerHTML = ''; return; }
+  $('title').textContent = z.name;
+  $('loc').textContent = [z.locality, z.ssid ? 'Wi-Fi « ' + z.ssid + ' »' : null].filter(Boolean).join(' · ') || 'Localité non renseignée';
+  const m = ago(z.last_sync_at), on = m !== null && m <= 10;
+  $('routerChip').innerHTML = `<span class="dot" style="background:var(--${on ? 'ok' : 'bad'})"></span>
+    <b>${on ? 'Routeur en ligne' : m === null ? 'Routeur jamais connecté' : 'Routeur hors ligne'}</b>
+    <span class="muted">${esc(z.board || 'MikroTik')}${z.serial ? ' · n° ' + esc(z.serial) : ''}${m !== null ? ' · synchro ' + (m <= 1 ? 'à l\'instant' : 'il y a ' + dhm(m * 60)) : ''}</span>`;
+  renderNav();
+}
+// Changer de zone : on vide tout l'écran avant de charger, pour ne JAMAIS afficher les données d'une autre zone
+function selectZone(id) {
+  if (!id || id === ZID) return;
+  ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
+  $('zone').value = id; $('zoneM').value = id;
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo']
+    .forEach((x) => { $(x).innerHTML = ''; });
+  $('svg').innerHTML = ''; $('cq').value = ''; cFilter = 'all'; cRows = [];
+  $('cPricing').innerHTML = ''; $('pPricing').innerHTML = '';
+  if (creating) { creating = false; }
+  renderContext(); loadPage();
+}
+$('zone').onchange = () => selectZone($('zone').value);
+$('zoneM').onchange = () => selectZone($('zoneM').value);
+$('zonesTbl').onclick = (e) => { const r = e.target.closest('tr[data-z]'); if (!r) return; selectZone(r.dataset.z);
+  if (location.hash === '#home') show('home'); else location.hash = 'home'; };
+
+// ---------------------------------------------------------------- chargement
 async function start() {
   await loadZones();
   $('login').hidden = true; $('app').hidden = false;
-  if (!ZONES.length) { openSettings(true); return; }
-  await load();
-  clearInterval(timer); timer = setInterval(() => { load(); loadZones($('zone').value).catch(() => {}); }, 60000);
+  if (!ZONES.length) { openCreate(); return; }
+  const p = location.hash.slice(1) || ls.get('page') || 'home';
+  show(p);
+  clearInterval(timer);
+  timer = setInterval(() => { loadZones().catch(() => {}); loadPage(true); }, 60000);
 }
-$('zone').onchange = () => { try { localStorage.setItem('zone', $('zone').value); } catch (e) {} if (!$('setCard').hidden) openSettings(false); loadZones($('zone').value); load(); };
-$('zonesTbl').onclick = (e) => { const r = e.target.closest('tr[data-z]'); if (!r) return; $('zone').value = r.dataset.z; $('zone').onchange(); };
-
-// ---------- réglages / nouvelle zone
-function openSettings(isNew) {
-  creating = isNew;
-  const z = isNew ? {} : ZONES.find((x) => x.id === $('zone').value) || {};
-  $('setTitle').textContent = isNew ? 'Nouvelle zone Wi-Fi (un village, un routeur)' : 'Réglages de la zone';
-  $('fName').value = z.name || ''; $('fLoc').value = z.locality || ''; $('fSsid').value = z.ssid || '';
-  $('fPhone').value = z.support_phone || '';
-  $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
-  $('fCountryL').hidden = !isNew; $('install').hidden = isNew; $('fMsg').textContent = '';
-  $('fSave').textContent = isNew ? 'Créer la zone' : 'Enregistrer';
-  $('setCard').hidden = false; $('setCard').scrollIntoView({ behavior:'smooth', block:'start' });
-}
-$('setBtn').onclick = () => $('setCard').hidden ? openSettings(false) : ($('setCard').hidden = true);
-$('newBtn').onclick = () => openSettings(true);
-$('fCancel').onclick = () => { $('setCard').hidden = true; };
-$('setForm').onsubmit = async (e) => {
-  e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
-  const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
-  const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
-                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value) };
+// Charge ce dont la page affichée a besoin. "zid" protège contre une réponse arrivée après un changement de zone.
+async function loadPage(auto) {
+  if (!ZID || creating) return;
+  const zid = ZID;
   try {
-    if (creating) {
-      const r = await api('/zones', { method:'POST', body: JSON.stringify({ ...body, country: $('fCountry').value }) });
-      try { localStorage.setItem('zone', r.id); } catch (e) {}
-      await loadZones(r.id); openSettings(false);
-      $('fMsg').textContent = '✅ Zone créée avec 4 forfaits. Installe maintenant son routeur ci-dessous.';
-      clearInterval(timer); timer = setInterval(load, 60000);
-    } else {
-      await api('/zones/' + $('zone').value, { method:'PATCH', body: JSON.stringify(body) });
-      await loadZones($('zone').value); $('fMsg').textContent = '✅ Enregistré';
+    const need = { home:['stats','live'], live:['live'], codes:['stats','codes','lots'], sales:['stats'], plans:['stats'],
+                   alerts:['live'], settings:['live'], zones:[] }[PAGE] || [];
+    if (need.includes('stats')) { const d = await api(`/stats?zone=${encodeURIComponent(zid)}&days=${$('days').value}`); if (zid !== ZID) return; STATS = d; }
+    if (need.includes('live')) { const d = await api('/live?zone=' + encodeURIComponent(zid)); if (zid !== ZID) return; LIVE = d; }
+    if (PAGE === 'home') renderHome();
+    if (PAGE === 'live') renderLive();
+    if (PAGE === 'sales') renderSales();
+    if (PAGE === 'plans') renderPlans();
+    if (PAGE === 'alerts') renderAlerts();
+    if (PAGE === 'settings') renderSettings();
+    if (PAGE === 'codes') {
+      fillPricingSelects();
+      if (!auto || (!checked().length && document.activeElement !== $('cq'))) await loadCodes();
+      await loadLots(zid);
     }
-    load();
-  } catch (err) { if (err.message !== '401') $('fMsg').textContent = '⚠️ ' + err.message; }
-  $('fSave').disabled = false;
-};
-async function download(path, name) {
-  try { const blob = await api(path); const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
-  catch (err) { if (err.message !== '401') alert(err.message); }
+    $('upd').textContent = 'mis à jour à ' + new Date().toLocaleTimeString('fr-FR');
+  } catch (e) { if (e.message !== '401' && zid === ZID) $('upd').textContent = '⚠️ ' + e.message; }
 }
-$('dlSync').onclick = () => download(`/zones/${$('zone').value}/sync.rsc`, 'sync-zone.rsc');
-$('dlPortal').onclick = () => download(`/zones/${$('zone').value}/login.html`, 'login.html');
-$('newTok').onclick = async () => {
-  if (!confirm('Créer un nouveau jeton pour ce routeur ?\nL\'ancien ne marchera plus : il faudra retélécharger et réimporter le script de synchro.')) return;
-  try { await api(`/zones/${$('zone').value}/token`, { method:'POST' }); alert('Nouveau jeton créé. Télécharge le script de synchro et importe-le dans le routeur.'); }
-  catch (err) { if (err.message !== '401') alert(err.message); }
-};
 
-// ---------- nouveau forfait
-$('aCat').innerHTML = Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
-$('addForm').onsubmit = async (e) => {
-  e.preventDefault();
-  try {
-    await api('/pricing', { method:'POST', body: JSON.stringify({ zoneId: $('zone').value, label: $('aLabel').value,
-      category: $('aCat').value, duration: parseInt($('aDur').value, 10), unit: $('aUnit').value, price: parseInt($('aPrice').value, 10),
-      rate_down_k: Math.round(parseFloat($('aDown').value) * 1000), rate_up_k: Math.round(parseFloat($('aUp').value) * 1000),
-      shared_users: parseInt($('aDev').value, 10) }) });
-    $('aLabel').value = ''; alert('Forfait créé. Le routeur reçoit son profil et ses tickets à la prochaine synchro (2 min).');
-    load();
-  } catch (err) { if (err.message !== '401') alert(err.message); }
-};
-$('days').onchange = load;
-
-async function load() {
-  if (!$('zone').value) return;
-  let d;
-  try { d = await api(`/stats?zone=${encodeURIComponent($('zone').value)}&days=${$('days').value}`); }
-  catch (e) { if (e.message !== '401') $('alerts').innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; return; }
-  $('title').textContent = d.zone.name;
-  $('upd').textContent = 'mis à jour à ' + new Date().toLocaleTimeString('fr-FR');
-
-  // ---------- alertes
+// ---------------------------------------------------------------- vue d'ensemble
+function renderHome() {
+  const d = STATS, L = LIVE; if (!d) return;
   const al = [];
   const m = ago(d.zone.last_sync_at);
-  if (m === null) al.push(['bad', 'Le routeur ne s\'est jamais synchronisé : importe 02-sync-tickets.rsc dans le MikroTik.']);
-  else if (m > 10) al.push(['bad', `Routeur muet depuis ${m} min (coupure de courant, Starlink ou internet ?). Les ventes continuent tant qu'il reste du stock.`]);
+  if (m === null) al.push(['bad', 'Le routeur de cette zone ne s\'est jamais synchronisé : va dans Réglages & routeur pour l\'installer.']);
+  else if (m > 10) al.push(['bad', `Routeur muet depuis ${dhm(m * 60)} (coupure de courant, Starlink ou internet ?). Les ventes continuent tant qu'il reste du stock.`]);
   d.stock.filter((s) => s.active && s.free < 10).forEach((s) =>
-    al.push([s.free === 0 ? 'bad' : 'warn', `Stock bas pour « ${s.label} » : ${s.free} ticket(s) libre(s).`]));
+    al.push([s.free === 0 ? 'bad' : 'warn', `Stock bas pour « ${esc(s.label)} » : ${s.free} code(s) disponible(s).`]));
   d.issues.forEach((i) => al.push(['bad', `Client payé sans ticket : ${esc(i.phone)} · ${F(i.amount)} · ${esc(i.label)} · ${dt(i.created_at)}
      <button class="small" data-resolve="${esc(i.id)}">Attribuer un ticket</button>`]));
-  if (d.stale_pending) al.push(['warn', `${d.stale_pending} paiement(s) en attente depuis plus de 10 min : vérifie-les dans la liste ci-dessous.`]);
+  if (d.stale_pending) al.push(['warn', `${d.stale_pending} paiement(s) en attente depuis plus de 10 min : vérifie-les dans Ventes.`]);
   $('alerts').innerHTML = al.map(([t, h]) => `<div class="alert ${t}">${t === 'bad' ? '⚠️ ' : ''}${h}</div>`).join('');
-
-  // ---------- KPI
-  const k = d.kpi;
-  const sync = m === null ? ['bad','jamais'] : m <= 5 ? ['ok', m <= 1 ? 'à l\'instant' : `il y a ${m} min`] : ['bad', `il y a ${m} min`];
+  const k = d.kpi, st = L?.status, fresh = st && st.age <= (L.offline_min || 10) * 60;
   $('kpis').innerHTML = [
-    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} ticket(s) vendus`],
-    ['7 derniers jours', F(k.week_gross), 'chiffre d\'affaires brut'],
-    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} tickets · net ${F(k.month_net)}`],
-    ['Total depuis le début', F(k.all_gross), `commission comptée : ${d.fee_percent} %`],
-    ['Routeur MikroTik', `<span class="dot" style="background:var(--${sync[0] === 'ok' ? 'ok' : 'bad'})"></span>${sync[0] === 'ok' ? 'En ligne' : 'Hors ligne'}`, 'dernière synchro ' + sync[1]],
-  ].map(([t, v, s]) => `<div class="card kpi"><h2>${t}</h2><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
-
-  chart(d.daily);
-  live().catch((e) => { if (e.message !== '401') $('liveKpis').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
-  bars('byPricing', d.byPricing.map((r) => [r.label, r.gross, r.tickets]));
-  bars('byMethod', d.byMethod.map((r) => [OPS[r.method] || r.method, r.gross, r.tickets]));
-
-  // ---------- forfaits & stock
-  const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#stock');
-  if (!editing) {   // ne pas effacer une saisie en cours
-  const catSel = (id, v) => `<select data-f="category" data-id="${id}">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const num = (id, f, v, w, step, min) => `<input type="number" data-f="${f}" data-id="${id}" value="${v}" step="${step}" min="${min}" style="width:${w}px;text-align:right">`;
-  const mb = (k) => k ? +(k / 1000).toFixed(2) : '';
-  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Libres</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
-    d.stock.map((s) => {
-      const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
-      const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
-      return `<tr><td><input data-f="label" data-id="${s.id}" value="${esc(s.label)}" maxlength="30" style="width:130px;font-weight:700"><div class="muted" style="font-size:11px">profil ${esc(s.profile)}</div></td>
-        <td>${catSel(s.id, s.category)}</td><td>${esc(dur(s.uptime))}</td>
-        <td class="n">${num(s.id, 'price', s.price, 80, 50, 100)}</td>
-        <td class="n">${num(s.id, 'down', mb(s.rate_down_k), 64, 0.5, 0.1)}</td>
-        <td class="n">${num(s.id, 'up', mb(s.rate_up_k), 64, 0.5, 0.1)}</td>
-        <td class="n">${num(s.id, 'shared_users', s.shared_users || 1, 54, 1, 1)}</td>
-        <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
-        <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
-        <td><label><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''}> ${s.active ? 'oui' : 'non'}</label></td></tr>`;
-    }).join('');
-  }
-
-  // ---------- tickets papier
-  const keep = $('pPricing').value;
-  $('pPricing').innerHTML = d.stock.map((s) => `<option value="${s.id}">${esc(s.label)} — ${F(s.price)}</option>`).join('');
-  if (keep) $('pPricing').value = keep;
-  const keepC = $('cPricing').value;
-  $('cPricing').innerHTML = '<option value="">Tous les forfaits</option>' + d.stock.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join('');
-  $('cPricing').value = keepC;
-  // liste des codes : pas de rafraîchissement pendant une sélection ou une recherche en cours
-  if (!checked().length && document.activeElement !== $('cq')) loadCodes().catch(() => {});
-  $('aff').href = 'affiche.html?zone=' + encodeURIComponent($('zone').value);
-  const lots = await api('/paper?zone=' + encodeURIComponent($('zone').value)).catch(() => []);
-  $('lots').innerHTML = lots.length ? `<tr><th>Créé le</th><th>Lot</th><th>Forfait</th><th class="n">Tickets</th><th class="n">Valeur</th><th>Routeur</th><th></th></tr>` +
-    lots.map((l) => `<tr><td>${dt(l.created_at)}</td><td class="muted">${esc(l.lot)}</td><td>${esc(l.label)}</td>
-      <td class="n">${l.qty}</td><td class="n">${F(l.qty * l.price)}</td>
-      <td>${l.on_router === l.qty ? '<span class="chip success">prêt</span>' : `<span class="chip pending">${l.on_router}/${l.qty}</span>`}</td>
-      <td><a href="tickets-papier.html?lot=${encodeURIComponent(l.lot)}" target="_blank"><button class="small" type="button">🖨 Imprimer</button></a></td></tr>`).join('')
-    : '<tr><td class="muted">Aucun lot papier pour l\'instant.</td></tr>';
-
-  // ---------- paiements
-  $('recent').innerHTML = `<tr><th>Date</th><th>Téléphone</th><th>Forfait</th><th class="n">Montant</th><th>Opérateur</th><th>Statut</th><th>Ticket</th></tr>` +
-    (d.recent.length ? d.recent.map((p) => `<tr><td>${dt(p.created_at)}</td><td>${esc(p.phone)}</td><td>${esc(p.label)}</td>
+    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`],
+    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`],
+    ['Connectés maintenant', fresh ? st.active : '—', L ? `pic aujourd'hui : ${L.peak_today}` : ''],
+    ['Codes disponibles', d.stock.filter((s) => s.active).reduce((a, s) => a + s.free, 0), 'en vente en ligne'],
+  ].map(([t, v, s]) => `<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+  const max = Math.max(1, ...d.stock.map((s) => s.free));
+  $('homeStock').innerHTML = d.stock.filter((s) => s.active).map((s) => `<div class="bar"><div class="lab" title="${esc(s.label)}">${esc(s.label)}</div>
+    <div class="trk"><div class="fill" style="width:${Math.max(2, s.free / max * 100)}%;background:var(--${s.free === 0 ? 'bad' : s.free < 10 ? 'warn' : 'c1'})"></div></div>
+    <div class="val">${s.free}<div class="muted" style="font-weight:400;font-size:12px">${s.sold} vendus</div></div></div>`).join('') || '<p class="muted">Aucun forfait en vente.</p>';
+  $('homeChart').innerHTML = L ? hours(L.hours) : '';
+  $('homeRecent').innerHTML = payRows(d.recent.slice(0, 6));
+}
+function hours(h) {
+  const max = Math.max(1, ...h.map((x) => x.max));
+  return `<div class="hbars">${h.map((x) => `<div style="height:${x.max / max * 100}%" title="${x.h} h : ${x.max} connecté(s)"></div>`).join('')}</div>
+    <div class="hlab">${h.map((x, i) => `<span>${i % 3 === 0 ? x.h + 'h' : ''}</span>`).join('')}</div>`;
+}
+function payRows(rows) {
+  return `<tr><th>Date</th><th>Téléphone</th><th>Forfait</th><th class="n">Montant</th><th>Opérateur</th><th>Statut</th><th>Code</th></tr>` +
+    (rows.length ? rows.map((p) => `<tr><td>${dt(p.created_at)}</td><td>${esc(p.phone)}</td><td>${esc(p.label)}</td>
       <td class="n">${F(p.amount)}</td><td>${esc(OPS[p.method] || p.method || '—')}</td>
       <td><span class="chip ${esc(p.status)}">${STAT[p.status] || esc(p.status)}</span>
         ${p.status === 'pending' ? `<button class="small ghost" data-recheck="${esc(p.id)}">Vérifier</button>` : ''}</td>
-      <td><b>${esc(p.code || '')}</b></td></tr>`).join('')
-      : '<tr><td colspan="7" class="muted">Aucun paiement pour l\'instant.</td></tr>');
+      <td><span class="code" style="font-size:14px">${esc(p.code || '')}</span></td></tr>`).join('')
+      : '<tr><td colspan="7" class="empty">Aucun paiement pour l\'instant.</td></tr>');
 }
 
-// ---------- codes de connexion
-const CF = [['all','Tous'],['available','Disponibles en ligne'],['sold','Vendus'],['paper','Papier'],['waiting','En route'],['disabled','Suspendus']];
+// ---------------------------------------------------------------- en direct
+function renderLive() {
+  const d = LIVE; if (!d) return;
+  const s = d.status, fresh = s && s.age <= d.offline_min * 60;
+  $('liveAge').textContent = s ? `· rapport ${s.age < 90 ? 'à l\'instant' : 'il y a ' + dhm(s.age)}` : '';
+  if (!s) {
+    $('liveKpis').innerHTML = '<p class="muted" style="margin:0">Pas encore de rapport du routeur de cette zone. Il arrive tout seul à chaque synchro (2 min).</p>';
+    $('liveChart').innerHTML = ''; $('sessions').innerHTML = ''; return;
+  }
+  const memPct = s.total_mem ? Math.round((1 - s.free_mem / s.total_mem) * 100) : null;
+  $('liveKpis').innerHTML = [
+    ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`],
+    ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot'],
+    ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
+    ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? '⚠️ très chargé' : 'charge actuelle'],
+    ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
+  ].map(([t, v, x]) => `<div class="mini"><div class="s">${t}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
+  $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
+  const list = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
+  $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th></tr>` +
+    list.map((c) => `<tr><td><span class="code">${esc(c.user)}</span></td><td>${esc(c.label || '—')}</td>
+      <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
+      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td></tr>`).join('')
+    : `<tr><td class="empty">${fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
+}
+
+// ---------------------------------------------------------------- codes
+const CF = [['all','Tous'],['available','Disponibles en ligne'],['sold','Vendus'],['used','Déjà utilisés'],['paper','Papier'],['waiting','En route'],['disabled','Suspendus']];
 let cFilter = 'all', cRows = [], cOffset = 0, cTimer;
+function fillPricingSelects() {
+  if (!STATS) return;
+  const keepC = $('cPricing').value, keepP = $('pPricing').value;
+  $('cPricing').innerHTML = '<option value="">Tous les forfaits</option>' + STATS.stock.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join('');
+  $('pPricing').innerHTML = STATS.stock.map((s) => `<option value="${s.id}">${esc(s.label)} — ${F(s.price)}</option>`).join('');
+  if ([...$('cPricing').options].some((o) => o.value === keepC)) $('cPricing').value = keepC;
+  if (keepP && [...$('pPricing').options].some((o) => o.value === keepP)) $('pPricing').value = keepP;
+  $('aff').href = 'affiche.html?zone=' + encodeURIComponent(ZID);
+}
 async function loadCodes(more) {
-  if (!$('zone').value) return;
+  const zid = ZID; if (!zid) return;
   if (!more) cOffset = 0;
-  const qs = new URLSearchParams({ zone: $('zone').value, filter: cFilter, q: $('cq').value, pricing: $('cPricing').value, offset: cOffset, limit: 100 });
+  const qs = new URLSearchParams({ zone: zid, filter: cFilter, q: $('cq').value, pricing: $('cPricing').value, offset: cOffset, limit: 100 });
   const d = await api('/tickets?' + qs);
+  if (zid !== ZID) return;
   cRows = more ? cRows.concat(d.rows) : d.rows; cOffset = cRows.length;
   const c = d.count;
-  $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="small ${k === cFilter ? '' : 'ghost'}" data-cf="${k}">${l} · ${k === 'all' ? c.total : c[k]}</button>`).join('');
+  $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="${k === cFilter ? 'on' : ''}" data-cf="${k}">${l} · ${k === 'all' ? c.total : c[k]}</button>`).join('');
   const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? '⏳ suspension en cours' : 'Suspendu'}</span>`
     : r.flag_pending ? '<span class="chip pending">⏳ réactivation en cours</span>'
+    : r.online ? '<span class="chip ok">🟢 Connecté</span>'
+    : r.first_used_at ? '<span class="chip grey">Utilisé</span>'
     : r.status === 'sold' ? '<span class="chip success">Vendu</span>'
     : r.status === 'free' ? `<span class="chip ok">${r.channel === 'paper' ? 'Prêt (papier)' : 'Disponible'}</span>`
     : '<span class="chip pending">En route vers le routeur</span>';
-  $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code</th><th>Forfait</th><th>Origine</th><th>État</th><th>Client</th><th>Date</th><th></th></tr>` +
+  $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code</th><th>Forfait</th><th>Origine</th><th>État</th><th>Client</th><th>1ʳᵉ connexion</th><th>Créé / vendu</th><th></th></tr>` +
     cRows.map((r) => `<tr><td><input type="checkbox" data-cid="${r.id}"></td>
-      <td><b style="font-family:ui-monospace,Consolas,monospace;font-size:16px;letter-spacing:.06em">${esc(r.code)}</b>${r.online ? ' <span title="Connecté en ce moment">🟢</span>' : ''}</td>
+      <td><span class="code">${esc(r.code)}</span></td>
       <td>${esc(r.label)} <span class="muted">· ${F(r.price)}</span></td>
       <td class="muted">${r.channel === 'paper' ? 'Papier · ' + esc(r.lot || '') : 'Vente en ligne'}</td>
       <td>${state(r)}</td><td>${esc(r.phone || '—')}</td>
-      <td class="muted">${dt(r.sold_at || r.created_at)}${r.sold_at ? '' : ' (créé)'}</td>
+      <td class="muted">${dt(r.first_used_at)}</td>
+      <td class="muted">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</td>
       <td><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled ? 0 : 1}">${r.disabled ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
-    : '<tr><td class="muted">Aucun code ne correspond.</td></tr>';
+    : '<tr><td class="empty">Aucun code ne correspond.</td></tr>';
   $('cMore').hidden = cRows.length >= c.matching;
   $('cInfo').textContent = `${cRows.length} affiché(s) sur ${c.matching}`;
 }
 async function setDisabled(ids, disabled) {
   if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
   if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro (2 min).`)) return;
-  try { const r = await api('/tickets/disable', { method:'POST', body: JSON.stringify({ zone: $('zone').value, ids, disabled }) });
-    $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'} — appliqué par le routeur dans 2 min.`; await loadCodes(); }
-  catch (err) { if (err.message !== '401') alert(err.message); }
+  try { const r = await api('/tickets/disable', { method:'POST', body: JSON.stringify({ zone: ZID, ids, disabled }) });
+    await loadCodes(); $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'} — appliqué par le routeur dans 2 min.`; }
+  catch (err) { oops(err); }
 }
 const checked = () => [...document.querySelectorAll('input[data-cid]:checked')].map((x) => +x.dataset.cid);
 $('cSusp').onclick = () => setDisabled(checked(), true);
 $('cReact').onclick = () => setDisabled(checked(), false);
-$('cMore').onclick = () => loadCodes(true).catch(() => {});
+$('cMore').onclick = () => loadCodes(true).catch(oops);
 $('cq').oninput = () => { clearTimeout(cTimer); cTimer = setTimeout(() => loadCodes().catch(() => {}), 350); };
 $('cPricing').onchange = () => loadCodes().catch(() => {});
 $('codesCard').addEventListener('click', (e) => {
@@ -473,83 +581,67 @@ $('codesCard').addEventListener('click', (e) => {
   if (e.target.id === 'cAll') document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = e.target.checked; });
 });
 $('cPrint').onclick = () => {
-  if (!cRows.length) return;
+  if (!cRows.length) return alert('Aucun code à imprimer.');
   const w = window.open('', '_blank'); if (!w) return alert('Autorise les fenêtres pour imprimer.');
-  const zn = ZONES.find((z) => z.id === $('zone').value)?.name || '';
-  w.document.write(`<!DOCTYPE html><meta charset="utf-8"><title>Codes ${esc(zn)}</title>
+  const z = ZONES.find((x) => x.id === ZID) || {};
+  w.document.write(`<!DOCTYPE html><meta charset="utf-8"><title>Codes ${esc(z.name)}</title>
     <style>body{font-family:system-ui,Arial;font-size:12px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 6px;text-align:left}
     td.c{font-family:Consolas,monospace;font-size:15px;font-weight:700;letter-spacing:.08em}</style>
-    <h2>${esc(zn)} — codes (${esc(CF.find((x) => x[0] === cFilter)[1])}) — ${new Date().toLocaleString('fr-FR')}</h2>
+    <h2>${esc(z.name)}${z.locality ? ' — ' + esc(z.locality) : ''} — codes (${esc(CF.find((x) => x[0] === cFilter)[1])}) — ${new Date().toLocaleString('fr-FR')}</h2>
     <table><tr><th>Code</th><th>Forfait</th><th>Prix</th><th>Origine</th><th>État</th><th>Client</th></tr>
     ${cRows.map((r) => `<tr><td class="c">${esc(r.code)}</td><td>${esc(r.label)}</td><td>${F(r.price)}</td><td>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'En ligne'}</td>
-      <td>${r.disabled ? 'Suspendu' : r.status === 'sold' ? 'Vendu' : r.status === 'free' ? 'Disponible' : 'En route'}</td><td>${esc(r.phone || '')}</td></tr>`).join('')}</table>`);
+      <td>${r.disabled ? 'Suspendu' : r.first_used_at ? 'Utilisé' : r.status === 'sold' ? 'Vendu' : r.status === 'free' ? 'Disponible' : 'En route'}</td><td>${esc(r.phone || '')}</td></tr>`).join('')}</table>`);
   w.document.close(); w.focus(); w.print();
 };
-
-// ---------- en direct
-const bytes = (n) => n == null ? '—' : n < 1e6 ? Math.round(n / 1e3) + ' Ko' : n < 1e9 ? (n / 1e6).toFixed(1).replace('.', ',') + ' Mo' : (n / 1e9).toFixed(2).replace('.', ',') + ' Go';
-const dhm = (s) => { if (s == null) return '—'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return d ? `${d} j ${h} h` : h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`; };
-const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket' };
-async function live() {
-  const d = await api('/live?zone=' + encodeURIComponent($('zone').value));
-  const s = d.status, fresh = s && s.age <= d.offline_min * 60;
-  $('liveDot').style.background = `var(--${fresh ? 'ok' : 'bad'})`;
-  $('liveAge').textContent = s ? ` · rapport ${s.age < 90 ? 'à l\'instant' : 'il y a ' + dhm(s.age)}` : '';
-  if (!s) {
-    $('liveKpis').innerHTML = '<p class="muted" style="margin:0">Pas encore de rapport du routeur. Il arrive tout seul à la prochaine synchro (2 min) après la mise à jour du serveur.</p>';
-    $('liveChart').innerHTML = ''; $('sessions').innerHTML = '';
-  } else {
-    const memPct = s.total_mem ? Math.round((1 - s.free_mem / s.total_mem) * 100) : null;
-    $('liveKpis').innerHTML = [
-      ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`],
-      ['Tickets sur le routeur', s.users ?? '—', 'comptes hotspot'],
-      ['Routeur en marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
-      ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? '⚠️ très chargé' : 'charge actuelle'],
-      ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
-    ].map(([t, v, x]) => `<div class="mini"><div class="s">${t}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
-    const max = Math.max(1, ...d.hours.map((h) => h.max));
-    $('liveChart').innerHTML = `<div class="s muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>
-      <div class="hbars">${d.hours.map((h) => `<div style="height:${h.max / max * 100}%" title="${h.h} h : ${h.max} connecté(s)"></div>`).join('')}</div>
-      <div class="hlab">${d.hours.map((h, i) => `<span>${i % 3 === 0 ? h.h + 'h' : ''}</span>`).join('')}</div>`;
-    const list = fresh ? d.sessions : [];
-    $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th></tr>` +
-      list.sort((a, b) => (b.dl || 0) - (a.dl || 0)).map((c) => `<tr><td><b>${esc(c.user)}</b></td><td>${esc(c.label || '—')}</td>
-        <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
-        <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td></tr>`).join('')
-      : `<tr><td class="muted">${fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
-  }
-  // canaux d'alerte + historique
-  const c = d.channels;
-  $('chan').innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-      <span class="chip ${c.whatsapp ? 'ok' : 'warn'}">WhatsApp : ${c.whatsapp ? 'activé' : 'non configuré'}</span>
-      <span class="chip ${c.telegram ? 'ok' : 'warn'}">Telegram : ${c.telegram ? 'activé' : 'non configuré'}</span>
-      ${c.whatsapp || c.telegram ? '<button class="small ghost" id="testAlert" type="button">Envoyer un message test</button>' : ''}</div>
-    <p class="muted" style="font-size:13px;margin:8px 0 0">Tu es prévenu quand un routeur est hors ligne depuis ${d.offline_min} min, quand il redémarre,
-      quand un forfait passe sous ${d.low_stock} tickets, et quand un client a payé sans recevoir de ticket. Une seule alerte par problème, puis un message quand c'est réglé.</p>`;
-  $('alertLog').innerHTML = d.alerts.length ? `<tr><th>Date</th><th>Sujet</th><th>Message</th><th>État</th><th>Envoyée par</th></tr>` +
-    d.alerts.map((a) => `<tr><td>${dt(a.created_at)}</td><td>${esc(KIND[a.kind] || (a.kind.startsWith('stock') ? 'Stock' : a.kind))}</td>
-      <td style="white-space:normal;min-width:220px">${esc(a.message)}</td>
-      <td>${a.resolved_at ? (a.kind === 'reboot' ? '<span class="chip warn">info</span>' : `<span class="chip ok">réglée ${dt(a.resolved_at)}</span>`) : `<span class="chip ${esc(a.level)}">en cours</span>`}</td>
-      <td class="muted">${esc(a.sent || '—')}</td></tr>`).join('')
-    : '<tr><td class="muted">Aucune alerte pour cette zone. 👍</td></tr>';
+async function loadLots(zid) {
+  const lots = await api('/paper?zone=' + encodeURIComponent(zid)).catch(() => []);
+  if (zid !== ZID) return;
+  $('lots').innerHTML = lots.length ? `<tr><th>Créé le</th><th>Lot</th><th>Forfait</th><th class="n">Tickets</th><th class="n">Valeur</th><th>Routeur</th><th></th></tr>` +
+    lots.map((l) => `<tr><td>${dt(l.created_at)}</td><td class="muted">${esc(l.lot)}</td><td>${esc(l.label)}</td>
+      <td class="n">${l.qty}</td><td class="n">${F(l.qty * l.price)}</td>
+      <td>${l.on_router === l.qty ? '<span class="chip success">prêt</span>' : `<span class="chip pending">${l.on_router}/${l.qty}</span>`}</td>
+      <td><a href="tickets-papier.html?lot=${encodeURIComponent(l.lot)}" target="_blank"><button class="small" type="button">🖨 Imprimer</button></a>
+        <button class="small ghost" type="button" data-lot="${esc(l.lot)}">Voir les codes</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun lot papier pour cette zone.</td></tr>';
 }
-document.addEventListener('click', async (e) => {
-  if (e.target.id !== 'testAlert') return;
-  e.target.disabled = true;
-  try { const r = await api('/alerts/test', { method:'POST' }); alert('Message envoyé sur : ' + r.sent.join(', ')); }
-  catch (err) { if (err.message !== '401') alert(err.message); }
-  e.target.disabled = false;
-});
+$('lots').addEventListener('click', (e) => { const b = e.target.closest('[data-lot]'); if (!b) return;
+  cFilter = 'paper'; $('cq').value = b.dataset.lot; loadCodes().catch(oops); $('codesCard').scrollIntoView({ behavior:'smooth' }); });
+$('pMake').onclick = async () => {
+  const qty = parseInt($('pQty').value, 10);
+  const label = $('pPricing').selectedOptions[0]?.textContent || '';
+  const z = ZONES.find((x) => x.id === ZID);
+  if (!confirm(`Créer ${qty} tickets papier « ${label} » pour la zone ${z?.name} ?\nIls seront ajoutés à SON routeur et valables dès qu'on les tape.`)) return;
+  $('pMake').disabled = true;
+  try {
+    const r = await api('/paper', { method:'POST', body: JSON.stringify({ zoneId: ZID, pricingId: parseInt($('pPricing').value, 10), qty }) });
+    alert(`Lot ${r.lot} créé (${r.qty} tickets).\nAttends la prochaine synchro du routeur (2 min) puis clique « Imprimer ».`);
+    loadPage();
+  } catch (err) { oops(err); }
+  $('pMake').disabled = false;
+};
 
+// ---------------------------------------------------------------- ventes
+function renderSales() {
+  const d = STATS; if (!d) return;
+  const k = d.kpi;
+  $('saleKpis').innerHTML = [
+    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`],
+    ['7 derniers jours', F(k.week_gross), 'chiffre d\'affaires brut'],
+    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`],
+    ['Depuis le début', F(k.all_gross), `commission comptée : ${d.fee_percent} %`],
+  ].map(([t, v, s]) => `<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+  chart(d.daily);
+  bars('byPricing', d.byPricing.map((r) => [r.label, r.gross, r.tickets]));
+  bars('byMethod', d.byMethod.map((r) => [OPS[r.method] || r.method, r.gross, r.tickets]));
+  $('recent').innerHTML = payRows(d.recent);
+}
 function bars(id, rows) {
   const max = Math.max(1, ...rows.map((r) => r[1]));
   $(id).innerHTML = rows.length ? rows.map(([lab, v, n]) => `<div class="bar"><div class="lab" title="${esc(lab)}">${esc(lab)}</div>
     <div class="trk"><div class="fill" style="width:${Math.max(2, v / max * 100)}%"></div></div>
-    <div class="val">${F(v)}<div class="muted" style="font-weight:400;font-size:12px">${n} ticket(s)</div></div></div>`).join('')
+    <div class="val">${F(v)}<div class="muted" style="font-weight:400;font-size:12px">${n} vente(s)</div></div></div>`).join('')
     : '<p class="muted">Pas encore de ventes sur la période.</p>';
 }
-
 function chart(days) {
   const svg = $('svg'), W = svg.clientWidth || 800, H = 220, pl = 52, pb = 26, pt = 10;
   const max = Math.max(1000, ...days.map((d) => d.gross));
@@ -570,22 +662,54 @@ function chart(days) {
       g += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--muted)">${d.day.slice(8, 10)}/${d.day.slice(5, 7)}</text>`;
   });
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
-  const show = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; const d = days[i];
-    $('tip').textContent = `${new Date(d.day).toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long' })} : ${F(d.gross)} brut · ${F(d.net)} net · ${d.tickets} ticket(s)`; };
-  svg.onmousemove = show; svg.onclick = show;
+  const showTip = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; const d = days[i];
+    $('tip').textContent = `${new Date(d.day).toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long' })} : ${F(d.gross)} brut · ${F(d.net)} net · ${d.tickets} vente(s)`; };
+  svg.onmousemove = showTip; svg.onclick = showTip;
 }
-
-// ---------- actions
-document.addEventListener('click', async (e) => {
-  const b = e.target.closest('button[data-resolve],button[data-recheck]'); if (!b) return;
-  b.disabled = true;
+$('days').onchange = () => loadPage();
+$('csv').onclick = async () => {
   try {
-    if (b.dataset.resolve) { const r = await api('/resolve/' + b.dataset.resolve, { method:'POST' });
-      alert('Ticket attribué : ' + r.code + '\nIl s\'affichera aussi au client dans « Retrouver mon ticket ».'); }
-    else await api('/recheck/' + b.dataset.recheck, { method:'POST' });
-    load();
-  } catch (err) { if (err.message !== '401') alert(err.message); b.disabled = false; }
-});
+    const blob = await api(`/export.csv?zone=${encodeURIComponent(ZID)}&days=${$('days').value}`);
+    const z = ZONES.find((x) => x.id === ZID);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `ventes-${(z?.name || 'zone').normalize('NFD').replace(/[^\w]+/g, '-').toLowerCase()}-${$('days').value}j.csv`; a.click();
+  } catch (err) { oops(err); }
+};
+
+// ---------------------------------------------------------------- forfaits
+function renderPlans() {
+  const d = STATS; if (!d) return;
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#stock')) return;  // saisie en cours
+  const catSel = (id, v) => `<select data-f="category" data-id="${id}">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const num = (id, f, v, w, step, min) => `<input type="number" data-f="${f}" data-id="${id}" value="${v}" step="${step}" min="${min}" style="width:${w}px;text-align:right">`;
+  const mb = (k) => k ? +(k / 1000).toFixed(2) : '';
+  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
+    d.stock.map((s) => {
+      const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
+      const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
+      return `<tr><td><input data-f="label" data-id="${s.id}" value="${esc(s.label)}" maxlength="30" style="width:130px;font-weight:700"><div class="muted" style="font-size:11px">profil ${esc(s.profile)}</div></td>
+        <td>${catSel(s.id, s.category)}</td><td>${esc(dur(s.uptime))}</td>
+        <td class="n">${num(s.id, 'price', s.price, 80, 50, 100)}</td>
+        <td class="n">${num(s.id, 'down', mb(s.rate_down_k), 64, 0.5, 0.1)}</td>
+        <td class="n">${num(s.id, 'up', mb(s.rate_up_k), 64, 0.5, 0.1)}</td>
+        <td class="n">${num(s.id, 'shared_users', s.shared_users || 1, 54, 1, 1)}</td>
+        <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
+        <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
+        <td><label><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''}> ${s.active ? 'oui' : 'non'}</label></td></tr>`;
+    }).join('');
+}
+$('aCat').innerHTML = Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+$('addForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api('/pricing', { method:'POST', body: JSON.stringify({ zoneId: ZID, label: $('aLabel').value,
+      category: $('aCat').value, duration: parseInt($('aDur').value, 10), unit: $('aUnit').value, price: parseInt($('aPrice').value, 10),
+      rate_down_k: Math.round(parseFloat($('aDown').value) * 1000), rate_up_k: Math.round(parseFloat($('aUp').value) * 1000),
+      shared_users: parseInt($('aDev').value, 10) }) });
+    $('aLabel').value = ''; alert('Forfait créé. Le routeur de cette zone reçoit son profil et ses codes à la prochaine synchro (2 min).');
+    loadPage();
+  } catch (err) { oops(err); }
+};
 document.addEventListener('change', async (e) => {
   const t = e.target;
   try {
@@ -597,29 +721,110 @@ document.addEventListener('change', async (e) => {
       await api('/pricing/' + t.dataset.id, { method:'PATCH', body: JSON.stringify(body) });
       t.style.borderColor = 'var(--ok)'; setTimeout(() => { t.style.borderColor = ''; }, 1500);
     }
-    if (t.dataset.active) { await api('/pricing/' + t.dataset.active, { method:'PATCH', body: JSON.stringify({ active: t.checked }) }); load(); }
-  } catch (err) { if (err.message !== '401') { alert(err.message); load(); } }
+    if (t.dataset.active) { await api('/pricing/' + t.dataset.active, { method:'PATCH', body: JSON.stringify({ active: t.checked }) }); loadPage(); }
+  } catch (err) { oops(err); loadPage(); }
 });
-$('pMake').onclick = async () => {
-  const qty = parseInt($('pQty').value, 10);
-  const label = $('pPricing').selectedOptions[0]?.textContent || '';
-  if (!confirm(`Créer ${qty} tickets papier « ${label} » ?\nIls seront ajoutés au routeur et valables dès qu'on les tape.`)) return;
-  $('pMake').disabled = true;
-  try {
-    const r = await api('/paper', { method:'POST', body: JSON.stringify({ zoneId: $('zone').value, pricingId: parseInt($('pPricing').value, 10), qty }) });
-    alert(`Lot ${r.lot} créé (${r.qty} tickets).\nAttends la prochaine synchro du routeur (2 min) puis clique « Imprimer ».`);
-    load();
-  } catch (err) { if (err.message !== '401') alert(err.message); }
-  $('pMake').disabled = false;
-};
-$('csv').onclick = async () => {
-  try {
-    const blob = await api(`/export.csv?zone=${encodeURIComponent($('zone').value)}&days=${$('days').value}`);
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ventes-${$('days').value}j.csv`; a.click();
-  } catch (err) { if (err.message !== '401') alert(err.message); }
-};
-window.addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(load, 300); });
 
+// ---------------------------------------------------------------- alertes
+function renderAlerts() {
+  const d = LIVE; if (!d) return;
+  const c = d.channels;
+  $('chan').innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <span class="chip ${c.whatsapp ? 'ok' : 'warn'}">WhatsApp : ${c.whatsapp ? 'activé' : 'non configuré'}</span>
+      <span class="chip ${c.telegram ? 'ok' : 'warn'}">Telegram : ${c.telegram ? 'activé' : 'non configuré'}</span>
+      ${c.whatsapp || c.telegram ? '<button class="small ghost" id="testAlert" type="button">Envoyer un message test</button>' : ''}</div>
+    <p class="note">Tu es prévenu quand un routeur est hors ligne depuis ${d.offline_min} min, quand il redémarre, quand un autre routeur
+      utilise le jeton d'une zone, quand un forfait passe sous ${d.low_stock} codes, et quand un client a payé sans recevoir de code.
+      Chaque message indique le nom de la zone concernée. Une seule alerte par problème, puis un message quand c'est réglé.</p>`;
+  $('alertLog').innerHTML = d.alerts.length ? `<tr><th>Date</th><th>Sujet</th><th>Message</th><th>État</th><th>Envoyée par</th></tr>` +
+    d.alerts.map((a) => `<tr><td>${dt(a.created_at)}</td><td>${esc(KIND[a.kind] || (a.kind.startsWith('stock') ? 'Stock' : a.kind))}</td>
+      <td style="white-space:normal;min-width:240px">${esc(a.message)}</td>
+      <td>${a.resolved_at ? (['reboot','router_changed'].includes(a.kind) ? '<span class="chip warn">info</span>' : `<span class="chip ok">réglée ${dt(a.resolved_at)}</span>`) : `<span class="chip ${esc(a.level)}">en cours</span>`}</td>
+      <td class="muted">${esc(a.sent || '—')}</td></tr>`).join('')
+    : '<tr><td class="empty">Aucune alerte pour cette zone. 👍</td></tr>';
+}
+document.addEventListener('click', async (e) => {
+  if (e.target.id === 'testAlert') {
+    e.target.disabled = true;
+    try { const r = await api('/alerts/test', { method:'POST' }); alert('Message envoyé sur : ' + r.sent.join(', ')); } catch (err) { oops(err); }
+    e.target.disabled = false; return;
+  }
+  const b = e.target.closest('button[data-resolve],button[data-recheck]'); if (!b) return;
+  b.disabled = true;
+  try {
+    if (b.dataset.resolve) { const r = await api('/resolve/' + b.dataset.resolve, { method:'POST' });
+      alert('Code attribué : ' + r.code + '\nIl s\'affichera aussi au client dans « Retrouver mon ticket ».'); }
+    else await api('/recheck/' + b.dataset.recheck, { method:'POST' });
+    loadPage();
+  } catch (err) { oops(err); b.disabled = false; }
+});
+
+// ---------------------------------------------------------------- réglages & routeur
+function fillForm(z) {
+  $('fName').value = z.name || ''; $('fLoc').value = z.locality || ''; $('fSsid').value = z.ssid || '';
+  $('fPhone').value = z.support_phone || '';
+  $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
+}
+function renderSettings() {
+  if (creating) return;
+  const z = ZONES.find((x) => x.id === ZID) || {};
+  $('setTitle').textContent = 'Réglages de la zone'; $('fSave').textContent = 'Enregistrer';
+  $('fCountryL').hidden = true; $('fCancel').hidden = true; $('routerCard').hidden = false; $('install').hidden = false;
+  if (!$('setForm').contains(document.activeElement)) fillForm(z);
+  const s = LIVE?.status, m = ago(z.last_sync_at);
+  $('routerInfo').innerHTML = [
+    ['État', m === null ? 'Jamais connecté' : m <= 10 ? '🟢 En ligne' : '🔴 Hors ligne'],
+    ['Dernière synchro', z.last_sync_at ? dt(z.last_sync_at) : '—'],
+    ['Modèle', s?.board || '—'], ['N° de série', s?.serial || '—'], ['Nom (identity)', s?.identity || '—'],
+    ['RouterOS', s?.version || '—'], ['Codes sur le routeur', s?.users ?? '—'],
+  ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+}
+function openCreate() {
+  creating = true; PAGE = 'settings';
+  document.querySelectorAll('.page').forEach((s) => s.classList.toggle('on', s.id === 'p-settings'));
+  renderNav();
+  $('setTitle').textContent = 'Nouvelle zone Wi-Fi (un village, un MikroTik)';
+  fillForm({}); $('fCountryL').hidden = false; $('fCancel').hidden = !ZONES.length;
+  $('routerCard').hidden = true; $('install').hidden = true; $('fMsg').textContent = '';
+  $('fSave').textContent = 'Créer la zone';
+  $('fName').focus();
+}
+$('newBtn').onclick = $('newBtn2').onclick = $('newM').onclick = openCreate;
+$('fCancel').onclick = () => { creating = false; show('settings'); };
+$('setForm').onsubmit = async (e) => {
+  e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
+  const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
+  const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
+                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value) };
+  try {
+    if (body.total_down_k && body.total_up_k && body.total_up_k > body.total_down_k &&
+        !confirm('Le débit d\'envoi (↑) est plus grand que le téléchargement (↓). C\'est presque toujours l\'inverse. Enregistrer quand même ?')) throw new Error('Rien n\'a été enregistré.');
+    if (creating) {
+      const r = await api('/zones', { method:'POST', body: JSON.stringify({ ...body, country: $('fCountry').value }) });
+      creating = false; ZID = r.id; ls.set('zone', r.id);
+      await loadZones(); show('settings');
+      $('fMsg').textContent = '✅ Zone créée avec 4 forfaits. Installe maintenant son routeur ci-dessous.';
+    } else {
+      await api('/zones/' + ZID, { method:'PATCH', body: JSON.stringify(body) });
+      await loadZones(); $('fMsg').textContent = '✅ Enregistré';
+    }
+  } catch (err) { if (err.message !== '401') $('fMsg').textContent = '⚠️ ' + err.message; }
+  $('fSave').disabled = false;
+};
+async function download(path, name) {
+  try { const blob = await api(path); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+  catch (err) { oops(err); }
+}
+$('dlSync').onclick = () => download(`/zones/${ZID}/sync.rsc`, 'sync-zone.rsc');
+$('dlPortal').onclick = () => download(`/zones/${ZID}/login.html`, 'login.html');
+$('newTok').onclick = async () => {
+  const z = ZONES.find((x) => x.id === ZID);
+  if (!confirm(`Créer un nouveau jeton pour le routeur de « ${z?.name} » ?\nL'ancien ne marchera plus : il faudra retélécharger et réimporter le script de synchro dans CE routeur.`)) return;
+  try { await api(`/zones/${ZID}/token`, { method:'POST' }); alert('Nouveau jeton créé. Télécharge le script de synchro et importe-le dans le routeur de cette zone.'); }
+  catch (err) { oops(err); }
+};
+
+window.addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(() => { if (PAGE === 'sales' && STATS) chart(STATS.daily); }, 300); });
 PW ? start().catch(() => logout()) : logout();
 </script>
 </body></html>
