@@ -1,22 +1,31 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)">$(endif)
-<title>Mon compte Wi-Fi</title>
+<title>Mon accès Wi-Fi</title>
 <style>
  body{margin:0;font-family:system-ui,Arial,sans-serif;background:#f3f6f4;color:#1d2421}
  .w{max-width:420px;margin:0 auto;padding:24px 16px}
- h1{color:#126B57;font-size:22px;text-align:center}
- table{width:100%;background:#fff;border-radius:16px;padding:10px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
- td{padding:9px 6px;border-bottom:1px solid #eef1ef} td:last-child{text-align:right;font-weight:700}
- button{width:100%;margin-top:16px;background:#9b1c1c;color:#fff;border:0;font-size:17px;font-weight:700;padding:14px;border-radius:12px}
+ .ok{text-align:center;font-size:48px;margin-top:8px}
+ h1{color:#126B57;font-size:22px;text-align:center;margin:6px 0 16px}
+ table{width:100%;background:#fff;border-radius:16px;padding:10px;box-shadow:0 2px 10px rgba(0,0,0,.06);border-collapse:separate}
+ td{padding:10px 6px;border-bottom:1px solid #eef1ef} td:last-child{text-align:right;font-weight:700}
+ tr:last-child td{border-bottom:0}
+ .big td:last-child{font-size:20px;color:#126B57}
+ .go{display:block;text-align:center;margin-top:16px;background:#126B57;color:#fff;text-decoration:none;font-size:17px;font-weight:700;padding:14px;border-radius:12px}
+ button{width:100%;margin-top:12px;background:#fff;color:#9b1c1c;border:2px solid #f1c9c9;font-size:16px;font-weight:700;padding:12px;border-radius:12px}
+ .note{color:#66716b;font-size:13px;text-align:center;margin-top:12px;line-height:1.5}
 </style></head>
 <body><div class="w">
- <h1>Bonjour $(username)</h1>
+ <div class="ok">✅</div>
+ <h1>Vous êtes connecté</h1>
  <table>
-  <tr><td>Temps restant</td><td>$(if session-time-left)$(session-time-left)$(else)—$(endif)</td></tr>
+  <tr><td>Code / identifiant</td><td>$(username)</td></tr>
+  <tr class="big"><td>Temps restant</td><td>$(if session-time-left)$(session-time-left)$(else)—$(endif)</td></tr>
   <tr><td>Connecté depuis</td><td>$(uptime)</td></tr>
   <tr><td>Données reçues</td><td>$(bytes-out-nice)</td></tr>
   <tr><td>Données envoyées</td><td>$(bytes-in-nice)</td></tr>
  </table>
+ <a class="go" href="http://www.google.com">Aller sur internet</a>
  <form action="$(link-logout)" name="logout"><input type="hidden" name="erase-cookie" value="on"><button type="submit">Me déconnecter</button></form>
+ <p class="note">Le temps restant se met à jour tout seul. Votre accès se termine aussi à la fin du délai d'utilisation de votre forfait.</p>
 </div></body></html>

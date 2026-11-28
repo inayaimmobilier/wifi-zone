@@ -97,6 +97,9 @@ const migrated = (async () => {
     'alter table accounts add column if not exists validity_override_s integer',
     'alter table accounts add column if not exists started_at timestamptz',
     'alter table accounts add column if not exists expired boolean not null default false',
+    // Comptes créés avant le délai d'utilisation : délai du forfait de leur dernière recharge
+    `update accounts a set validity_s = p.validity_s from pricings p
+      where a.validity_s is null and a.credit_s > 0 and p.zone_id=a.zone_id and p.profile=a.profile`,
     // Un code suspendu n'est jamais vendu en ligne
     `create or replace function assign_ticket(p_payment uuid, p_method text)
      returns text language plpgsql as $$
