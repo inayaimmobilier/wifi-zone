@@ -95,6 +95,7 @@ const migrated = (async () => {
        return t.code;
      end $$`,
   ]) await db.query(sql);
+  await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
 })().catch((e) => console.error('migration', e.message));
 const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
@@ -399,6 +400,24 @@ app.get('/api/router/ack', async (req, res) => {
   res.type('text/plain').send(`# ${rowCount} ok\n`);
 });
 
+// Tickets papier : vendus en espèces par un revendeur, on ne le sait qu'à leur 1re connexion.
+// Chaque ticket papier utilisé et pas encore compté devient une vente « PAPIER » (date = 1re connexion).
+async function countPaperSales(zoneId) {
+  await db.query(`
+    with x as (
+      select t.id, t.zone_id, t.pricing_id, p.label, p.price, t.first_used_at
+        from tickets t join pricings p on p.id=t.pricing_id
+       where t.channel='paper' and t.first_used_at is not null and t.payment_id is null
+         and ($1::uuid is null or t.zone_id=$1)
+       for update of t skip locked),
+    ins as (
+      insert into payments(zone_id,pricing_id,pricing_label,amount,phone,method,status,ticket_id,created_at,completed_at)
+      select zone_id, pricing_id, label, price, '', 'PAPIER', 'success', id, first_used_at, first_used_at from x
+      returning id, ticket_id)
+    update tickets t set status='sold', sold_at=coalesce(t.first_used_at, now()), payment_id=ins.id
+      from ins where t.id=ins.ticket_id`, [zoneId]);
+}
+
 // ---------------------------------------------------------------- SUIVI EN DIRECT
 // Durée RouterOS -> secondes : "1w2d03:04:05", "03:04:05" ou "3h4m5s"
 function durS(v) {
@@ -445,9 +464,11 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
-    if (sessions.length) await db.query(
-      'update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code = any($2)',
-      [z.id, sessions.map((s) => s.user)]);
+    if (sessions.length) {
+      const codes = sessions.map((s) => s.user);
+      await db.query('update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code = any($2)', [z.id, codes]);
+      await countPaperSales(z.id);   // un ticket papier qui se connecte = une vente (espèces chez le revendeur)
+    }
     // Redémarrage détecté (coupure de courant ?) : le compteur "en marche depuis" est reparti de zéro
     if (prev?.uptime_s && uptime !== null && uptime + 120 < prev.uptime_s) {
       await raise(z, 'reboot', 'warn', `Le routeur a redémarré (en marche depuis ${Math.round(uptime / 60)} min). Coupure de courant ?`, true);
@@ -541,6 +562,9 @@ function startMonitor() {
 // ============================================================ TABLEAU DE BORD GÉRANT
 // Page : https://mazone.com/admin.html  —  mot de passe = ADMIN_PASSWORD (fichier .env / Render)
 const FEE = Number(process.env.COMMISSION_PERCENT || 3) / 100;  // commission CinetPay de ton contrat
+// Ventes hors CinetPay : ticket papier (compté à sa 1re connexion), espèces, Mobile Money reçu directement
+const OFFLINE = ['PAPIER', 'ESPECES', 'MOMO_DIRECT'];
+const OFFLINE_SQL = OFFLINE.map((m) => `'${m}'`).join(',');
 const adminLimiter = rateLimit({ windowMs: 15 * 60_000, max: 300 });
 function admin(req, res, next) {
   const pw = process.env.ADMIN_PASSWORD;
@@ -660,9 +684,10 @@ app.get('/api/admin/stats', async (req, res) => {
     const zone = req.query.zone;
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
     const ok = "zone_id=$1 and status='success'";
-    const fee = (col) => `round(${col} * ${FEE})`;   // arrondi au franc, ligne par ligne
+    // Commission CinetPay seulement sur les paiements en ligne (pas sur papier ni vente directe), arrondie au franc
+    const fee = (col, m = 'method') => `(case when ${m} in (${OFFLINE_SQL}) then 0 else round(${col} * ${FEE}) end)`;
     const q = (sql, params = [zone]) => db.query(sql, params).then((r) => r.rows);
-    const [[z], [kpi], daily, byPricing, byMethod, stock, recent, issues, [pend]] = await Promise.all([
+    const [[z], [kpi], daily, byPricing, byMethod, stock, recent, issues, [pend], byChannel] = await Promise.all([
       q('select id, name, last_sync_at from zones where id=$1'),
       q(`select
            coalesce(sum(amount) filter (where completed_at::date = now()::date),0)::int as today_gross,
@@ -674,7 +699,7 @@ app.get('/api/admin/stats', async (req, res) => {
            coalesce(sum(amount),0)::int as all_gross
          from payments where ${ok}`),
       q(`select to_char(d,'YYYY-MM-DD') as day, coalesce(sum(p.amount),0)::int as gross,
-                coalesce(sum(p.amount - ${fee('p.amount')}),0)::int as net, count(p.id)::int as tickets
+                coalesce(sum(p.amount - ${fee('p.amount', 'p.method')}),0)::int as net, count(p.id)::int as tickets
            from generate_series(now()::date - ($2::int - 1), now()::date, interval '1 day') d
            left join payments p on p.zone_id=$1 and p.status='success' and p.completed_at::date = d::date
           group by d order by d`, [zone, days]),
@@ -700,9 +725,13 @@ app.get('/api/admin/stats', async (req, res) => {
           where zone_id=$1 and status='paid_no_stock' order by created_at`),
       q(`select count(*)::int as n from payments
           where zone_id=$1 and status='pending' and created_at between now()-interval '1 day' and now()-interval '10 minutes'`),
+      q(`select case when method='PAPIER' then 'papier' when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as channel,
+                count(*)::int as tickets, sum(amount)::int as gross
+           from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
+          group by 1 order by 3 desc`, [zone, days]),
     ]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
-    res.json({ zone: z, fee_percent: FEE * 100, kpi, daily, byPricing, byMethod, stock, recent, issues,
+    res.json({ zone: z, fee_percent: FEE * 100, kpi, daily, byPricing, byMethod, byChannel, stock, recent, issues,
                stale_pending: pend.n, stock_target: Number(STOCK_TARGET) });
   } catch (e) { console.error('admin/stats', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
@@ -740,6 +769,33 @@ app.post('/api/admin/alerts/test', async (_, res) => {
   if (!c.whatsapp && !c.telegram) return res.status(400).json({ error: 'Aucun canal configuré : ajoute les variables WhatsApp ou Telegram dans Railway.' });
   const r = await notify('✅ Test : les alertes de ta plateforme Wi-Fi arrivent bien ici.');
   r.sent.length ? res.json(r) : res.status(502).json({ error: 'Envoi impossible : ' + r.errors.join(', ') });
+});
+
+// Vente directe (client qui appelle, écrit sur WhatsApp ou paie en espèces) : le gérant encaisse lui-même,
+// la plateforme donne un code disponible de CETTE zone et compte la vente dans les statistiques.
+app.post('/api/admin/sell', async (req, res) => {
+  try {
+    const { zoneId, pricingId, method } = req.body || {};
+    if (!['ESPECES', 'MOMO_DIRECT'].includes(method)) throw new Error('Mode de paiement inconnu');
+    const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const { rows: [p] } = await db.query('select * from pricings where id=$1 and zone_id=$2', [pricingId, z.id]);
+    if (!p) throw new Error('Forfait inconnu');
+    let phone = '';
+    if (String(req.body.phone || '').replace(/\D/g, '')) {
+      phone = normalizePhone(req.body.phone, z.dial_code);
+      if (!phone) throw new Error('Numéro du client invalide');
+    }
+    const { rows: [pay] } = await db.query(
+      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone) values($1,$2,$3,$4,$5) returning id`,
+      [z.id, p.id, p.label, p.price, phone]);
+    const { rows: [r] } = await db.query('select assign_ticket($1,$2) as code', [pay.id, method]);
+    if (!r.code) {   // plus de code disponible : on n'enregistre pas de vente
+      await db.query('delete from payments where id=$1', [pay.id]);
+      throw new Error(`Plus aucun code « ${p.label} » disponible. Attends la prochaine synchro du routeur (2 min).`);
+    }
+    res.json({ code: r.code, label: p.label, price: p.price });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // Re-tenter l'attribution d'un ticket à un client payé sans stock (quand le stock est revenu)
@@ -929,7 +985,8 @@ app.get('/api/admin/export.csv', async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
   const { rows } = await db.query(`
     select to_char(completed_at,'YYYY-MM-DD HH24:MI') as date, pricing_label, amount, method, phone,
-           round(amount * ${FEE})::int as commission, (amount - round(amount * ${FEE}))::int as net
+           (case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end)::int as commission,
+           (amount - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end)::int as net
       from payments where zone_id=$1 and status='success' and completed_at > now() - ($2::int * interval '1 day')
      order by completed_at`, [req.query.zone, days]).catch(() => ({ rows: [] }));
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;

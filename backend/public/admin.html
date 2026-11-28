@@ -214,12 +214,23 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <select id="days" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
           <button class="ghost" type="button" id="csv">⬇ Export Excel (CSV)</button>
         </div></div>
-      <div class="grid kpis" id="saleKpis"></div>
+      <div class="card" id="sellCard"><h3>＋ Vendre un code (appel, WhatsApp, espèces)</h3>
+        <form id="sellForm" class="form">
+          <label>Forfait<select id="sPricing" required></select></label>
+          <label>Paiement reçu<select id="sMethod"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu sur mon numéro</option></select></label>
+          <label>Numéro du client (facultatif)<input id="sPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
+          <div class="formact"><button id="sGo">Donner un code</button>
+            <span class="muted" style="font-size:13px">La vente est comptée tout de suite dans les statistiques de cette zone.</span></div>
+        </form>
+        <div id="sellRes" hidden style="margin-top:14px;padding:14px;border-radius:12px;background:var(--okbg)"></div>
+      </div>
+      <div class="grid kpis" id="saleKpis" style="margin-top:12px"></div>
       <div class="card" id="chart"><h3>Ventes par jour (F CFA)</h3>
         <div class="tip" id="tip">Touchez une barre pour le détail</div><svg id="svg" role="img" aria-label="Ventes par jour"></svg></div>
       <div class="grid two" style="margin-top:12px">
+        <div class="card"><h3>Par canal de vente</h3><div id="byChannel"></div></div>
         <div class="card"><h3>Par forfait</h3><div id="byPricing"></div></div>
-        <div class="card"><h3>Par opérateur</h3><div id="byMethod"></div></div>
+        <div class="card"><h3>Par moyen de paiement</h3><div id="byMethod"></div></div>
       </div>
       <div class="card"><h3>Paiements</h3><div class="scroll"><table id="recent"></table></div></div>
     </section>
@@ -310,7 +321,9 @@ const OPS = { OM_CI:'Orange Money', MTN_CI:'MTN MoMo', MOOV_CI:'Moov Money', WAV
   orange_ci:'Orange Money', mtn_ci:'MTN MoMo', moov_ci:'Moov Money', wave_ci:'Wave',
   mtn_bj:'MTN MoMo', moov_bj:'Moov Money', celtiis_bj:'Celtiis', orange_sn:'Orange Money', wave_sn:'Wave',
   freemoney_sn:'Free Money', orange_ml:'Orange Money', moov_ml:'Moov Money', orange_bf:'Orange Money',
-  moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé' };
+  moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé',
+  PAPIER:'🎫 Ticket papier', ESPECES:'💵 Espèces', MOMO_DIRECT:'📲 Mobile Money direct' };
+const CHANNELS = { en_ligne:'🌐 En ligne (CinetPay)', papier:'🎫 Tickets papier (revendeurs)', direct:'🤝 Vente directe (appel, WhatsApp)' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
 const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
@@ -487,7 +500,7 @@ function hours(h) {
 }
 function payRows(rows) {
   return `<tr><th>Date</th><th>Téléphone</th><th>Forfait</th><th class="n">Montant</th><th>Opérateur</th><th>Statut</th><th>Code</th></tr>` +
-    (rows.length ? rows.map((p) => `<tr><td>${dt(p.created_at)}</td><td>${esc(p.phone)}</td><td>${esc(p.label)}</td>
+    (rows.length ? rows.map((p) => `<tr><td>${dt(p.completed_at || p.created_at)}</td><td>${esc(p.phone || '—')}</td><td>${esc(p.label)}</td>
       <td class="n">${F(p.amount)}</td><td>${esc(OPS[p.method] || p.method || '—')}</td>
       <td><span class="chip ${esc(p.status)}">${STAT[p.status] || esc(p.status)}</span>
         ${p.status === 'pending' ? `<button class="small ghost" data-recheck="${esc(p.id)}">Vérifier</button>` : ''}</td>
@@ -631,10 +644,38 @@ function renderSales() {
     ['Depuis le début', F(k.all_gross), `commission comptée : ${d.fee_percent} %`],
   ].map(([t, v, s]) => `<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   chart(d.daily);
+  bars('byChannel', (d.byChannel || []).map((r) => [CHANNELS[r.channel] || r.channel, r.gross, r.tickets]));
   bars('byPricing', d.byPricing.map((r) => [r.label, r.gross, r.tickets]));
   bars('byMethod', d.byMethod.map((r) => [OPS[r.method] || r.method, r.gross, r.tickets]));
   $('recent').innerHTML = payRows(d.recent);
+  const keep = $('sPricing').value;
+  $('sPricing').innerHTML = d.stock.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.label)} — ${F(s.price)} (${s.free} dispo)</option>`).join('');
+  if ([...$('sPricing').options].some((o) => o.value === keep)) $('sPricing').value = keep;
 }
+$('sellForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const zid = ZID, label = $('sPricing').selectedOptions[0]?.textContent || '';
+  const z = ZONES.find((x) => x.id === zid);
+  if (!confirm(`Vendre un code « ${label.split(' (')[0]} » dans la zone ${z?.name} ?\nPaiement : ${$('sMethod').selectedOptions[0].textContent}`)) return;
+  $('sGo').disabled = true;
+  try {
+    const r = await api('/sell', { method:'POST', body: JSON.stringify({ zoneId: zid, pricingId: parseInt($('sPricing').value, 10), method: $('sMethod').value, phone: $('sPhone').value }) });
+    const msg = `Votre code Wi-Fi ${z?.name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Merci !`;
+    const phone = $('sPhone').value.replace(/\D/g, ''), intl = phone ? (phone.startsWith(z?.dial_code || '225') ? phone : (z?.dial_code || '225') + phone) : '';
+    $('sellRes').hidden = false;
+    $('sellRes').innerHTML = `<div class="muted" style="font-size:13px">Code à donner au client — ${esc(r.label)} · ${F(r.price)}</div>
+      <div class="code" style="font-size:34px;margin:6px 0 10px">${esc(r.code)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="small" id="sCopy">📋 Copier le message</button>
+        ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>
+        <a href="sms:+${intl}?body=${encodeURIComponent(msg)}"><button type="button" class="small ghost">✉️ SMS</button></a>` : ''}
+      </div>`;
+    $('sCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('sCopy').textContent = '✅ Copié'; });
+    $('sPhone').value = '';
+    loadPage();
+  } catch (err) { oops(err); }
+  $('sGo').disabled = false;
+};
 function bars(id, rows) {
   const max = Math.max(1, ...rows.map((r) => r[1]));
   $(id).innerHTML = rows.length ? rows.map(([lab, v, n]) => `<div class="bar"><div class="lab" title="${esc(lab)}">${esc(lab)}</div>

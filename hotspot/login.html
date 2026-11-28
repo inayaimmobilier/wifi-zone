@@ -197,6 +197,15 @@
   </p>
 </main>
 
+<div id="wa-help" hidden style="position:fixed;left:12px;right:12px;bottom:92px;z-index:30;background:#fff;color:#1d2421;border-radius:16px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45">
+  <b>WhatsApp ne s'ouvre pas depuis cette fenêtre Wi-Fi.</b><br>
+  Ouvre WhatsApp toi-même et écris au <b id="wa-num2"></b>, ou touche « Appeler ».
+  <textarea id="wa-msg" readonly style="width:100%;margin:10px 0;border:1px solid #ddd;border-radius:10px;padding:8px;font:inherit;height:64px"></textarea>
+  <div style="display:flex;gap:8px">
+    <button type="button" id="wa-copy" onclick="copyWa()" style="flex:1;padding:11px;border:0;border-radius:10px;background:#25D366;color:#fff;font-weight:800">📋 Copier le message</button>
+    <button type="button" onclick="byId('wa-help').hidden=true" style="padding:11px 14px;border:1px solid #ddd;border-radius:10px;background:#fff;font-weight:700">Fermer</button>
+  </div>
+</div>
 <nav class="dock" id="dock" hidden>
   <a class="call" id="dock-call" href="#">📞 Appeler</a>
   <a class="wa" id="dock-wa" href="#">💬 WhatsApp</a>
@@ -290,13 +299,45 @@ function localNum(intl, dial) {
 function setPhone(intl, dial) {
   var d = String(intl || '').replace(/\D/g, '');
   if (d.length < 8) return;
-  var tel = 'tel:+' + d, wa = 'https://wa.me/' + d;
+  var tel = 'tel:+' + d, wa = 'https://wa.me/' + d + '?text=' + encodeURIComponent(waText());
+  WA_NUM = d;
+  byId('wa-num2').textContent = localNum(d, dial);
+  byId('wa-msg').value = waText();
   byId('help-num').textContent = localNum(d, dial);
   byId('help-num').href = tel;
   byId('help').hidden = false;
   byId('dock-call').href = tel; byId('dock-wa').href = wa; byId('dock').hidden = false;
   document.body.className = 'has-dock';
   byId('lnk-wa').href = wa;
+  byId('dock-wa').onclick = byId('lnk-wa').onclick = openWhatsApp;
+}
+/* WhatsApp : ouvre directement l'application avec le message déjà écrit */
+var WA_NUM = '';
+function waText() {
+  return 'Bonjour, je veux acheter un code Wi-Fi' + (CFG.name ? ' (' + CFG.name + (CFG.locality ? ', ' + CFG.locality : '') + ')' : '') + '. Merci !';
+}
+function openWhatsApp(e) {
+  if (e) e.preventDefault();
+  var text = encodeURIComponent(waText()), web = 'https://wa.me/' + WA_NUM + '?text=' + text;
+  var ua = navigator.userAgent || '';
+  var app = /android/i.test(ua)
+    ? 'intent://send/?phone=' + WA_NUM + '&text=' + text + '#Intent;scheme=whatsapp;S.browser_fallback_url=' + encodeURIComponent(web) + ';end'
+    : /iphone|ipad|ipod/i.test(ua) ? 'whatsapp://send?phone=' + WA_NUM + '&text=' + text : web;
+  var left = false;
+  function gone() { left = true; }
+  document.addEventListener('visibilitychange', gone, { once: true });
+  window.addEventListener('pagehide', gone, { once: true });
+  window.addEventListener('blur', gone, { once: true });
+  location.href = app;
+  // Toujours là après 1,8 s : la fenêtre « Se connecter au Wi-Fi » du téléphone a bloqué WhatsApp
+  setTimeout(function () { if (!left && !document.hidden) byId('wa-help').hidden = false; }, 1800);
+  return false;
+}
+function copyWa() {
+  var t = waText();
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () {
+    byId('wa-copy').textContent = '✅ Message copié';
+  }).catch(function () { byId('wa-msg').select && byId('wa-msg').select(); });
 }
 function setZone(name, locality) {
   if (name) { byId('zname').textContent = name; document.title = name + ' — Connexion'; }
