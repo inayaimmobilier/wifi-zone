@@ -107,6 +107,8 @@ const payLimiter = rateLimit({ windowMs: 60_000, max: 10 });
 
 // Forfaits d'une zone (avec disponibilité)
 app.get('/api/zones/:id', async (req, res) => {
+  // Données publiques : le portail captif du routeur (http://login.wifi) les lit en direct
+  res.set('Access-Control-Allow-Origin', '*');
   try {
     const { rows: [z] } = await db.query(
       'select id,name,country,dial_code,support_phone from zones where id=$1', [req.params.id]);

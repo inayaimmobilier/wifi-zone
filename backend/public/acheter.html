@@ -45,6 +45,7 @@ fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => 
       el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(o.price);
     };
     el('offers').appendChild(b);
+    if (o.available && String(o.id) === q.get('offer')) b.click();  // forfait choisi sur le portail
   });
 }).catch(() => err('Connexion impossible. Réessayez.'));
 

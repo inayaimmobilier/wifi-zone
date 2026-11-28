@@ -2,37 +2,103 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="pragma" content="no-cache">
 <meta http-equiv="expires" content="-1">
+<meta name="theme-color" content="#0E5A49">
 <title>VILLAGE WI-FI — Connexion</title>
-<!-- AUCUNE ressource externe : le client n'a pas encore internet -->
+<!-- AUCUNE ressource externe : le client n'a pas encore internet.
+     A PERSONNALISER : la section CONFIG du script en bas de page. -->
 <style>
-  :root { --c1:#126B57; --c2:#E3A23B; --txt:#1d2421; --bg:#f3f6f4; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
-         background:var(--bg); color:var(--txt); }
-  .wrap { max-width:420px; margin:0 auto; padding:20px 16px 32px; }
-  .logo { display:block; margin:8px auto 4px; width:84px; height:84px; }
-  h1 { text-align:center; font-size:22px; margin:4px 0 2px; color:var(--c1); }
-  .sub { text-align:center; margin:0 0 18px; font-size:14px; color:#5b655f; }
-  .card { background:#fff; border-radius:16px; padding:18px; box-shadow:0 2px 10px rgba(0,0,0,.06); margin-bottom:14px; }
-  .buy { display:block; text-align:center; background:var(--c2); color:#1d1300; font-weight:800;
-         font-size:19px; padding:16px; border-radius:12px; text-decoration:none; }
-  .buy small { display:block; font-weight:600; font-size:13px; margin-top:3px; }
-  label { font-weight:700; font-size:15px; display:block; margin-bottom:8px; }
-  input[type=text] { width:100%; font-size:22px; letter-spacing:3px; text-align:center; text-transform:uppercase;
-         padding:14px; border:2px solid #cfd8d3; border-radius:12px; }
-  input[type=text]:focus { outline:none; border-color:var(--c1); }
-  button { width:100%; margin-top:12px; background:var(--c1); color:#fff; border:0; font-size:18px;
-         font-weight:800; padding:15px; border-radius:12px; }
-  .err { background:#fde8e8; color:#9b1c1c; padding:10px 12px; border-radius:10px; margin-bottom:12px; font-size:14px; }
-  .prix { width:100%; border-collapse:collapse; font-size:15px; }
-  .prix td { padding:7px 4px; border-bottom:1px solid #eef1ef; }
-  .prix td:last-child { text-align:right; font-weight:800; color:var(--c1); }
-  .links { text-align:center; font-size:14px; }
-  .links a { color:var(--c1); font-weight:700; }
-  .foot { text-align:center; font-size:12px; color:#7a847f; margin-top:16px; }
+  :root {
+    --brand:#0E5A49; --brand2:#18876C; --accent:#F2A93B; --accent-ink:#2A1A00;
+    --bg:#EEF3F0; --card:#FFFFFF; --ink:#14201B; --muted:#5E6B65; --line:#E1E8E4;
+    --ok:#1E9E6A; --bad:#C0392B; --bad-bg:#FDECEA;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0B1411; --card:#13201B; --ink:#E8F0EC; --muted:#9AAAA2; --line:#22332C; --bad-bg:#3A1714; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; }
+  body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink);
+         min-height:100vh; }
+  .hero { background:linear-gradient(150deg,var(--brand) 0%,var(--brand2) 100%); color:#fff;
+          padding:26px 16px 70px; text-align:center; position:relative; overflow:hidden; }
+  .hero::after { content:""; position:absolute; inset:auto -20% -60px -20%; height:120px; background:var(--bg);
+                 border-radius:50% 50% 0 0; }
+  .wifi { width:64px; height:64px; margin:0 auto 6px; display:block; }
+  .wifi path { fill:none; stroke:#fff; stroke-width:3; stroke-linecap:round; opacity:.25; animation:pulse 2.4s infinite; }
+  .wifi path:nth-child(2) { animation-delay:.3s } .wifi path:nth-child(3) { animation-delay:.6s }
+  .wifi circle { fill:var(--accent); }
+  @keyframes pulse { 0%,100% { opacity:.25 } 40% { opacity:1 } }
+  h1 { margin:0; font-size:26px; letter-spacing:.5px; }
+  .tag { margin:4px 0 12px; opacity:.9; font-size:14px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; background:rgba(255,255,255,.14); padding:6px 12px;
+          border-radius:999px; font-size:13px; font-weight:600; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#7CF0B5; box-shadow:0 0 0 0 rgba(124,240,181,.7);
+         animation:ping 1.8s infinite; }
+  @keyframes ping { 70% { box-shadow:0 0 0 8px rgba(124,240,181,0) } 100% { box-shadow:0 0 0 0 rgba(124,240,181,0) } }
+
+  .wrap { max-width:440px; margin:-56px auto 0; padding:0 16px 28px; position:relative; z-index:1; }
+  .card { background:var(--card); border-radius:20px; padding:18px; box-shadow:0 6px 24px rgba(0,0,0,.08);
+          margin-bottom:14px; }
+  .tabs { display:grid; grid-template-columns:1fr 1fr; background:var(--line); border-radius:14px; padding:4px; margin-bottom:16px; }
+  .tabs button { border:0; background:transparent; color:var(--muted); font-weight:800; font-size:15px; padding:12px 6px;
+                 border-radius:11px; cursor:pointer; transition:.2s; }
+  .tabs button.on { background:var(--card); color:var(--brand2); box-shadow:0 2px 8px rgba(0,0,0,.08); }
+  .pane { display:none; animation:fade .25s ease; } .pane.on { display:block; }
+  @keyframes fade { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+
+  .hint { color:var(--muted); font-size:14px; margin:0 0 10px; text-align:center; }
+  .codebox { position:relative; }
+  .code { width:100%; font-size:28px; font-weight:800; letter-spacing:8px; text-align:center; text-transform:uppercase;
+          padding:16px 52px; border:2px solid var(--line); border-radius:16px; background:transparent; color:var(--ink);
+          font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .code:focus { outline:none; border-color:var(--brand2); box-shadow:0 0 0 4px rgba(24,135,108,.15); }
+  .code.shake { animation:shake .4s; border-color:var(--bad); }
+  @keyframes shake { 25% { transform:translateX(-6px) } 50% { transform:translateX(6px) } 75% { transform:translateX(-3px) } }
+  .paste { position:absolute; right:8px; top:50%; transform:translateY(-50%); border:0; background:var(--line);
+           color:var(--ink); border-radius:10px; padding:8px 10px; font-size:12px; font-weight:700; cursor:pointer; }
+  .btn { width:100%; border:0; border-radius:16px; padding:16px; font-size:18px; font-weight:800; cursor:pointer;
+         display:flex; align-items:center; justify-content:center; gap:10px; text-decoration:none; transition:transform .1s; }
+  .btn:active { transform:scale(.98); }
+  .btn-go { background:var(--brand2); color:#fff; margin-top:12px; }
+  .btn-go[disabled] { opacity:.6; }
+  .spin { width:18px; height:18px; border:3px solid rgba(255,255,255,.4); border-top-color:#fff; border-radius:50%;
+          animation:rot .8s linear infinite; display:none; }
+  .busy .spin { display:block; } @keyframes rot { to { transform:rotate(360deg) } }
+  .err { background:var(--bad-bg); color:var(--bad); padding:12px 14px; border-radius:12px; margin-bottom:12px; font-size:14px;
+         font-weight:600; display:flex; gap:8px; }
+
+  .offers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .offer { position:relative; border:2px solid var(--line); border-radius:16px; padding:14px 10px 12px; text-align:center;
+           background:var(--card); color:var(--ink); text-decoration:none; display:block; transition:.15s; }
+  .offer:active { transform:scale(.97); }
+  .offer .lbl { font-size:13px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.5px; }
+  .offer .px { font-size:24px; font-weight:900; margin:6px 0 2px; color:var(--ink); }
+  .offer .px small { font-size:14px; font-weight:800; }
+  .offer .per { font-size:12px; color:var(--muted); min-height:15px; }
+  .offer .cta { margin-top:10px; background:var(--accent); color:var(--accent-ink); border-radius:10px; padding:9px 4px;
+                font-weight:800; font-size:14px; }
+  .offer.best { border-color:var(--accent); }
+  .offer .badge { position:absolute; top:-10px; left:50%; transform:translateX(-50%); background:var(--accent);
+                  color:var(--accent-ink); font-size:11px; font-weight:800; padding:3px 9px; border-radius:999px; white-space:nowrap; }
+  .offer.out { opacity:.5; pointer-events:none; } .offer.out .cta { background:var(--line); color:var(--muted); }
+  .pay { display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin:14px 0 2px; }
+  .pay span { font-size:12px; font-weight:800; padding:5px 10px; border-radius:999px; color:#fff; }
+  .om { background:#FF7900 } .mtn { background:#FFCB05; color:#222 !important } .moov { background:#0066B3 } .wave { background:#1DC8F1 }
+
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .btn-soft { background:var(--card); color:var(--ink); border:2px solid var(--line); font-size:14px; padding:13px 8px; }
+  .steps { counter-reset:s; list-style:none; padding:0; margin:0; }
+  .steps li { counter-increment:s; display:flex; gap:12px; align-items:flex-start; padding:8px 0; font-size:14px; }
+  .steps li::before { content:counter(s); flex:0 0 28px; height:28px; border-radius:50%; background:var(--brand2); color:#fff;
+                      font-weight:800; display:flex; align-items:center; justify-content:center; }
+  details summary { cursor:pointer; font-weight:800; list-style:none; display:flex; justify-content:space-between; }
+  details summary::after { content:"+"; font-size:20px; color:var(--brand2); } details[open] summary::after { content:"−"; }
+  details summary::-webkit-details-marker { display:none; }
+  .foot { text-align:center; color:var(--muted); font-size:12px; margin-top:6px; line-height:1.6; }
+  .foot a { color:var(--brand2); font-weight:700; }
 </style>
 </head>
 <body>
@@ -45,66 +111,191 @@ $(if chap-id)
   <input type="hidden" name="popup" value="true">
 </form>
 <script src="/md5.js"></script>
+$(endif)
+
+<header class="hero">
+  <svg class="wifi" viewBox="0 0 64 64" aria-hidden="true">
+    <path d="M10 26a32 32 0 0 1 44 0"/><path d="M18 34a20 20 0 0 1 28 0"/><path d="M25 42a9 9 0 0 1 14 0"/>
+    <circle cx="32" cy="50" r="4"/>
+  </svg>
+  <h1 id="zname">VILLAGE WI-FI</h1>
+  <p class="tag">Internet rapide par satellite, partout au village</p>
+  <span class="pill"><span class="dot"></span><span id="live">Réseau en ligne</span></span>
+</header>
+
+<main class="wrap">
+  <div class="card">
+    <div class="tabs" role="tablist">
+      <button type="button" id="t-code" class="on" onclick="tab('code')">🎟️ J'ai un code</button>
+      <button type="button" id="t-buy" onclick="tab('buy')">🛒 Acheter</button>
+    </div>
+
+    <!-- SE CONNECTER -->
+    <section id="p-code" class="pane on">
+      $(if error)<div class="err" id="err" data-raw="$(error)">⚠️ <span id="errtxt">$(error)</span></div>$(endif)
+      <p class="hint">Tape le code reçu après ton paiement ou sur ton ticket papier.</p>
+      <form name="login" action="$(link-login-only)" method="post" onsubmit="return go()">
+        <input type="hidden" name="dst" value="$(link-orig)">
+        <input type="hidden" name="popup" value="true">
+        <div class="codebox">
+          <input id="code" class="code" type="text" name="username" value="$(username)" placeholder="CODE"
+                 maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
+          <button type="button" class="paste" id="paste" onclick="pasteCode()">Coller</button>
+        </div>
+        <input type="hidden" name="password" value="">
+        <button class="btn btn-go" id="go" type="submit"><span class="spin"></span><span>Me connecter</span></button>
+      </form>
+      <div class="row" style="margin-top:12px">
+        <a class="btn btn-soft" id="lnk-found" href="#">🔎 J'ai payé, voir mon code</a>
+        <button type="button" class="btn btn-soft" onclick="tab('buy')">💳 Pas de code ?</button>
+      </div>
+    </section>
+
+    <!-- ACHETER -->
+    <section id="p-buy" class="pane">
+      <p class="hint">Choisis ton forfait, paie par Mobile Money : ton code s'affiche tout de suite.</p>
+      <div class="offers" id="offers"></div>
+      <div class="pay"><span class="om">Orange</span><span class="mtn">MTN</span><span class="moov">Moov</span><span class="wave">Wave</span></div>
+    </section>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Comment ça marche ?</summary>
+      <ol class="steps" style="margin-top:10px">
+        <li>Touche « Acheter » et choisis ton forfait.</li>
+        <li>Entre ton numéro Mobile Money et valide le paiement sur ton téléphone.</li>
+        <li>Ton code s'affiche : touche « Me connecter maintenant ». C'est tout !</li>
+      </ol>
+    </details>
+  </div>
+
+  <p class="foot">
+    Besoin d'aide ? <a id="lnk-wa" href="#">Écris-nous sur WhatsApp</a><br>
+    Tickets papier aussi disponibles chez nos revendeurs.
+  </p>
+</main>
+
 <script>
-  function doLogin() {
-    var code = document.login.username.value.trim().toUpperCase();
+/* ======================= CONFIG ======================= */
+var SITE = 'https://wifi-zone-production.up.railway.app';
+var ZONE = '02a78989-c240-4dd4-b724-b1e30e93dd27';
+var WHATSAPP = '2250700000000';   // remplacé automatiquement par le numéro de la zone si disponible
+var BEST = '24 heures';           // forfait mis en avant
+/* Prix affichés si le serveur ne répond pas (mets-les à jour si tu changes tes prix) */
+var FALLBACK = [
+  { id:'', label:'1 heure',   price:100,  available:true },
+  { id:'', label:'24 heures', price:200,  available:true },
+  { id:'', label:'7 jours',   price:1000, available:true },
+  { id:'', label:'30 jours',  price:3000, available:true }
+];
+/* ====================================================== */
+
+var MAC = '$(mac-esc)', LOGIN = '$(link-login-only-esc)';
+var CHAP_ID = '$(chap-id)', CHAP_CH = '$(chap-challenge)';
+function byId(i) { return document.getElementById(i); }
+function fcfa(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+
+function tab(t) {
+  byId('t-code').className = t === 'code' ? 'on' : '';
+  byId('t-buy').className = t === 'buy' ? 'on' : '';
+  byId('p-code').className = 'pane' + (t === 'code' ? ' on' : '');
+  byId('p-buy').className = 'pane' + (t === 'buy' ? ' on' : '');
+  if (t === 'code') setTimeout(function () { byId('code').focus(); }, 50);
+}
+
+/* Messages d'erreur du routeur traduits */
+(function () {
+  var e = byId('err'); if (!e) return;
+  var raw = (e.getAttribute('data-raw') || '').toLowerCase(), msg = '';
+  if (raw.indexOf('invalid') >= 0 || raw.indexOf('password') >= 0) msg = "Code incorrect. Vérifie-le : les codes ne contiennent jamais de O, de I, de L, de 0 ni de 1.";
+  else if (raw.indexOf('uptime') >= 0 || raw.indexOf('limit') >= 0) msg = "Ce code a fini son temps. Achète un nouveau forfait.";
+  else if (raw.indexOf('session') >= 0) msg = "Ce code est déjà utilisé sur un autre appareil.";
+  else if (raw.indexOf('radius') >= 0 || raw.indexOf('timeout') >= 0) msg = "Le réseau est occupé, réessaie dans un instant.";
+  if (msg) byId('errtxt').textContent = msg;
+  var c = byId('code'); c.className += ' shake';
+})();
+
+/* Saisie du code : majuscules, sans espaces ni tirets */
+var codeEl = byId('code');
+codeEl.addEventListener('input', function () {
+  var v = codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (v !== codeEl.value) codeEl.value = v;
+});
+if (!navigator.clipboard || !navigator.clipboard.readText) byId('paste').style.display = 'none';
+function pasteCode() {
+  navigator.clipboard.readText().then(function (t) {
+    codeEl.value = t; codeEl.dispatchEvent(new Event('input'));
+    if (codeEl.value.length >= 5) go() && document.login.submit();
+  }).catch(function () {});
+}
+
+function go() {
+  var code = codeEl.value.trim().toUpperCase();
+  if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
+  try { localStorage.setItem('dernier_code', code); } catch (e) {}
+  byId('go').className = 'btn btn-go busy'; byId('go').disabled = true;
+  if (CHAP_ID) {
     document.sendin.username.value = code;
-    document.sendin.password.value = hexMD5('$(chap-id)' + code + '$(chap-challenge)');
+    document.sendin.password.value = hexMD5(CHAP_ID + code + CHAP_CH);
     document.sendin.submit();
     return false;
   }
-</script>
-$(endif)
+  document.login.username.value = code;
+  document.login.password.value = code;
+  return true;
+}
 
-<div class="wrap">
-  <img class="logo" src="img/logo.png" alt="Logo">
-  <h1>VILLAGE WI-FI</h1>
-  <p class="sub">Internet haut débit par satellite, partout au village</p>
+/* Liens */
+function buyUrl(id) {
+  return SITE + '/acheter.html?zone=' + ZONE + (id ? '&offer=' + id : '') + '&mac=' + MAC + '&login=' + LOGIN;
+}
+byId('lnk-found').href = SITE + '/retrouver.html?zone=' + ZONE;
+function setWa(n) { byId('lnk-wa').href = 'https://wa.me/' + String(n).replace(/\D/g, ''); }
+setWa(WHATSAPP);
 
-  <!-- 1. ACHETER : identifiant de ta zone (VILLAGE WI-FI) -->
-  <div class="card">
-    <a class="buy" href="https://wifi-zone-production.up.railway.app/acheter.html?zone=02a78989-c240-4dd4-b724-b1e30e93dd27&amp;mac=$(mac-esc)&amp;login=$(link-login-only-esc)">
-      🛒 Acheter un ticket
-      <small>Orange Money · MTN · Moov · Wave</small>
-    </a>
-  </div>
-
-  <!-- 2. SE CONNECTER AVEC SON CODE -->
-  <div class="card">
-    $(if error)<div class="err">$(error)</div>$(endif)
-    <form name="login" action="$(link-login-only)" method="post" $(if chap-id) onsubmit="return doLogin()" $(endif)>
-      <input type="hidden" name="dst" value="$(link-orig)">
-      <input type="hidden" name="popup" value="true">
-      <label for="code">J'ai déjà un code :</label>
-      <input id="code" type="text" name="username" value="$(username)" placeholder="EX : K7PM4X"
-             autocomplete="off" autocapitalize="characters" required>
-      $(if chap-id)$(else)<input type="hidden" name="password" value="">$(endif)
-      <button type="submit">Se connecter</button>
-    </form>
-  </div>
-
-  <div class="card">
-    <table class="prix">
-      <tr><td>1 heure</td><td>100 F</td></tr>
-      <tr><td>24 heures</td><td>200 F</td></tr>
-      <tr><td>7 jours</td><td>1 000 F</td></tr>
-      <tr><td>30 jours</td><td>3 000 F</td></tr>
-    </table>
-  </div>
-
-  <p class="links">
-    <a href="https://wifi-zone-production.up.railway.app/retrouver.html">Retrouver mon ticket</a> ·
-    <a href="https://wa.me/2250700000000">Aide WhatsApp</a>
-  </p>
-  <p class="foot">Vous pouvez aussi acheter un ticket papier chez nos revendeurs.</p>
-</div>
-
-<script>
-  // En mode PAP (sans CHAP) le mot de passe = le code
-  document.login && document.login.addEventListener('submit', function () {
-    var p = document.login.password; if (p) p.value = document.login.username.value.trim().toUpperCase();
-    document.login.username.value = document.login.username.value.trim().toUpperCase();
+/* Forfaits : en direct depuis le serveur, sinon les prix par défaut */
+function perDay(o) {
+  var l = o.label.toLowerCase(), m = l.match(/(\d+)\s*(jour|j)/);
+  if (m && +m[1] > 1) return '≈ ' + Math.round(o.price / +m[1]) + ' F / jour';
+  if (/24\s*h|1\s*jour/.test(l)) return 'Toute la journée';
+  if (/heure|\dh/.test(l)) return 'Idéal pour un appel';
+  return '';
+}
+function render(list) {
+  var box = byId('offers'); box.innerHTML = '';
+  list.forEach(function (o) {
+    var a = document.createElement('a');
+    a.className = 'offer' + (o.label === BEST ? ' best' : '') + (o.available ? '' : ' out');
+    a.href = buyUrl(o.id);
+    a.innerHTML = (o.label === BEST && o.available ? '<span class="badge">⭐ Le plus choisi</span>' : '') +
+      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="cta"></div>';
+    a.querySelector('.lbl').textContent = o.label;
+    a.querySelector('.px').innerHTML = fcfa(o.price) + ' <small>F</small>';
+    a.querySelector('.per').textContent = perDay(o);
+    a.querySelector('.cta').textContent = o.available ? 'Acheter' : 'Épuisé';
+    box.appendChild(a);
   });
+}
+render(FALLBACK);
+(function load() {
+  if (!window.fetch) return;
+  var ctl = window.AbortController ? new AbortController() : null;
+  if (ctl) setTimeout(function () { ctl.abort(); }, 6000);
+  fetch(SITE + '/api/zones/' + ZONE, ctl ? { signal: ctl.signal } : {})
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d || !d.offers) return;
+      render(d.offers);
+      if (d.zone && d.zone.name) byId('zname').textContent = d.zone.name;
+      if (d.zone && d.zone.support_phone) setWa(d.zone.support_phone);
+      var n = d.offers.filter(function (o) { return o.available; }).length;
+      byId('live').textContent = n ? 'Réseau en ligne · ' + n + ' forfaits dispo' : 'Réseau en ligne';
+    }).catch(function () {});
+})();
+
+/* Code déjà tapé sur cet appareil : on le propose */
+try { if (!codeEl.value) { var last = localStorage.getItem('dernier_code'); if (last) codeEl.placeholder = last; } } catch (e) {}
 </script>
 </body>
 </html>
