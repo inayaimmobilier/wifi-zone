@@ -37,6 +37,9 @@ const migrated = (async () => {
     'alter table zones add column if not exists locality text',
     'alter table zones add column if not exists total_up_k integer',      // débit total de la zone (kbit/s)
     'alter table zones add column if not exists total_down_k integer',
+    // Telegram propre à chaque zone (jeton du bot + Id de la discussion qui reçoit les alertes)
+    'alter table zones add column if not exists telegram_token text',
+    'alter table zones add column if not exists telegram_chat_id text',
     "alter table pricings add column if not exists category text not null default 'smartphone'",
     'alter table pricings add column if not exists rate_up_k integer',     // débit par client (kbit/s)
     'alter table pricings add column if not exists rate_down_k integer',
@@ -631,14 +634,29 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
 });
 
 // ---------------------------------------------------------------- ALERTES (WhatsApp / Telegram)
-// WhatsApp via CallMeBot (gratuit) : ALERT_WHATSAPP=225XXXXXXXXXX et CALLMEBOT_APIKEY=...
-// Telegram : TELEGRAM_BOT_TOKEN=... et TELEGRAM_CHAT_ID=...
-const channels = () => ({
-  whatsapp: Boolean(process.env.ALERT_WHATSAPP && process.env.CALLMEBOT_APIKEY),
-  telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
-});
-async function notify(text) {
-  const c = channels(), jobs = [];
+// Telegram : réglé PAR ZONE dans le tableau de bord (chaque village prévient son propre compte Telegram).
+// Les variables Railway TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID servent seulement de secours pour les zones sans réglage.
+// WhatsApp via CallMeBot (gratuit) : ALERT_WHATSAPP=225XXXXXXXXXX et CALLMEBOT_APIKEY=... (pour toutes les zones)
+const TG_API = process.env.TELEGRAM_API || 'https://api.telegram.org';
+const TG_TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_-]{30,60}$/;
+const cleanTok = (t) => String(t || '').replace(/["'\s]/g, '').replace(/^bot(?=\d)/i, '');
+const cleanChat = (c) => String(c || '').replace(/["'\s]/g, '');
+async function telegramOf(zoneId) {
+  if (zoneId) {
+    const { rows: [z] } = await db.query('select telegram_token, telegram_chat_id from zones where id=$1', [zoneId]).catch(() => ({ rows: [] }));
+    if (z?.telegram_token && z?.telegram_chat_id) return { tok: z.telegram_token, chat: z.telegram_chat_id, own: true };
+  }
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
+    return { tok: cleanTok(process.env.TELEGRAM_BOT_TOKEN), chat: cleanChat(process.env.TELEGRAM_CHAT_ID), own: false };
+  return null;
+}
+async function channels(zoneId) {
+  const tg = await telegramOf(zoneId);
+  return { whatsapp: Boolean(process.env.ALERT_WHATSAPP && process.env.CALLMEBOT_APIKEY),
+           telegram: Boolean(tg), telegram_own: Boolean(tg?.own) };
+}
+async function notify(text, zoneId) {
+  const c = await channels(zoneId), jobs = [];
   if (c.whatsapp) {
     const phone = '+' + process.env.ALERT_WHATSAPP.replace(/\D/g, '');
     jobs.push(['WhatsApp', fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phone)}` +
@@ -646,19 +664,17 @@ async function notify(text) {
       { signal: AbortSignal.timeout(20000) })]);
   }
   if (c.telegram) {
-    // Tolère les erreurs de copier-coller : guillemets, espaces, « bot » collé devant le jeton
-    const tok = process.env.TELEGRAM_BOT_TOKEN.replace(/["'\s]/g, '').replace(/^bot(?=\d)/i, '');
-    const chat = process.env.TELEGRAM_CHAT_ID.replace(/["'\s]/g, '');
-    jobs.push(['Telegram', fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+    const tg = await telegramOf(zoneId);
+    jobs.push(['Telegram', fetch(`${TG_API}/bot${tg.tok}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
-      body: JSON.stringify({ chat_id: chat, text }) })]);
+      body: JSON.stringify({ chat_id: tg.chat, text }) })]);
   }
   // Erreur lisible : la raison donnée par Telegram, traduite (jamais le jeton)
   const why = async (r) => {
     const d = await r.json().catch(() => ({}));
     const desc = String(d.description || '');
-    if (r.status === 401 || r.status === 404) return 'jeton du bot refusé (TELEGRAM_BOT_TOKEN incorrect : recopie-le depuis @BotFather)';
-    if (/chat not found/i.test(desc)) return 'discussion introuvable (TELEGRAM_CHAT_ID incorrect, ou tu n\'as pas appuyé sur Démarrer dans TON bot)';
+    if (r.status === 401 || r.status === 404) return 'jeton du bot refusé : recopie-le depuis @BotFather';
+    if (/chat not found/i.test(desc)) return 'discussion introuvable : appuie sur Démarrer dans TON bot, puis « Détecter mon Id »';
     if (/blocked/i.test(desc)) return 'tu as bloqué le bot : débloque-le dans Telegram';
     return 'HTTP ' + r.status + (desc ? ' — ' + desc.slice(0, 120) : '');
   };
@@ -675,14 +691,14 @@ async function raise(z, kind, level, message, oneShot = false) {
     insert into alerts(zone_id,kind,level,message,resolved_at) values($1,$2,$3,$4,${oneShot ? 'now()' : 'null'})
     on conflict (zone_id, kind) where resolved_at is null do nothing returning id`, [z.id, kind, level, message]);
   if (!a) return;
-  const r = await notify(`${level === 'bad' ? '🔴' : '🟠'} ${z.name} : ${message}`);
+  const r = await notify(`${level === 'bad' ? '🔴' : '🟠'} ${z.name} : ${message}`, z.id);
   await db.query('update alerts set sent=$2 where id=$1', [a.id, r.sent.join(', ') || null]);
 }
 // Ferme l'alerte ; message optionnel pour annoncer le retour à la normale
 async function clear(z, kind, message) {
   const { rowCount } = await db.query(
     'update alerts set resolved_at=now() where zone_id=$1 and kind=$2 and resolved_at is null', [z.id, kind]);
-  if (rowCount && message) await notify(`🟢 ${z.name} : ${message}`);
+  if (rowCount && message) await notify(`🟢 ${z.name} : ${message}`, z.id);
 }
 
 const OFFLINE_MIN = Number(process.env.ALERT_OFFLINE_MIN || 10);
@@ -750,6 +766,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -929,16 +946,55 @@ app.get('/api/admin/live', async (req, res) => {
     const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
     res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
       sessions: sessions.map((s) => ({ ...s, label: label[s.user] || null })),
-      hours, peak_today: peak.today, alerts, channels: channels(), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK });
+      hours, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK });
   } catch (e) { console.error('admin/live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 
 // Envoie un message d'essai sur WhatsApp / Telegram
-app.post('/api/admin/alerts/test', async (_, res) => {
-  const c = channels();
-  if (!c.whatsapp && !c.telegram) return res.status(400).json({ error: 'Aucun canal configuré : ajoute les variables WhatsApp ou Telegram dans Railway.' });
-  const r = await notify('✅ Test : les alertes de ta plateforme Wi-Fi arrivent bien ici.');
+app.post('/api/admin/alerts/test', async (req, res) => {
+  const { rows: [z] } = await db.query('select id, name from zones where id=$1', [req.body?.zone || req.query.zone]).catch(() => ({ rows: [] }));
+  const c = await channels(z?.id);
+  if (!c.whatsapp && !c.telegram) return res.status(400).json({ error: 'Aucun canal configuré pour cette zone : enregistre d\'abord son bot Telegram.' });
+  const r = await notify(`✅ Test ${z ? '« ' + z.name + ' »' : ''} : les alertes de cette zone Wi-Fi arrivent bien ici.`, z?.id);
   r.sent.length ? res.json(r) : res.status(502).json({ error: 'Envoi impossible : ' + r.errors.join(', ') });
+});
+
+// Telegram de la zone : enregistrer le jeton du bot (jamais renvoyé au navigateur) et l'Id de la discussion
+app.put('/api/admin/zones/:id/telegram', async (req, res) => {
+  try {
+    const z = await zoneOr404(req, res); if (!z) return;
+    const b = req.body || {};
+    if (b.remove) {
+      await db.query('update zones set telegram_token=null, telegram_chat_id=null where id=$1', [z.id]);
+      return res.json({ ok: true });
+    }
+    const set = {};
+    if (b.token) { set.telegram_token = cleanTok(b.token); if (!TG_TOKEN_RE.test(set.telegram_token)) throw new Error('Jeton invalide : copie-le en entier depuis @BotFather (ex. 123456789:AAH...)'); }
+    if (b.chat_id !== undefined) { set.telegram_chat_id = cleanChat(b.chat_id) || null; if (set.telegram_chat_id && !/^-?\d{3,20}$/.test(set.telegram_chat_id)) throw new Error('Id de discussion : un nombre (ex. 987654321)'); }
+    const keys = Object.keys(set);
+    if (keys.length) await db.query(`update zones set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [z.id, ...keys.map((k) => set[k])]);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Trouver tout seul l'Id : on lit le dernier message reçu par le bot (« Démarrer » ou n'importe quel texte)
+app.post('/api/admin/zones/:id/telegram/detect', async (req, res) => {
+  try {
+    const z = await zoneOr404(req, res); if (!z) return;
+    const tok = cleanTok(req.body?.token) || z.telegram_token;
+    if (!tok) throw new Error('Enregistre d\'abord le jeton du bot.');
+    const r = await fetch(`${TG_API}/bot${tok}/getUpdates?limit=50`, { signal: AbortSignal.timeout(15000) });
+    if (r.status === 401 || r.status === 404) throw new Error('Jeton du bot refusé : recopie-le depuis @BotFather.');
+    const d = await r.json().catch(() => ({}));
+    const msgs = (d.result || []).map((u) => u.message || u.my_chat_member || u.edited_message).filter((m) => m && m.chat);
+    const last = msgs[msgs.length - 1];
+    if (!last) throw new Error('Aucun message reçu par le bot : ouvre TON bot dans Telegram, appuie sur « Démarrer » (ou écris « bonjour »), puis réessaie.');
+    const chat = String(last.chat.id);
+    const who = [last.chat.first_name, last.chat.last_name].filter(Boolean).join(' ') || last.chat.title || last.chat.username || '';
+    await db.query('update zones set telegram_token=coalesce($2, telegram_token), telegram_chat_id=$3 where id=$1',
+      [z.id, req.body?.token ? tok : null, chat]);
+    res.json({ chat_id: chat, name: who });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // Vente directe (client qui appelle, écrit sur WhatsApp ou paie en espèces) : le gérant encaisse lui-même,
@@ -1308,7 +1364,6 @@ app.get('/api/admin/export.csv', async (req, res) => {
 
 migrated.then(() => app.listen(PORT, () => {
   console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`);
-  const c = channels();
-  console.log(`Alertes : WhatsApp ${c.whatsapp ? 'activé' : 'non configuré'}, Telegram ${c.telegram ? 'activé' : 'non configuré'}`);
+  console.log(`Alertes : WhatsApp ${process.env.ALERT_WHATSAPP && process.env.CALLMEBOT_APIKEY ? 'activé' : 'non configuré'}, Telegram réglé zone par zone dans le tableau de bord`);
   startMonitor();
 }));

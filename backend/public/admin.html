@@ -294,7 +294,27 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
     <!-- ===================== ALERTES ===================== -->
     <section class="page" id="p-alerts">
       <div class="pagehead"><h2>Alertes</h2></div>
-      <div class="card"><h3>Canaux de notification</h3><div id="chan"></div></div>
+      <div class="card"><h3>Telegram de cette zone</h3>
+        <p class="note" style="margin-top:0">Chaque zone (village) envoie ses alertes à son propre compte Telegram : celui du responsable de la zone, ou le tien.</p>
+        <ol class="note" style="padding-left:18px">
+          <li>Dans Telegram, ouvre <b>@BotFather</b>, envoie <code>/newbot</code>, choisis un nom, et copie le <b>jeton</b> qu'il donne.</li>
+          <li>Colle le jeton ci-dessous et clique « Enregistrer ».</li>
+          <li>Ouvre <b>ton nouveau bot</b> (lien donné par BotFather) avec le téléphone qui doit recevoir les alertes et appuie sur <b>Démarrer</b>.</li>
+          <li>Clique « Détecter mon Id », puis « Envoyer un test ».</li>
+        </ol>
+        <form id="tgForm" class="form" style="margin-top:10px">
+          <label>Jeton du bot (BotFather)<input id="tgTok" type="password" autocomplete="off" placeholder="123456789:AAH…"></label>
+          <label>Id de la discussion<input id="tgChat" inputmode="numeric" placeholder="Rempli par « Détecter mon Id »"></label>
+          <div class="formact">
+            <button id="tgSave">Enregistrer</button>
+            <button type="button" class="ghost" id="tgDetect">🔎 Détecter mon Id</button>
+            <button type="button" class="ghost" id="testAlert">📨 Envoyer un test</button>
+            <button type="button" class="ghost" id="tgRemove">Retirer</button>
+            <span id="tgMsg" class="muted"></span>
+          </div>
+        </form>
+      </div>
+      <div class="card"><h3>État des notifications</h3><div id="chan"></div></div>
       <div class="card"><h3>Historique de cette zone</h3><div class="scroll"><table id="alertLog"></table></div></div>
     </section>
 
@@ -916,10 +936,14 @@ document.addEventListener('change', async (e) => {
 function renderAlerts() {
   const d = LIVE; if (!d) return;
   const c = d.channels;
+  const z = ZONES.find((x) => x.id === ZID) || {};
+  if (!$('tgForm').contains(document.activeElement)) {
+    $('tgTok').value = ''; $('tgTok').placeholder = z.telegram_set ? '•••••••• enregistré (colle un nouveau jeton pour le changer)' : '123456789:AAH…';
+    $('tgChat').value = z.telegram_chat_id || '';
+  }
   $('chan').innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-      <span class="chip ${c.whatsapp ? 'ok' : 'warn'}">WhatsApp : ${c.whatsapp ? 'activé' : 'non configuré'}</span>
-      <span class="chip ${c.telegram ? 'ok' : 'warn'}">Telegram : ${c.telegram ? 'activé' : 'non configuré'}</span>
-      ${c.whatsapp || c.telegram ? '<button class="small ghost" id="testAlert" type="button">Envoyer un message test</button>' : ''}</div>
+      <span class="chip ${c.telegram_own ? 'ok' : c.telegram ? 'grey' : 'warn'}">Telegram : ${c.telegram_own ? 'compte de cette zone' : c.telegram ? 'compte général (Railway)' : 'non configuré'}</span>
+      <span class="chip ${c.whatsapp ? 'ok' : 'grey'}">WhatsApp : ${c.whatsapp ? 'activé' : 'non disponible'}</span></div>
     <p class="note">Tu es prévenu quand un routeur est hors ligne depuis ${d.offline_min} min, quand il redémarre, quand un autre routeur
       utilise le jeton d'une zone, quand un forfait passe sous ${d.low_stock} codes, et quand un client a payé sans recevoir de code.
       Chaque message indique le nom de la zone concernée. Une seule alerte par problème, puis un message quand c'est réglé.</p>`;
@@ -932,8 +956,9 @@ function renderAlerts() {
 }
 document.addEventListener('click', async (e) => {
   if (e.target.id === 'testAlert') {
-    e.target.disabled = true;
-    try { const r = await api('/alerts/test', { method:'POST' }); alert('Message envoyé sur : ' + r.sent.join(', ')); } catch (err) { oops(err); }
+    e.target.disabled = true; $('tgMsg').textContent = 'Envoi…';
+    try { const r = await api('/alerts/test', { method:'POST', body: JSON.stringify({ zone: ZID }) }); $('tgMsg').textContent = '✅ Message envoyé sur : ' + r.sent.join(', '); }
+    catch (err) { if (err.message !== '401') $('tgMsg').textContent = '⚠️ ' + err.message; }
     e.target.disabled = false; return;
   }
   const b = e.target.closest('button[data-resolve],button[data-recheck]'); if (!b) return;
@@ -945,6 +970,29 @@ document.addEventListener('click', async (e) => {
     loadPage();
   } catch (err) { oops(err); b.disabled = false; }
 });
+
+// ---------------------------------------------------------------- Telegram de la zone
+const tgMsg = (t) => { $('tgMsg').textContent = t; };
+$('tgForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { chat_id: $('tgChat').value.trim() };
+  if ($('tgTok').value.trim()) body.token = $('tgTok').value.trim();
+  try { await api(`/zones/${ZID}/telegram`, { method:'PUT', body: JSON.stringify(body) }); $('tgTok').value = '';
+    await loadZones(); renderAlerts(); tgMsg('✅ Enregistré. Appuie sur « Démarrer » dans ton bot, puis « Détecter mon Id ».'); }
+  catch (err) { if (err.message !== '401') tgMsg('⚠️ ' + err.message); }
+};
+$('tgDetect').onclick = async () => {
+  tgMsg('Recherche…');
+  try { const r = await api(`/zones/${ZID}/telegram/detect`, { method:'POST', body: JSON.stringify({ token: $('tgTok').value.trim() || undefined }) });
+    $('tgTok').value = ''; $('tgChat').value = r.chat_id; await loadZones(); await loadPage();
+    tgMsg(`✅ Trouvé : ${r.name || 'discussion'} (Id ${r.chat_id}). Clique « Envoyer un test ».`); }
+  catch (err) { if (err.message !== '401') tgMsg('⚠️ ' + err.message); }
+};
+$('tgRemove').onclick = async () => {
+  if (!confirm('Retirer le Telegram de cette zone ? Ses alertes ne seront plus envoyées sur ce compte.')) return;
+  try { await api(`/zones/${ZID}/telegram`, { method:'PUT', body: JSON.stringify({ remove: true }) }); await loadZones(); await loadPage(); tgMsg('Telegram retiré.'); }
+  catch (err) { oops(err); }
+};
 
 // ---------------------------------------------------------------- réglages & routeur
 function fillForm(z) {
