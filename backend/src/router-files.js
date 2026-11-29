@@ -46,15 +46,46 @@ function syncScript(syncUrl, zoneName) {
 }
 
 // Portail captif (hotspot/login.html) personnalisé pour une zone
-const TEMPLATE = path.join(__dirname, '..', 'portal', 'login.html');
+const DIR = path.join(__dirname, '..', 'portal');
+const read = (f) => fs.readFileSync(path.join(DIR, f), 'utf8');
+const HEX = /^#[0-9a-f]{6}$/i;
+const DEFAULT = { color: '#0E5A49', accent: '#F2A93B' };
+// Couleur un peu plus claire (dégradé de l'en-tête)
+function lighten(hex, k) {
+  const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * k));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+// Texte d'encre lisible sur la couleur d'accent (foncé sur fond clair, blanc sur fond foncé)
+function inkOn(hex) {
+  const n = parseInt(hex.slice(1), 16), l = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return l > 150 ? '#2A1A00' : '#FFFFFF';
+}
+function colors(zone) {
+  const p = zone.portal || {};
+  const color = HEX.test(p.color || '') ? p.color : DEFAULT.color, accent = HEX.test(p.accent || '') ? p.accent : DEFAULT.accent;
+  return { color, color2: lighten(color, 0.22), accent, ink: inkOn(accent) };
+}
+
 function portalPage(site, zone) {
+  const p = zone.portal || {}, c = colors(zone);
   const cfg = {
     site, zone: zone.id, name: zone.name, locality: zone.locality || '',
     phone: zone.support_phone || '', dial: zone.dial_code || '225',
+    tagline: p.tagline || '', notice: p.notice || '', best: p.best || '', logo: p.logo || '',
   };
   // JSON sûr dans une balise <script> et sans « $( » (syntaxe réservée du hotspot MikroTik)
   const json = JSON.stringify(cfg).replace(/</g, '\\u003c').replace(/\$/g, '\\u0024');
-  return fs.readFileSync(TEMPLATE, 'utf8').replace('/*__CONFIG__*/null', json);
+  return read('login.html')
+    .replace('/*__CONFIG__*/null', json)
+    .replace(/<meta name="theme-color" content="#[0-9A-Fa-f]{6}">/, `<meta name="theme-color" content="${c.color}">`)
+    .replace('</head>', `<style>:root{--brand:${c.color};--brand2:${c.color2};--accent:${c.accent};--accent-ink:${c.ink}}</style>\n</head>`);
 }
 
-module.exports = { syncScript, portalPage };
+// Les 3 pages du hotspot d'une zone, aux couleurs de la zone (envoyées au routeur par la synchro)
+function hotspotFiles(site, zone) {
+  const c = colors(zone);
+  const brand = (html) => html.replace(/#126B57/gi, c.color);
+  return { 'login.html': portalPage(site, zone), 'alogin.html': brand(read('alogin.html')), 'status.html': brand(read('status.html')) };
+}
+
+module.exports = { syncScript, portalPage, hotspotFiles, HEX };

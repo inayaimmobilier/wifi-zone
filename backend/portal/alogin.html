@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Page « connecté » : renvoie vers la page d'état, qui affiche le VRAI temps restant donné par le routeur -->
+<meta http-equiv="refresh" content="2; url=$(link-status)">
+<title>Connecté</title>
+<style>
+ body{margin:0;font-family:system-ui,Arial,sans-serif;background:#f3f6f4;color:#1d2421;text-align:center}
+ .w{max-width:420px;margin:0 auto;padding:48px 16px}
+ .ok{font-size:64px} h1{color:#126B57;font-size:24px;margin:8px 0}
+ a{display:inline-block;margin-top:18px;color:#126B57;font-weight:700}
+</style></head>
+<body><div class="w">
+ <div class="ok">✅</div>
+ <h1>Vous êtes connecté !</h1>
+ <p>Internet est actif. Affichage de votre temps restant…</p>
+ <a href="$(link-status)">Voir mon temps restant</a>
+</div></body></html>

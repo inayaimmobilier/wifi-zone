@@ -123,6 +123,7 @@
   .foot { text-align:center; color:var(--muted); font-size:12px; margin-top:6px; line-height:1.6; }
   .foot a { color:var(--brand2); font-weight:700; }
 </style>
+<style>:root{--brand:#0E5A49;--brand2:#437e71;--accent:#F2A93B;--accent-ink:#2A1A00}</style>
 </head>
 <body>
 
@@ -234,9 +235,9 @@
 <script>
 /* ======================= CONFIG =======================
    Rempli automatiquement quand tu télécharges le portail depuis le tableau de bord. */
-var CFG = {"site":"https://wifi-zone-production.up.railway.app","zone":"02a78989-c240-4dd4-b724-b1e30e93dd27","name":"WAVE WIFI","locality":"ASSIEBLENOU","phone":"2250707840431","dial":"225"} || { site:'', zone:'', name:'WI-FI ZONE', locality:'', phone:'', dial:'225' };
+var CFG = {"site":"https://wifi-zone-production.up.railway.app","zone":"02a78989-c240-4dd4-b724-b1e30e93dd27","name":"WAVE WIFI","locality":"ASSIEBLENOU","phone":"2250707840431","dial":"225","tagline":"","notice":"","best":"","logo":""} || { site:'', zone:'', name:'WI-FI ZONE', locality:'', phone:'', dial:'225' };
 var SITE = CFG.site, ZONE = CFG.zone;
-var BEST = '24 heures';           // forfait mis en avant
+var BEST = CFG.best || '24 heures';   // forfait mis en avant (réglable dans le tableau de bord)
 /* Prix affichés si le serveur ne répond pas (mets-les à jour si tu changes tes prix) */
 var FALLBACK = [
   { id:'', label:'1 heure',   price:100,  available:true },
@@ -383,9 +384,22 @@ function copyWa() {
 }
 function setZone(name, locality) {
   if (name) { byId('zname').textContent = name; document.title = name + ' — Connexion'; }
-  byId('ztag').textContent = locality ? 'Internet rapide par satellite · ' + locality : 'Internet rapide par satellite';
+  var tag = CFG.tagline || 'Internet rapide par satellite';
+  byId('ztag').textContent = locality ? tag + ' · ' + locality : tag;
 }
 setZone(CFG.name, CFG.locality);
+/* Personnalisation (Tableau de bord > Portail) : logo et message d'annonce */
+if (CFG.logo) {
+  var lg = document.createElement('img');
+  lg.src = CFG.logo; lg.alt = ''; lg.style.cssText = 'display:block;max-width:150px;max-height:84px;margin:0 auto 10px;border-radius:12px;object-fit:contain';
+  var sv = document.querySelector('.hero .wifi'); sv.parentNode.replaceChild(lg, sv);
+}
+if (CFG.notice) {
+  var nb = document.createElement('div');
+  nb.style.cssText = 'background:var(--accent);color:var(--accent-ink);border-radius:14px;padding:12px 14px;font-weight:700;margin-bottom:14px;text-align:center;line-height:1.4';
+  nb.textContent = '📢 ' + CFG.notice;
+  var w = document.querySelector('main.wrap'); w.insertBefore(nb, w.firstChild);
+}
 setPhone(CFG.phone, CFG.dial);
 
 /* Forfaits : en direct depuis le serveur, sinon les prix par défaut */

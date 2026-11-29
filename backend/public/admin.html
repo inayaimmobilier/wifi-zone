@@ -121,6 +121,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
   #mnav a.on{background:#fff;color:var(--side)}
   main{padding:14px 12px 40px}
   .kpi .v{font-size:22px}.bar .lab{width:84px}
+  #ptGrid{grid-template-columns:1fr!important} #ptForm{grid-template-columns:1fr!important}
 }
 </style></head>
 <body>
@@ -313,6 +314,35 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </div>
     </section>
 
+    <!-- ===================== PORTAIL ===================== -->
+    <section class="page" id="p-portal">
+      <div class="pagehead"><h2>Portail captif</h2><span id="ptState" class="chip grey"></span></div>
+      <div class="grid" style="grid-template-columns:minmax(280px,1fr) 390px;align-items:start" id="ptGrid">
+        <div class="card" style="margin-top:0">
+          <form id="ptForm" class="form" style="grid-template-columns:1fr 1fr">
+            <label>Couleur principale<input id="ptColor" type="color" value="#0E5A49" style="height:44px;padding:4px"></label>
+            <label>Couleur des boutons / annonce<input id="ptAccent" type="color" value="#F2A93B" style="height:44px;padding:4px"></label>
+            <label style="grid-column:1/-1">Slogan (sous le nom)<input id="ptTag" maxlength="60" placeholder="Internet rapide par satellite"></label>
+            <label style="grid-column:1/-1">Message d'annonce (bandeau, facultatif)<input id="ptNotice" maxlength="160" placeholder="Ex : Promo : 24 heures à 150 F ce week-end !"></label>
+            <label style="grid-column:1/-1">Forfait mis en avant (« Le plus choisi »)<select id="ptBest"></select></label>
+            <label style="grid-column:1/-1">Logo (remplace l'icône Wi-Fi)
+              <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="ptLogoFile" type="file" accept="image/png,image/jpeg,image/webp" style="flex:1">
+                <img id="ptLogoImg" alt="" style="max-height:44px;max-width:120px;border-radius:8px" hidden>
+                <button type="button" class="small ghost" id="ptLogoDel" hidden>Retirer le logo</button></span></label>
+            <div class="formact"><button id="ptSave">Enregistrer et envoyer au routeur</button>
+              <button type="button" class="ghost" id="ptReset">Couleurs d'origine</button><span id="ptMsg" class="muted"></span></div>
+          </form>
+          <p class="note">Le nom, la localité et le numéro d'appel viennent de <b>Réglages &amp; routeur</b>. Après l'enregistrement, le routeur de
+            cette zone télécharge tout seul son nouveau portail (et les pages « connecté » / « mon temps restant ») à la prochaine synchro, en 2 minutes au plus.
+            Plus besoin de glisser de fichier dans Winbox.</p>
+        </div>
+        <div class="card" style="margin-top:0;padding:10px">
+          <div class="muted" style="font-size:12px;margin:0 0 6px 4px">Aperçu (téléphone)</div>
+          <iframe id="ptFrame" title="Aperçu du portail" style="width:100%;height:720px;border:1px solid var(--line);border-radius:22px;background:#fff"></iframe>
+        </div>
+      </div>
+    </section>
+
     <!-- ===================== ALERTES ===================== -->
     <section class="page" id="p-alerts">
       <div class="pagehead"><h2>Alertes</h2></div>
@@ -420,7 +450,7 @@ const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'�
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
   ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['resellers','🤝','Revendeurs'], ['sales','💰','Ventes'],
-  ['plans','📦','Forfaits'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
+  ['plans','📦','Forfaits'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
 const F = (n) => (n || 0).toLocaleString('fr-FR') + ' F';
@@ -553,6 +583,7 @@ async function loadPage(auto) {
     if (PAGE === 'live') renderLive();
     if (PAGE === 'sales') renderSales();
     if (PAGE === 'resellers') await loadResellers();
+    if (PAGE === 'portal') await loadPortal(auto);
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
@@ -837,6 +868,65 @@ $('accTbl').addEventListener('click', async (e) => {
     loadAccounts();
   } catch (err) { oops(err); b.disabled = false; }
 });
+
+// ---------------------------------------------------------------- éditeur du portail
+let PT = { logo: '' }, ptTimer;
+const ptDraft = () => ({ color: $('ptColor').value, accent: $('ptAccent').value, tagline: $('ptTag').value.trim(),
+  notice: $('ptNotice').value.trim(), best: $('ptBest').value, logo: PT.logo || '' });
+function ptState(d) {
+  const s = $('ptState');
+  s.className = 'chip ' + (d.deployed ? 'ok' : 'pending');
+  s.textContent = d.deployed ? `✅ Installé sur le routeur${d.deployed_at ? ' le ' + dt(d.deployed_at) : ''}` : '⏳ En attente de la prochaine synchro du routeur';
+}
+async function loadPortal(auto) {
+  const zid = ZID;
+  const d = await api(`/zones/${zid}/portal`);
+  if (zid !== ZID) return;
+  ptState(d);
+  if (auto && $('ptForm').contains(document.activeElement)) return;   // ne pas écraser une saisie en cours
+  if (auto) return;
+  const p = d.portal || {};
+  $('ptColor').value = p.color || '#0E5A49'; $('ptAccent').value = p.accent || '#F2A93B';
+  $('ptTag').value = p.tagline || ''; $('ptNotice').value = p.notice || '';
+  $('ptBest').innerHTML = '<option value="">24 heures (par défaut)</option>' + d.offers.map((l) => `<option ${l === p.best ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  PT.logo = p.logo || ''; showLogo(); preview();
+}
+function showLogo() { $('ptLogoImg').hidden = !PT.logo; $('ptLogoDel').hidden = !PT.logo; if (PT.logo) $('ptLogoImg').src = PT.logo; }
+async function preview() {
+  const zid = ZID;
+  try {
+    const r = await fetch(`/api/admin/zones/${zid}/portal/preview`, { method:'POST', headers: { 'Content-Type':'application/json', Authorization:'Bearer ' + PW },
+      body: JSON.stringify({ draft: ptDraft() }) });
+    if (zid === ZID && r.ok) $('ptFrame').srcdoc = await r.text();
+  } catch (e) {}
+}
+$('ptForm').addEventListener('input', () => { clearTimeout(ptTimer); ptTimer = setTimeout(preview, 400); });
+$('ptBest').onchange = preview;
+// Logo : réduit dans le navigateur (300 px max) pour rester léger sur le routeur
+$('ptLogoFile').onchange = () => {
+  const f = $('ptLogoFile').files[0]; if (!f) return;
+  const img = new Image(), url = URL.createObjectURL(f);
+  img.onload = () => {
+    const k = Math.min(1, 300 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    let data = cv.toDataURL('image/png');
+    if (data.length > 110000) data = cv.toDataURL('image/jpeg', 0.82);   // photo : JPEG plus léger
+    if (data.length > 120000) { alert('Image trop lourde même réduite : choisis un logo plus simple.'); return; }
+    PT.logo = data; showLogo(); preview(); URL.revokeObjectURL(url);
+  };
+  img.src = url;
+};
+$('ptLogoDel').onclick = () => { PT.logo = ''; $('ptLogoFile').value = ''; showLogo(); preview(); };
+$('ptReset').onclick = () => { $('ptColor').value = '#0E5A49'; $('ptAccent').value = '#F2A93B'; preview(); };
+$('ptForm').onsubmit = async (e) => {
+  e.preventDefault(); $('ptSave').disabled = true; $('ptMsg').textContent = '';
+  try { await api(`/zones/${ZID}/portal`, { method:'PUT', body: JSON.stringify(ptDraft()) });
+    $('ptMsg').textContent = '✅ Enregistré. Le routeur l\'installe à sa prochaine synchro (2 min).';
+    ptState(await api(`/zones/${ZID}/portal`)); }
+  catch (err) { if (err.message !== '401') $('ptMsg').textContent = '⚠️ ' + err.message; }
+  $('ptSave').disabled = false;
+};
 
 // ---------------------------------------------------------------- revendeurs
 let RS = [];

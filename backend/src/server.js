@@ -22,7 +22,9 @@ const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
 const cinetpay = require('./cinetpay');
 const { createZone, COUNTRIES } = require('./defaults');
-const { syncScript, portalPage } = require('./router-files');
+const { syncScript, portalPage, hotspotFiles, HEX } = require('./router-files');
+// Empreinte des pages du hotspot d'une zone : si elle change, le routeur retélécharge son portail
+const portalHash = (z) => crypto.createHash('sha256').update(JSON.stringify(hotspotFiles(process.env.PUBLIC_URL, z))).digest('hex').slice(0, 16);
 
 const { PORT = 3000, PUBLIC_URL, DATABASE_URL, STOCK_TARGET = 60 } = process.env;
 for (const k of ['PUBLIC_URL', 'DATABASE_URL', 'CINETPAY_API_KEY', 'CINETPAY_API_PASSWORD']) {
@@ -122,6 +124,10 @@ const migrated = (async () => {
     'alter table zones add column if not exists report_enabled boolean not null default true',
     'alter table zones add column if not exists report_hour integer not null default 21',
     'alter table zones add column if not exists report_sent_on date',
+    // Portail personnalisé (couleurs, logo, textes) et empreinte de la version installée sur le routeur
+    "alter table zones add column if not exists portal jsonb not null default '{}'::jsonb",
+    'alter table zones add column if not exists portal_hash text',
+    'alter table zones add column if not exists portal_at timestamptz',
     // Comptes créés avant le délai d'utilisation : délai du forfait de leur dernière recharge
     `update accounts a set validity_s = p.validity_s from pricings p
       where a.validity_s is null and a.credit_s > 0 and p.zone_id=a.zone_id and p.profile=a.profile`,
@@ -245,6 +251,8 @@ app.post('/api/cinetpay/notify', express.json({ limit: '50kb' }), express.urlenc
   });
 app.get('/api/cinetpay/notify', (_, res) => res.status(200).send('ok')); // test d'accessibilité
 
+// Le logo du portail peut peser jusqu'à ~90 Ko : limite plus large pour ces seules adresses
+app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
 app.use(express.json({ limit: '20kb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 // Accueil : envoie vers la page d'achat (directement s'il n'y a qu'une zone)
@@ -498,6 +506,15 @@ app.get('/api/router/sync', async (req, res) => {
         (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
         ` } on-error={ :log warning "sync-tickets : compte ${a.login} non mis a jour" }`);
     }
+    // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
+    // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
+    const ph = portalHash(z);
+    if (ph !== z.portal_hash) {
+      const f = (name) => `/tool fetch url="${PUBLIC_URL}/api/router/file?zone=${z.id}&token=${z.router_token}&name=${name}" mode=https check-certificate=yes dst-path="hotspot/${name}" output=file`;
+      lines.push(`:do { ${f('login.html')}; ${f('alogin.html')}; ${f('status.html')}; ` +
+        `/tool fetch url="${PUBLIC_URL}/api/router/portal-ack?zone=${z.id}&token=${z.router_token}&h=${ph}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : portail mis a jour" } on-error={ :log warning "sync-tickets : portail non mis a jour" }`);
+    }
     for (const t of purge) {
       if (/^[A-Z0-9]{4,8}$/.test(t.code)) lines.push(`:do { /ip hotspot user remove [find name="${t.code}"]; /ip hotspot cookie remove [find user="${t.code}"] } on-error={}`);
     }
@@ -589,6 +606,19 @@ async function expireDue(zoneId) {
      where not a.expired and a.started_at is not null and ${A_VALIDITY} is not null and ${A_EXPIRES} <= now()
        and ($1::uuid is null or a.zone_id=$1)`, [zoneId]);
 }
+
+// Pages du hotspot de la zone, téléchargées par le routeur lui-même
+app.get('/api/router/file', async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  const f = hotspotFiles(PUBLIC_URL, z)[req.query.name];
+  if (!f) return res.status(404).send('# fichier inconnu\n');
+  res.type('text/html; charset=utf-8').send(f);
+});
+app.get('/api/router/portal-ack', async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  if (/^[0-9a-f]{16}$/.test(req.query.h || '')) await db.query('update zones set portal_hash=$2, portal_at=now() where id=$1', [z.id, req.query.h]);
+  res.type('text/plain').send('# ok\n');
+});
 
 // Le routeur signale chaque connexion : le délai d'utilisation démarre à la seconde près
 app.get('/api/router/login', async (req, res) => {
@@ -1175,6 +1205,45 @@ app.put('/api/admin/zones/:id/telegram', async (req, res) => {
     if (keys.length) await db.query(`update zones set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [z.id, ...keys.map((k) => set[k])]);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ---------------------------------------------------------------- ÉDITEUR DU PORTAIL
+app.get('/api/admin/zones/:id/portal', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  const { rows: offers } = await db.query('select label from pricings where zone_id=$1 and active order by sort, price', [z.id]);
+  res.json({ portal: z.portal || {}, offers: offers.map((o) => o.label),
+    deployed: z.portal_hash === portalHash(z), deployed_at: z.portal_at, last_sync_at: z.last_sync_at });
+});
+app.put('/api/admin/zones/:id/portal', async (req, res) => {
+  try {
+    const z = await zoneOr404(req, res); if (!z) return;
+    const b = req.body || {}, p = {};
+    const txt = (v, n, what) => { const s = String(v || '').replace(/[\u0000-\u001f]/g, ' ').trim(); if (s.length > n) throw new Error(`${what} : ${n} caractères maximum`); return s; };
+    for (const k of ['color', 'accent']) if (b[k]) { if (!HEX.test(b[k])) throw new Error('Couleur invalide'); p[k] = b[k]; }
+    p.tagline = txt(b.tagline, 60, 'Slogan');
+    p.notice = txt(b.notice, 160, 'Message d\'annonce');
+    p.best = txt(b.best, 30, 'Forfait mis en avant');
+    if (b.logo) {
+      if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(b.logo)) throw new Error('Logo : image PNG, JPEG ou WEBP');
+      if (b.logo.length > 120000) throw new Error('Logo trop lourd (90 Ko maximum)');
+      p.logo = b.logo;
+    }
+    Object.keys(p).forEach((k) => { if (p[k] === '') delete p[k]; });
+    await db.query('update zones set portal=$2 where id=$1', [z.id, JSON.stringify(p)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Aperçu : le portail tel que le client le verra (variables du routeur remplacées par des exemples)
+app.post('/api/admin/zones/:id/portal/preview', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  const d = req.body?.draft && typeof req.body.draft === 'object' ? req.body.draft : null;
+  const draft = d && { color: HEX.test(d.color || '') ? d.color : undefined, accent: HEX.test(d.accent || '') ? d.accent : undefined,
+    tagline: String(d.tagline || '').slice(0, 60), notice: String(d.notice || '').slice(0, 160), best: String(d.best || '').slice(0, 30),
+    logo: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(d.logo || '') ? d.logo : undefined };
+  const page = portalPage(PUBLIC_URL, draft ? { ...z, portal: draft } : z)
+    .replace(/\$\(if error\)[\s\S]*?\$\(endif\)/g, '')
+    .replace(/\$\(link-login-only\)/g, '#').replace(/\$\([a-z-]+\)/g, '');
+  res.type('text/html; charset=utf-8').send(page);
 });
 
 // Rapport du soir : activer / heure (0-23, heure de Côte d'Ivoire = UTC) ; ou l'envoyer tout de suite
