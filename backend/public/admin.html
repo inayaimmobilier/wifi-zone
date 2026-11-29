@@ -336,6 +336,22 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           </div>
         </form>
       </div>
+      <div class="card"><h3>📊 Rapport du soir</h3>
+        <p class="note" style="margin-top:0">Chaque jour, à l'heure choisie, le bilan de cette zone part sur son Telegram : ventes par canal, forfait le plus vendu,
+          pic de connectés, codes disponibles, état du routeur et revendeurs à court de solde.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px">
+          <label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="repOn"> Envoyer le rapport chaque jour à</label>
+          <select id="repHour"></select>
+          <button type="button" class="ghost small" id="repNow">📨 Envoyer maintenant</button>
+          <span id="repMsg" class="muted"></span>
+        </div>
+        <pre id="repPrev" hidden style="white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px;margin-top:12px;font-family:inherit;font-size:14px"></pre>
+      </div>
+      <div class="card"><h3>🧹 Entretien automatique</h3>
+        <p class="note" style="margin-top:0">Toutes les 2 minutes, le routeur est entretenu tout seul : les codes expirés depuis plus de 24 h en sont retirés
+          (ils restent dans l'historique et les statistiques), les paiements en ligne jamais terminés sont clos après 24 h,
+          et les réglages des forfaits ne sont réécrits que s'ils ont changé. Rien à faire de ton côté.</p>
+      </div>
       <div class="card"><h3>État des notifications</h3><div id="chan"></div></div>
       <div class="card"><h3>Historique de cette zone</h3><div class="scroll"><table id="alertLog"></table></div></div>
     </section>
@@ -641,6 +657,7 @@ async function loadCodes(more) {
   $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="${k === cFilter ? 'on' : ''}" data-cf="${k}">${l} · ${k === 'all' ? c.total : c[k]}</button>`).join('');
   const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? '⏳ suspension en cours' : 'Suspendu'}</span>`
     : r.flag_pending ? '<span class="chip pending">⏳ réactivation en cours</span>'
+    : r.removed_at ? `<span class="chip grey" title="Retiré du routeur le ${dt(r.removed_at)} (gardé dans l'historique)">Expiré · retiré du routeur</span>`
     : r.expired ? `<span class="chip bad">${r.flag_pending ? '⏳ expiration en cours' : 'Expiré'}</span>`
     : r.online ? '<span class="chip ok">🟢 Connecté</span>'
     : r.first_used_at ? '<span class="chip grey">Utilisé</span>'
@@ -1042,6 +1059,8 @@ function renderAlerts() {
   const d = LIVE; if (!d) return;
   const c = d.channels;
   const z = ZONES.find((x) => x.id === ZID) || {};
+  if (!$('repHour').options.length) $('repHour').innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')} h 00</option>`).join('');
+  $('repOn').checked = z.report_enabled !== false; $('repHour').value = String(z.report_hour ?? 21);
   if (!$('tgForm').contains(document.activeElement)) {
     $('tgTok').value = ''; $('tgTok').placeholder = z.telegram_set ? '•••••••• enregistré (colle un nouveau jeton pour le changer)' : '123456789:AAH…';
     $('tgChat').value = z.telegram_chat_id || '';
@@ -1092,6 +1111,19 @@ $('tgDetect').onclick = async () => {
     $('tgTok').value = ''; $('tgChat').value = r.chat_id; await loadZones(); await loadPage();
     tgMsg(`✅ Trouvé : ${r.name || 'discussion'} (Id ${r.chat_id}). Clique « Envoyer un test ».`); }
   catch (err) { if (err.message !== '401') tgMsg('⚠️ ' + err.message); }
+};
+const saveReport = async () => {
+  try { await api(`/zones/${ZID}/report`, { method:'PUT', body: JSON.stringify({ enabled: $('repOn').checked, hour: parseInt($('repHour').value, 10) }) });
+    await loadZones(); $('repMsg').textContent = $('repOn').checked ? `✅ Rapport chaque jour à ${$('repHour').value} h` : 'Rapport désactivé'; }
+  catch (err) { if (err.message !== '401') $('repMsg').textContent = '⚠️ ' + err.message; }
+};
+$('repOn').onchange = saveReport; $('repHour').onchange = saveReport;
+$('repNow').onclick = async () => {
+  $('repMsg').textContent = 'Envoi…';
+  const r = await fetch(`/api/admin/zones/${ZID}/report/send`, { method:'POST', headers: { Authorization: 'Bearer ' + PW } });
+  const d = await r.json().catch(() => ({}));
+  if (d.preview) { $('repPrev').hidden = false; $('repPrev').textContent = d.preview; }
+  $('repMsg').textContent = r.ok ? '✅ Rapport envoyé sur Telegram' : '⚠️ ' + (d.error || 'Erreur');
 };
 $('tgRemove').onclick = async () => {
   if (!confirm('Retirer le Telegram de cette zone ? Ses alertes ne seront plus envoyées sur ce compte.')) return;

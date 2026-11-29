@@ -116,6 +116,12 @@ const migrated = (async () => {
        expires_at timestamptz not null)`,
     'alter table payments add column if not exists reseller_id integer references resellers(id) on delete set null',
     'alter table payments add column if not exists commission integer not null default 0',
+    // Maintenance : codes expirés retirés du routeur (gardés dans l'historique) + rapport du soir par zone
+    'alter table tickets add column if not exists purge_batch uuid',
+    'alter table tickets add column if not exists removed_at timestamptz',
+    'alter table zones add column if not exists report_enabled boolean not null default true',
+    'alter table zones add column if not exists report_hour integer not null default 21',
+    'alter table zones add column if not exists report_sent_on date',
     // Comptes créés avant le délai d'utilisation : délai du forfait de leur dernière recharge
     `update accounts a set validity_s = p.validity_s from pricings p
       where a.validity_s is null and a.credit_s > 0 and p.zone_id=a.zone_id and p.profile=a.profile`,
@@ -407,6 +413,13 @@ app.get('/api/router/sync', async (req, res) => {
       update tickets set flag_batch=$2
        where id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
       returning code, disabled, expired`, [z.id, batch]);
+    // Ménage : codes expirés depuis plus de 24 h retirés du routeur (il reste rapide), gardés dans l'historique
+    const { rows: purge } = await client.query(`
+      update tickets set purge_batch=$2
+       where id in (select t.id from tickets t join pricings p on p.id=t.pricing_id
+                     where t.zone_id=$1 and t.expired and t.removed_at is null and not t.flag_pending
+                       and ${T_EXPIRES} < now() - interval '24 hours' order by t.id limit 300)
+      returning code`, [z.id, batch]);
     // Comptes clients créés, rechargés, suspendus ou modifiés : à (re)écrire sur le routeur
     const { rows: accts } = await client.query(`
       update accounts set sync_batch=$2
@@ -485,12 +498,16 @@ app.get('/api/router/sync', async (req, res) => {
         (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
         ` } on-error={ :log warning "sync-tickets : compte ${a.login} non mis a jour" }`);
     }
-    if (list.length || flags.length || accts.length) {
+    for (const t of purge) {
+      if (/^[A-Z0-9]{4,8}$/.test(t.code)) lines.push(`:do { /ip hotspot user remove [find name="${t.code}"]; /ip hotspot cookie remove [find user="${t.code}"] } on-error={}`);
+    }
+    if (list.length || flags.length || accts.length || purge.length) {
       const ack = `${PUBLIC_URL}/api/router/ack?zone=${z.id}&token=${z.router_token}&batch=${batch}`;
       lines.push(`/tool fetch url="${ack}" mode=https check-certificate=yes output=none`);
       if (list.length) lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
       if (flags.length) lines.push(`:log info "sync-tickets : ${flags.length} code(s) suspendu(s) ou reactive(s)"`);
       if (accts.length) lines.push(`:log info "sync-tickets : ${accts.length} compte(s) client mis a jour"`);
+      if (purge.length) lines.push(`:log info "sync-tickets : menage, ${purge.length} code(s) expire(s) retire(s)"`);
     }
     // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
     const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
@@ -532,6 +549,8 @@ app.get('/api/router/ack', async (req, res) => {
   await db.query('update tickets set flag_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
     [z.id, req.query.batch]).catch(() => {});
   await db.query('update accounts set sync_pending=false where zone_id=$1 and sync_batch=$2 and sync_pending',
+    [z.id, req.query.batch]).catch(() => {});
+  await db.query('update tickets set removed_at=now() where zone_id=$1 and purge_batch=$2 and removed_at is null',
     [z.id, req.query.batch]).catch(() => {});
   res.type('text/plain').send(`# ${rowCount} ok\n`);
 });
@@ -747,12 +766,71 @@ async function monitor() {
   await db.query("delete from router_samples where at < now() - interval '30 days'");
   await db.query("delete from alerts where resolved_at < now() - interval '90 days'");
 }
+// ---------------------------------------------------------------- RAPPORT DU SOIR (par zone, sur son Telegram)
+const fcfa = (n) => Math.round(n || 0).toLocaleString('fr-FR').replace(/ | /g, ' ') + ' F';
+const CH_LABEL = { en_ligne: '🌐 En ligne', papier: '🎫 Papier', direct: '📞 Vente directe', compte: '👤 Recharges comptes', revendeur: '🤝 Revendeurs' };
+async function buildReport(zoneId) {
+  const one = (sql, p = [zoneId]) => db.query(sql, p).then((r) => r.rows);
+  const day = "completed_at::date = now()::date and status='success' and zone_id=$1";
+  const [[z], [tot], chans, [best], [peak], stock, [st], [alerts], lowRs] = await Promise.all([
+    one('select name, locality, last_sync_at from zones where id=$1'),
+    one(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross,
+           coalesce(sum(amount - commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end),0)::int as net
+           from payments where ${day}`),
+    one(`select case when reseller_id is not null then 'revendeur' when account_id is not null then 'compte' when method='PAPIER' then 'papier'
+                 when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as ch, count(*)::int as n, sum(amount)::int as gross
+           from payments where ${day} group by 1 order by 3 desc`),
+    one(`select pricing_label as label, count(*)::int as n from payments where ${day} group by 1 order by 2 desc limit 1`),
+    one(`select coalesce(max(active),0)::int as max,
+           (select to_char(at,'HH24"h"') from router_samples where zone_id=$1 and at::date=now()::date order by active desc, at limit 1) as at
+           from router_samples where zone_id=$1 and at::date = now()::date`),
+    one(`select p.label, count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free
+           from pricings p left join tickets t on t.pricing_id=p.id where p.zone_id=$1 and p.active group by p.id order by p.sort, p.price`),
+    one('select users, reported_at from router_status where zone_id=$1'),
+    one(`select count(*) filter (where kind='offline')::int as off, count(*) filter (where kind='reboot')::int as reboots
+           from alerts where zone_id=$1 and created_at::date = now()::date`),
+    one('select name, balance from resellers where zone_id=$1 and active and balance < 1000 order by balance'),
+  ]);
+  if (!z) return null;
+  const online = z.last_sync_at && Date.now() - new Date(z.last_sync_at) < OFFLINE_MIN * 60000;
+  const lines = [
+    `📊 ${z.name}${z.locality ? ' (' + z.locality + ')' : ''} — bilan du ${new Date().toLocaleDateString('fr-FR')}`,
+    '',
+    `💰 Ventes : ${tot.n} · ${fcfa(tot.gross)} (net ${fcfa(tot.net)})`,
+    ...chans.map((c) => `   ${CH_LABEL[c.ch] || c.ch} : ${c.n} · ${fcfa(c.gross)}`),
+    best ? `🏆 Le plus vendu : ${best.label} (${best.n})` : '🏆 Aucune vente aujourd\'hui',
+    `👥 Connectés : pic de ${peak.max}${peak.at ? ' vers ' + peak.at : ''}`,
+    `🎟️ Codes disponibles : ${stock.map((s) => `${s.label} ${s.free}`).join(' · ') || '—'}`,
+    `📡 Routeur : ${online ? 'en ligne' : '⚠️ HORS LIGNE'}${alerts.off ? ` · ${alerts.off} coupure(s)` : ''}${alerts.reboots ? ` · ${alerts.reboots} redémarrage(s)` : ''}${st?.users != null ? ` · ${st.users} codes/comptes sur le routeur` : ''}`,
+  ];
+  if (lowRs.length) lines.push(`🤝 Solde bas : ${lowRs.map((r) => `${r.name} (${fcfa(r.balance)})`).join(', ')}`);
+  return lines.join('\n');
+}
+
+// Ménage quotidien côté base + envoi des rapports du soir à l'heure choisie pour chaque zone
+async function maintenance() {
+  // paiements en ligne jamais terminés (client parti, opérateur muet) : clos après 24 h
+  await db.query("update payments set status='cancelled' where status='pending' and created_at < now() - interval '24 hours'");
+  await db.query('delete from reseller_sessions where expires_at < now()');
+  const { rows: due } = await db.query(`
+    select id from zones where report_enabled and extract(hour from now())::int >= report_hour
+       and (report_sent_on is null or report_sent_on < now()::date)`);
+  for (const z of due) {
+    // marquer d'abord : un seul rapport par jour, même si l'envoi échoue
+    const { rowCount } = await db.query(
+      'update zones set report_sent_on=now()::date where id=$1 and (report_sent_on is null or report_sent_on < now()::date)', [z.id]);
+    if (!rowCount) continue;
+    const text = await buildReport(z.id);
+    if (text && (await channels(z.id)).telegram) await notify(text, z.id);
+  }
+}
+
 let monitoring = false;
 function startMonitor() {
   const run = () => {
     if (monitoring) return;
     monitoring = true;
-    monitor().catch((e) => console.error('surveillance', e.message)).finally(() => { monitoring = false; });
+    monitor().then(maintenance).catch((e) => console.error('surveillance', e.message)).finally(() => { monitoring = false; });
   };
   setTimeout(run, Number(process.env.ALERT_FIRST_RUN_S || 180) * 1000);   // laisse 3 min aux routeurs pour se manifester après un redémarrage du serveur
   setInterval(run, 60_000);
@@ -887,7 +965,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -1097,6 +1175,26 @@ app.put('/api/admin/zones/:id/telegram', async (req, res) => {
     if (keys.length) await db.query(`update zones set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [z.id, ...keys.map((k) => set[k])]);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Rapport du soir : activer / heure (0-23, heure de Côte d'Ivoire = UTC) ; ou l'envoyer tout de suite
+app.put('/api/admin/zones/:id/report', async (req, res) => {
+  try {
+    const z = await zoneOr404(req, res); if (!z) return;
+    const hour = req.body.hour === undefined ? z.report_hour : Number(req.body.hour);
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('Heure : de 0 à 23');
+    // changer l'heure le jour même : le rapport du jour peut repartir à la nouvelle heure
+    await db.query('update zones set report_enabled=$2, report_hour=$3, report_sent_on = case when $3 <> report_hour then null else report_sent_on end where id=$1',
+      [z.id, req.body.enabled === undefined ? z.report_enabled : Boolean(req.body.enabled), hour]);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/admin/zones/:id/report/send', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  const text = await buildReport(z.id);
+  if (!(await channels(z.id)).telegram) return res.status(400).json({ error: 'Aucun Telegram pour cette zone : règle-le d\'abord ci-dessus.', preview: text });
+  const r = await notify(text, z.id);
+  r.sent.length ? res.json({ ok: true, preview: text }) : res.status(502).json({ error: 'Envoi impossible : ' + r.errors.join(', '), preview: text });
 });
 
 // Trouver tout seul l'Id : on lit le dernier message reçu par le bot (« Démarrer » ou n'importe quel texte)
@@ -1493,7 +1591,7 @@ app.get('/api/admin/tickets', async (req, res) => {
     const [{ rows }, { rows: [count] }, { rows: [st] }] = await Promise.all([
       db.query(`
         select t.id, t.code, t.status, t.channel, t.lot, t.disabled, t.flag_pending, t.created_at, t.sold_at,
-               t.first_used_at, t.last_used_at, t.expired, t.validity_s as own_validity_s,
+               t.first_used_at, t.last_used_at, t.expired, t.removed_at, t.validity_s as own_validity_s,
                coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
                p.label, p.price, p.uptime, pay.phone
           from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
@@ -1525,7 +1623,7 @@ app.post('/api/admin/tickets/validity', async (req, res) => {
     const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);
     if (!ids.length) throw new Error('Aucun code choisi');
     const v = req.body.validity_h === null || req.body.validity_h === '' || req.body.validity_h === undefined ? null : validityS(req.body.validity_h);
-    const revive = `(t.expired and t.first_used_at + make_interval(secs => coalesce($2::int, p.validity_s)) > now())`;
+    const revive = `(t.expired and t.removed_at is null and t.first_used_at + make_interval(secs => coalesce($2::int, p.validity_s)) > now())`;
     const { rowCount } = await db.query(`
       update tickets t set validity_s=$2,
              expired = case when ${revive} then false else t.expired end,
