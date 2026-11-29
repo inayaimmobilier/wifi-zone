@@ -1265,7 +1265,7 @@ $('sellForm').onsubmit = async (e) => {
   $('sGo').disabled = true;
   try {
     const r = await api('/sell', { method:'POST', body: JSON.stringify({ zoneId: zid, pricingId: parseInt($('sPricing').value, 10), method: $('sMethod').value, phone: $('sPhone').value }) });
-    const msg = `Votre code Wi-Fi ${z?.name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Merci !`;
+    const msg = `Votre code Wi-Fi ${z?.name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`;
     const phone = $('sPhone').value.replace(/\D/g, ''), intl = phone ? (phone.startsWith(z?.dial_code || '225') ? phone : (z?.dial_code || '225') + phone) : '';
     $('sellRes').hidden = false;
     $('sellRes').innerHTML = `<div class="muted" style="font-size:13px">Code à donner au client — ${esc(r.label)} · ${F(r.price)}</div>

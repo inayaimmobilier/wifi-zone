@@ -35,6 +35,7 @@ async function poll() {
       show('<p>✅ Paiement reçu — ' + d.label.replace(/[<>&]/g, '') + '</p>' +
         '<p class="muted">Votre code Wi-Fi :</p><div class="code">' + code + '</div>' +
         '<p class="muted">Notez-le ou faites une capture d\'écran.</p>' +
+        '<p class="muted" style="font-size:14px">💡 Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
         (auto ? '<a class="btn" href="' + auto + '">Me connecter maintenant</a>'
               : '<p>Retournez sur la page Wi-Fi et entrez ce code.</p>'));
       return;

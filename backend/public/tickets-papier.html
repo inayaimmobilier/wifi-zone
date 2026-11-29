@@ -54,7 +54,7 @@ function render() {
   const one = (c) => `<div class="t">
       <div class="h"><span>${esc(data.zone)}</span><span>${esc(data.label)} · ${data.price.toLocaleString('fr-FR')} F</span></div>
       <div class="code">${esc(c)}</div>
-      <div class="f">Wi-Fi <b>${ssid}</b> → entrez ce code${help}</div></div>`;
+      <div class="f">Wi-Fi <b>${ssid}</b> → entrez ce code${help}<br>Plus d'internet ? Coupez puis rallumez le Wi-Fi.</div></div>`;
   let html = '';
   for (let i = 0; i < data.codes.length; i += 40)
     html += `<section class="page">${data.codes.slice(i, i + 40).map(one).join('')}</section>`;

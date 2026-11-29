@@ -152,7 +152,7 @@ $('offers').onclick = (e) => {
 function showResult(r, phone) {
   const dial = ME.dial || '225', tel = phone.replace(/\D/g, ''), intl = tel ? (tel.startsWith(dial) ? tel : dial + tel) : '';
   const msg = r.code
-    ? `Votre code Wi-Fi ${ME.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Merci !`
+    ? `Votre code Wi-Fi ${ME.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
     : `Votre compte Wi-Fi ${r.account} a été rechargé : ${r.label}. Connectez-vous avec votre identifiant et votre mot de passe.`;
   $('res').innerHTML = `<div class="res">
       <div class="muted">${r.code ? 'Code à donner au client' : 'Compte rechargé'} — ${esc(r.label)} · encaisse ${F(r.price)}</div>
