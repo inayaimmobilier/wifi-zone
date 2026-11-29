@@ -185,8 +185,12 @@ const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
 // Fin de session (temps écoulé, code pris par un autre appareil, suspension...) : le routeur décroche le
 // téléphone du Wi-Fi une seconde. Il se reconnecte tout seul, Android/iPhone revérifient l'accès à internet
 // et le portail captif s'ouvre automatiquement pour racheter un forfait ou entrer un code.
-const ON_LOGOUT = ':do { /interface wifi registration-table remove [find mac-address=$"mac-address"] } on-error={}; ' +
-  ':do { /interface wireless registration-table remove [find mac-address=$"mac-address"] } on-error={}';
+const ON_LOGOUT = ':local m $"mac-address"; :log info ("hotspot fin de session " . $user . " " . $m); ' +
+  ':do { /interface wifi registration-table remove [find mac-address=$m] } on-error={}; ' +
+  ':do { /interface wireless registration-table remove [find mac-address=$m] } on-error={}';
+// Décrocher un appareil du Wi-Fi du routeur principal (même effet que la fin de session) pour réafficher le portail
+const unhook = (mac) => `:do { /interface wifi registration-table remove [find mac-address=${mac}] } on-error={}; ` +
+  `:do { /interface wireless registration-table remove [find mac-address=${mac}] } on-error={}`;
 const rscStr = (s) => s.replace(/[\\"$]/g, (c) => '\\' + c);   // texte échappé pour une chaîne RouterOS "..."
 const ON_LOGOUT_RSC = rscStr(ON_LOGOUT);
 const durSec = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); return m ? Number(m[1]) * { h: 3600, d: 86400, w: 604800 }[m[2]] : 0; };
@@ -497,7 +501,7 @@ app.get('/api/router/sync', async (req, res) => {
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
       lines.push(f.disabled || f.expired
-        ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; /ip hotspot active remove [find user="${f.code}"]; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
+        ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; :do { /interface wifi registration-table remove [find mac-address=$m] } on-error={} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
     // Comptes : créer ou mettre à jour (mot de passe, débit, crédit total). Le compteur "uptime" du routeur
@@ -604,9 +608,11 @@ app.get('/api/router/sync', async (req, res) => {
     for (const c of cmdsTodo.sort((a, b) => (a.kind === 'reboot') - (b.kind === 'reboot') || a.id - b.id)) {
       const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${c.id}" mode=https check-certificate=yes output=none`;
       if (c.kind === 'kick' && MAC_RE.test(c.arg || ''))
-        cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; ${ack}; :log info "sync-tickets : client ${c.arg} deconnecte" } on-error={}`);
+        cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; :delay 1s; ${unhook(c.arg)}; ${ack}; :log info "sync-tickets : client ${c.arg} deconnecte" } on-error={}`);
       else if (c.kind === 'kick_all')
-        cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; ${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
+        cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
+          ':do { /interface wifi registration-table remove [find] } on-error={}; :do { /interface wireless registration-table remove [find] } on-error={}; ' +
+          `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
       else if (c.kind === 'reboot')
         cmdLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
     }
