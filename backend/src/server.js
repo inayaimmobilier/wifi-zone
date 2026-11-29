@@ -124,6 +124,14 @@ const migrated = (async () => {
     'alter table zones add column if not exists report_enabled boolean not null default true',
     'alter table zones add column if not exists report_hour integer not null default 21',
     'alter table zones add column if not exists report_sent_on date',
+    // Équipements de la zone (points d'accès, antennes) surveillés par le routeur, et débit par branche (port du routeur)
+    `create table if not exists equipments (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
+       name text not null, kind text not null default 'ap', model text, ip text not null, branch text,
+       up boolean, rtt_ms integer, last_ok_at timestamptz, last_check_at timestamptz, down_since timestamptz,
+       created_at timestamptz not null default now(), unique (zone_id, ip))`,
+    "alter table zones add column if not exists branches jsonb not null default '{}'::jsonb",
+    'alter table zones add column if not exists branches_hash text',
     // Portail personnalisé (couleurs, logo, textes) et empreinte de la version installée sur le routeur
     "alter table zones add column if not exists portal jsonb not null default '{}'::jsonb",
     'alter table zones add column if not exists portal_hash text',
@@ -506,6 +514,12 @@ app.get('/api/router/sync', async (req, res) => {
         (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
         ` } on-error={ :log warning "sync-tickets : compte ${a.login} non mis a jour" }`);
     }
+    // Débit par branche (port du routeur principal ou son propre Wi-Fi) : réappliqué seulement quand il change
+    const bs = branchScript(z);
+    if (bs.hash !== z.branches_hash) {
+      lines.push(`:do { ${bs.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=branches&h=${bs.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : debit des branches applique" } on-error={ :log warning "sync-tickets : debit des branches non applique" }`);
+    }
     // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
     // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
     const ph = portalHash(z);
@@ -529,6 +543,8 @@ app.get('/api/router/sync', async (req, res) => {
     // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
     const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
     const ag = (f) => `[/ip hotspot active get $a ${f}]`;
+    const { rows: eqRows } = await db.query('select ip from equipments where zone_id=$1 order by id limit 40', [z.id]);
+    const eqIps = eqRows.map((e) => e.ip).filter((ip) => IPV4.test(ip));
     lines.push(':do { :local sn ""; :do { :set sn [/system routerboard get serial-number] } on-error={};' +
       ' :local d ("v=1\\nserial=" . $sn . "\\nidentity=" . [/system identity get name] . "\\nuptime=" . [/system resource get uptime] . "\\ncpu=" . [/system resource get cpu-load]' +
       ' . "\\nfree=" . [/system resource get free-memory] . "\\ntotal=" . [/system resource get total-memory]' +
@@ -540,6 +556,8 @@ app.get('/api/router/sync', async (req, res) => {
       ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl) } };` +
       // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
       ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' +
+      // points d'accès / antennes de la zone : répondent-ils ? (2 pings chacun)
+      (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={ :local r 0; :do { :set r [/ping $ip count=2 interval=300ms] } on-error={}; :set d ($d . "\\ne=" . $ip . ";" . $r) };` : '') +
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
       ' http-header-field="Content-Type: text/plain" http-data=$d output=none }' +
       ' on-error={ :log warning "sync-tickets : rapport en direct impossible" }');
@@ -607,6 +625,43 @@ async function expireDue(zoneId) {
        and ($1::uuid is null or a.zone_id=$1)`, [zoneId]);
 }
 
+// ---------------------------------------------------------------- BRANCHES DU ROUTEUR PRINCIPAL
+// Chaque port (ether2..ether5) ou le Wi-Fi du routeur lui-même = une branche du réseau (un point d'accès,
+// une chaîne de points d'accès en série, ou une antenne). On peut plafonner le débit de chaque branche :
+// connexions marquées selon le port d'entrée, puis files d'attente (queue tree) partagées équitablement (PCQ).
+const BRANCHES = ['ether2', 'ether3', 'ether4', 'ether5', 'wifi'];
+const IPV4 = /^(10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;   // adresses privées uniquement (réseau local de la zone)
+function branchScript(z) {
+  const b = z.branches || {}, cmds = [
+    '/queue tree remove [find comment~"^wz-branch"]',
+    '/ip firewall mangle remove [find comment~"^wz-branch"]',
+  ];
+  // interface internet (liste WAN) : seulement si un plafond d'envoi est demandé
+  if (BRANCHES.some((k) => b[k]?.up_k > 0))
+    cmds.push(':local wan [/interface list member get [:pick [/interface list member find list=WAN] 0] interface]');
+  for (const k of BRANCHES) {
+    const v = b[k] || {};
+    if (!(v.down_k > 0) && !(v.up_k > 0)) continue;
+    const c = `comment="wz-branch ${k}"`, cm = `wzb-${k}`;
+    const mark = (port) => `/ip firewall mangle add chain=prerouting in-interface=HOTSPOT in-bridge-port=${port} connection-mark=no-mark action=mark-connection new-connection-mark=${cm} passthrough=yes ${c}`;
+    if (k === 'wifi') cmds.push(`:foreach i in=[/interface wifi find] do={ ${mark('[/interface wifi get $i name]')} }`,
+                                `:foreach i in=[/interface wireless find] do={ ${mark('[/interface wireless get $i name]')} }`);
+    else cmds.push(mark(k));
+    cmds.push(`/ip firewall mangle add chain=prerouting in-interface=HOTSPOT connection-mark=${cm} action=mark-packet new-packet-mark=${cm}-up passthrough=no ${c}`);
+    cmds.push(`/ip firewall mangle add chain=forward out-interface=HOTSPOT connection-mark=${cm} action=mark-packet new-packet-mark=${cm}-down passthrough=no ${c}`);
+    if (v.down_k > 0) cmds.push(`/queue tree add name="wz-branch-${k}-down" parent=HOTSPOT packet-mark=${cm}-down queue=pcq-download-default max-limit=${rate(v.down_k)} ${c}`);
+    if (v.up_k > 0) cmds.push(`/queue tree add name="wz-branch-${k}-up" parent=$wan packet-mark=${cm}-up queue=pcq-upload-default max-limit=${rate(v.up_k)} ${c}`);
+  }
+  const hash = crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16);
+  return { cmds, hash };
+}
+app.get('/api/router/cfg-ack', async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  if (req.query.k === 'branches' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set branches_hash=$2 where id=$1', [z.id, req.query.h]);
+  res.type('text/plain').send('# ok\n');
+});
+
 // Pages du hotspot de la zone, téléchargées par le routeur lui-même
 app.get('/api/router/file', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
@@ -651,11 +706,14 @@ const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n)
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [];
+    const kv = {}, sessions = [], used = [], eqs = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
-      if (k === 'a') {                                   // compte client : identifiant ; temps consommé
+      if (k === 'e') {                                   // équipement : adresse ; nombre de pings revenus
+        const [ip, n] = v.split(';');
+        if (IPV4.test(ip || '') && eqs.length < 60) eqs.push([ip, Number(n) > 0]);
+      } else if (k === 'a') {                            // compte client : identifiant ; temps consommé
         const [login, up] = v.split(';');
         if (LOGIN_RE.test(login || '') && used.length < 2000) used.push([login, durS(up) || 0]);
       } else if (k === 's') {
@@ -688,6 +746,10 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       await countPaperSales(z.id);   // un ticket papier qui se connecte = une vente (espèces chez le revendeur)
       await db.query('update accounts set last_seen_at=now(), started_at=coalesce(started_at, now()) where zone_id=$1 and login = any($2) and not expired', [z.id, codes]);
     }
+    for (const [ip, up] of eqs) await db.query(`
+      update equipments set up=$3, last_check_at=now(), last_ok_at = case when $3 then now() else last_ok_at end,
+             down_since = case when $3 then null else coalesce(down_since, now()) end
+       where zone_id=$1 and ip=$2`, [z.id, ip, up]);
     if (used.length) await db.query(`
       update accounts a set used_s=x.u from unnest($2::text[], $3::bigint[]) as x(l, u)
        where a.zone_id=$1 and a.login=x.l`, [z.id, used.map((x) => x[0]), used.map((x) => x[1])]);
@@ -789,6 +851,16 @@ async function monitor() {
     }
     const { rows: [n] } = await db.query(
       "select count(*)::int as n from payments where zone_id=$1 and status='paid_no_stock'", [z.id]);
+    // Points d'accès / antennes : alerte si muets depuis plus de 4 min (routeur principal en ligne, sinon c'est lui le problème)
+    if (!off) {
+      const { rows: eq } = await db.query('select id, name, kind, ip, up, down_since from equipments where zone_id=$1', [z.id]);
+      for (const e of eq) {
+        const what = e.kind === 'antenna' ? 'antenne' : 'point d\'accès';
+        if (e.up === false && e.down_since && Date.now() - new Date(e.down_since) > 4 * 60000)
+          await raise(z, 'eq:' + e.id, 'bad', `${what} « ${e.name} » (${e.ip}) ne répond plus : courant coupé, câble débranché ou appareil en panne ? Les clients derrière lui n'ont plus de Wi-Fi.`);
+        else if (e.up) await clear(z, 'eq:' + e.id, `${what} « ${e.name} » répond de nouveau.`);
+      }
+    }
     if (n.n) await raise(z, 'paid_no_stock', 'bad', `${n.n} client(s) ont payé sans recevoir de ticket : ouvre le tableau de bord pour leur en attribuer un.`);
     else await clear(z, 'paid_no_stock');
   }
@@ -1203,6 +1275,73 @@ app.put('/api/admin/zones/:id/telegram', async (req, res) => {
     if (b.chat_id !== undefined) { set.telegram_chat_id = cleanChat(b.chat_id) || null; if (set.telegram_chat_id && !/^-?\d{3,20}$/.test(set.telegram_chat_id)) throw new Error('Id de discussion : un nombre (ex. 987654321)'); }
     const keys = Object.keys(set);
     if (keys.length) await db.query(`update zones set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [z.id, ...keys.map((k) => set[k])]);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ---------------------------------------------------------------- ÉQUIPEMENTS & BRANCHES
+function eqFields(b, z) {
+  const out = {};
+  if (b.name !== undefined) { out.name = String(b.name).trim().slice(0, 40); if (out.name.length < 2) throw new Error('Nom : 2 caractères minimum'); }
+  if (b.kind !== undefined) { if (!['ap', 'antenna', 'other'].includes(b.kind)) throw new Error('Type inconnu'); out.kind = b.kind; }
+  if (b.model !== undefined) out.model = String(b.model || '').trim().slice(0, 40) || null;
+  if (b.ip !== undefined) {
+    out.ip = String(b.ip).trim();
+    if (!IPV4.test(out.ip) || out.ip.split('.').some((x) => Number(x) > 255)) throw new Error('Adresse IP invalide (ex. 10.10.0.11)');
+    if (out.ip === '10.10.0.1') throw new Error('10.10.0.1 est le routeur principal lui-même');
+  }
+  if (b.branch !== undefined) { out.branch = b.branch || null; if (out.branch && !BRANCHES.includes(out.branch)) throw new Error('Branche inconnue'); }
+  return out;
+}
+app.get('/api/admin/equipments', async (req, res) => {
+  const { rows } = await db.query(`select id, name, kind, model, ip, branch, up, last_ok_at, last_check_at, down_since
+      from equipments where zone_id=$1 order by branch nulls last, ip`, [req.query.zone]).catch(() => ({ rows: [] }));
+  res.json(rows);
+});
+app.post('/api/admin/equipments', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const f = eqFields({ kind: 'ap', ...b }, z);
+    if (!f.name || !f.ip) throw new Error('Nom et adresse IP obligatoires');
+    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,branch) values($1,$2,$3,$4,$5,$6)
+       on conflict (zone_id, ip) do nothing returning id`, [z.id, f.name, f.kind, f.model || null, f.ip, f.branch || null]);
+    if (!e) throw new Error('Cette adresse IP est déjà utilisée par un autre équipement de la zone');
+    res.json({ id: e.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/admin/equipments/:id', async (req, res) => {
+  try {
+    const f = eqFields(req.body || {});
+    const keys = Object.keys(f); if (!keys.length) return res.json({ ok: true });
+    const { rowCount } = await db.query(`update equipments set ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')} where id=$1 and zone_id=$2`,
+      [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);
+    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
+  } catch (e) { res.status(400).json({ error: /unique/.test(e.message) ? 'Adresse IP déjà utilisée' : e.message }); }
+});
+app.delete('/api/admin/equipments/:id', async (req, res) => {
+  const { rowCount } = await db.query('delete from equipments where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  await db.query("update alerts set resolved_at=now() where zone_id=$1 and kind=$2 and resolved_at is null", [req.query.zone, 'eq:' + req.params.id]).catch(() => {});
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
+});
+// Débit par branche : { ether2: { label, down_m, up_m }, ... } en Mbit/s (vide = pas de plafond)
+app.get('/api/admin/zones/:id/branches', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  res.json({ branches: z.branches || {}, applied: branchScript(z).hash === z.branches_hash });
+});
+app.put('/api/admin/zones/:id/branches', async (req, res) => {
+  try {
+    const z = await zoneOr404(req, res); if (!z) return;
+    const out = {};
+    for (const k of BRANCHES) {
+      const v = req.body?.[k] || {};
+      const mb = (x, what) => { if (x === '' || x == null) return null; const n = Math.round(Number(String(x).replace(',', '.')) * 1000);
+        if (!Number.isFinite(n) || n < 256 || n > 10000000) throw new Error(`${what} : de 0,25 à 10 000 Mbit/s`); return n; };
+      const e = { label: String(v.label || '').trim().slice(0, 60), down_k: mb(v.down_m, `${k} ↓`), up_k: mb(v.up_m, `${k} ↑`) };
+      if (e.label || e.down_k || e.up_k) out[k] = e;
+    }
+    await db.query('update zones set branches=$2 where id=$1', [z.id, JSON.stringify(out)]);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });

@@ -314,6 +314,54 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </div>
     </section>
 
+    <!-- ===================== ÉQUIPEMENTS ===================== -->
+    <section class="page" id="p-network">
+      <div class="pagehead"><h2>Points d'accès, antennes &amp; débit par branche</h2></div>
+      <div class="card"><h3>Points d'accès et antennes de la zone</h3>
+        <form id="eqForm" class="form">
+          <label>Nom<input id="eqName" maxlength="40" required placeholder="Ex : AP 2 — Mosquée"></label>
+          <label>Type<select id="eqKind"><option value="ap">📶 Point d'accès</option><option value="antenna">📡 Antenne</option><option value="other">🔌 Autre (switch…)</option></select></label>
+          <label>Modèle<input id="eqModel" maxlength="40" placeholder="Ex : TP-Link TL-WR840N"></label>
+          <label>Adresse IP fixe<input id="eqIp" required placeholder="Ex : 10.10.0.11" inputmode="decimal"></label>
+          <label>Branché sur<select id="eqBranch"></select></label>
+          <div class="formact"><button>Ajouter l'équipement</button></div>
+        </form>
+        <div class="scroll" style="margin-top:12px"><table id="eqTbl"></table></div>
+        <p class="note">Toutes les 2 minutes, le routeur principal vérifie que chaque équipement répond. S'il ne répond plus pendant 4 minutes
+          (courant coupé, câble débranché, panne), tu reçois une alerte Telegram, puis un message quand il revient.</p>
+      </div>
+      <div class="card"><h3>Débit par branche du routeur principal <span id="brState" class="chip grey" style="margin-left:6px"></span></h3>
+        <div class="scroll"><table id="brTbl"></table></div>
+        <div class="formact" style="margin-top:10px"><button type="button" id="brSave">Enregistrer et appliquer</button><span id="brMsg" class="muted"></span></div>
+        <p class="note">Une <b>branche</b> = un port du routeur principal (ou son propre Wi-Fi) et tout ce qui y est branché : un point d'accès, une chaîne de
+          points d'accès en série, ou une antenne. Le plafond est partagé équitablement entre les clients de la branche. Vide = pas de plafond
+          (le débit total de la zone et le débit de chaque forfait s'appliquent toujours). Le routeur applique les changements à sa prochaine synchro.<br>
+          ⚠️ Des points d'accès TP-Link / Tenda <b>en série sur le même câble</b> partagent le plafond de leur branche : ils ne peuvent pas être limités un par un
+          depuis le routeur principal (il ne sait pas par quel point d'accès passe chaque client).</p>
+      </div>
+      <div class="card"><details><summary style="cursor:pointer;font-weight:800;color:var(--c1)">📘 Installer un point d'accès TP-Link / Tenda (même nom de Wi-Fi, en série)</summary>
+        <ol class="note" style="padding-left:20px;font-size:14px;line-height:1.7;color:var(--txt)">
+          <li><b>Remise à zéro</b> : maintiens le bouton Reset 10 s. Branche un PC ou un téléphone sur le Wi-Fi d'origine de l'appareil et ouvre son interface (indiquée sous l'appareil, souvent 192.168.0.1 ou tplinkwifi.net).</li>
+          <li><b>Mode « Point d'accès »</b> (TP-Link : <i>Avancé › Mode de fonctionnement › Point d'accès</i> ; Tenda : <i>Paramètres › Mode de fonctionnement › AP</i>).
+            S'il n'existe pas : <b>désactive le serveur DHCP</b> et n'utilise <b>jamais le port WAN</b> (bleu), seulement les ports LAN (jaunes).</li>
+          <li><b>Adresse IP fixe</b> de l'appareil : <code>10.10.0.11</code> pour le 1er, <code>10.10.0.12</code> pour le 2e, etc. (jusqu'à 10.10.0.49) —
+            masque <code>255.255.252.0</code>, passerelle et DNS <code>10.10.0.1</code>. Ces adresses passent sans code sur le portail.</li>
+          <li><b>Serveur DHCP désactivé</b> : c'est le routeur principal qui donne les adresses aux clients et affiche le portail.</li>
+          <li><b>Wi-Fi</b> : nom <b>exactement</b> identique à celui du routeur principal (ex. <code>WAVE WIFI</code>, mêmes majuscules et espaces),
+            <b>sans mot de passe</b> (réseau ouvert : c'est le portail qui protège). Si l'appareil a du 5 GHz, même nom aussi.</li>
+          <li><b>Canaux 2,4 GHz</b> : alterne <b>1, 6, 11</b> d'un point d'accès au voisin (jamais « auto » ni le même canal côte à côte), largeur <b>20 MHz</b>.
+            5 GHz : alterne 36, 44, 149, 157.</li>
+          <li><b>Isolation des clients</b> (« AP isolation », « isolation sans fil ») : activée. Désactive le WPS. Change le mot de passe d'administration.</li>
+          <li><b>Câblage en série</b> : câble du routeur principal (ether2 à ether5) → port LAN du point d'accès 1 → un autre port LAN du point d'accès 1 → port LAN du point d'accès 2, etc.
+            100 m maximum par câble ; un petit onduleur évite les coupures.</li>
+          <li><b>Puissance d'émission</b> : forte en extérieur ; moyenne si les points d'accès sont proches (moins d'interférences).</li>
+          <li><b>Déclare-le ci-dessus</b> (nom + adresse IP + port) pour être alerté s'il tombe en panne.</li>
+        </ol>
+        <p class="note">Pour limiter le débit <b>point d'accès par point d'accès</b> et changer le nom du Wi-Fi de tous les appareils depuis ce tableau de bord,
+          il faudra des points d'accès gérables à distance (MikroTik cAP/wAP ax ou TP-Link Omada) : je te les configurerai le moment venu.</p>
+      </details></div>
+    </section>
+
     <!-- ===================== PORTAIL ===================== -->
     <section class="page" id="p-portal">
       <div class="pagehead"><h2>Portail captif</h2><span id="ptState" class="chip grey"></span></div>
@@ -450,7 +498,7 @@ const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'�
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
   ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['resellers','🤝','Revendeurs'], ['sales','💰','Ventes'],
-  ['plans','📦','Forfaits'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
+  ['plans','📦','Forfaits'], ['network','🛰️','Équipements'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
 const F = (n) => (n || 0).toLocaleString('fr-FR') + ' F';
@@ -547,7 +595,7 @@ function selectZone(id) {
   if (!id || id === ZID) return;
   ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
   $('zone').value = id; $('zoneM').value = id;
-  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes']
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl']
     .forEach((x) => { $(x).innerHTML = ''; });
   $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
   $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; RS = [];
@@ -584,6 +632,7 @@ async function loadPage(auto) {
     if (PAGE === 'sales') renderSales();
     if (PAGE === 'resellers') await loadResellers();
     if (PAGE === 'portal') await loadPortal(auto);
+    if (PAGE === 'network') await loadNetwork(auto);
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
@@ -868,6 +917,58 @@ $('accTbl').addEventListener('click', async (e) => {
     loadAccounts();
   } catch (err) { oops(err); b.disabled = false; }
 });
+
+// ---------------------------------------------------------------- équipements & branches
+const BR = [['ether2','Port ether2'],['ether3','Port ether3'],['ether4','Port ether4'],['ether5','Port ether5'],['wifi','Wi-Fi du routeur principal']];
+const KINDS = { ap:'📶 Point d\'accès', antenna:'📡 Antenne', other:'🔌 Autre' };
+let EQ = [];
+async function loadNetwork(auto) {
+  const zid = ZID;
+  const [eq, br] = await Promise.all([api('/equipments?zone=' + encodeURIComponent(zid)), api(`/zones/${zid}/branches`)]);
+  if (zid !== ZID) return;
+  EQ = eq;
+  if (!$('eqBranch').options.length) $('eqBranch').innerHTML = '<option value="">—</option>' + BR.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  $('eqTbl').innerHTML = eq.length ? `<tr><th>État</th><th>Nom</th><th>Type</th><th>Modèle</th><th>Adresse IP</th><th>Branché sur</th><th>Dernière réponse</th><th></th></tr>` +
+    eq.map((e) => `<tr><td>${e.up == null ? '<span class="chip grey">pas encore vérifié</span>' : e.up ? '<span class="chip ok">🟢 répond</span>' : `<span class="chip bad">🔴 muet${e.down_since ? ' depuis ' + dt(e.down_since) : ''}</span>`}</td>
+      <td><b>${esc(e.name)}</b></td><td>${KINDS[e.kind] || esc(e.kind)}</td><td class="muted">${esc(e.model || '—')}</td>
+      <td><span class="code" style="font-size:14px">${esc(e.ip)}</span></td><td>${esc((BR.find(([k]) => k === e.branch) || [, '—'])[1])}</td>
+      <td class="muted">${dt(e.last_ok_at)}</td>
+      <td><button type="button" class="small ghost" data-eqdel="${e.id}">Retirer</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun équipement déclaré pour cette zone.</td></tr>';
+  $('brState').className = 'chip ' + (br.applied ? 'ok' : 'pending');
+  $('brState').textContent = br.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
+  if (auto && $('brTbl').contains(document.activeElement)) return;
+  const b = br.branches || {}, mb = (k) => k ? +(k / 1000).toFixed(2) : '';
+  $('brTbl').innerHTML = `<tr><th>Branche</th><th>Description</th><th class="n">Équipements</th><th class="n">Plafond ↓ (Mbit/s)</th><th class="n">Plafond ↑ (Mbit/s)</th></tr>` +
+    BR.map(([k, l]) => `<tr><td><b>${l}</b></td>
+      <td><input data-br="${k}" data-f="label" value="${esc(b[k]?.label || '')}" maxlength="60" placeholder="Ex : rue du marché (AP 1 → AP 2 → AP 3)" style="width:100%;min-width:220px"></td>
+      <td class="n">${eq.filter((e) => e.branch === k).length}</td>
+      <td class="n"><input data-br="${k}" data-f="down" type="number" min="0.25" step="1" value="${mb(b[k]?.down_k)}" placeholder="aucun" style="width:90px;text-align:right"></td>
+      <td class="n"><input data-br="${k}" data-f="up" type="number" min="0.25" step="1" value="${mb(b[k]?.up_k)}" placeholder="aucun" style="width:90px;text-align:right"></td></tr>`).join('');
+}
+$('eqForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('/equipments', { method:'POST', body: JSON.stringify({ zoneId: ZID, name: $('eqName').value, kind: $('eqKind').value,
+      model: $('eqModel').value, ip: $('eqIp').value, branch: $('eqBranch').value }) });
+    ['eqName','eqModel','eqIp'].forEach((x) => { $(x).value = ''; }); loadNetwork(); }
+  catch (err) { oops(err); }
+};
+$('eqTbl').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-eqdel]'); if (!b) return;
+  const q = EQ.find((x) => String(x.id) === b.dataset.eqdel);
+  if (!confirm(`Retirer « ${q?.name} » de la surveillance ?`)) return;
+  try { await api(`/equipments/${b.dataset.eqdel}?zone=${encodeURIComponent(ZID)}`, { method:'DELETE' }); loadNetwork(); } catch (err) { oops(err); }
+});
+$('brSave').onclick = async () => {
+  const body = {};
+  document.querySelectorAll('#brTbl [data-br]').forEach((i) => {
+    const k = i.dataset.br; body[k] = body[k] || {};
+    body[k][i.dataset.f === 'label' ? 'label' : i.dataset.f === 'down' ? 'down_m' : 'up_m'] = i.value;
+  });
+  try { await api(`/zones/${ZID}/branches`, { method:'PUT', body: JSON.stringify(body) });
+    $('brMsg').textContent = '✅ Enregistré : le routeur l\'applique à sa prochaine synchro (2 min).'; loadNetwork(); }
+  catch (err) { if (err.message !== '401') $('brMsg').textContent = '⚠️ ' + err.message; }
+};
 
 // ---------------------------------------------------------------- éditeur du portail
 let PT = { logo: '' }, ptTimer;
