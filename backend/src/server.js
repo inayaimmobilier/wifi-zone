@@ -130,6 +130,13 @@ const migrated = (async () => {
        name text not null, kind text not null default 'ap', model text, ip text not null, branch text,
        up boolean, rtt_ms integer, last_ok_at timestamptz, last_check_at timestamptz, down_since timestamptz,
        created_at timestamptz not null default now(), unique (zone_id, ip))`,
+    // Accès libres : appareils autorisés sans code (bypass) ou bloqués, par adresse MAC
+    `create table if not exists device_access (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
+       mac text not null, name text not null, kind text not null default 'bypass', expires_at timestamptz,
+       created_at timestamptz not null default now(), unique (zone_id, mac))`,
+    'alter table zones add column if not exists devices_hash text',
+    "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
     "alter table zones add column if not exists branches jsonb not null default '{}'::jsonb",
     'alter table zones add column if not exists branches_hash text',
     // Portail personnalisé (couleurs, logo, textes) et empreinte de la version installée sur le routeur
@@ -504,6 +511,15 @@ app.get('/api/router/sync', async (req, res) => {
       const job = `:delay ${Math.max(1, s.secs)}s; :do { /ip hotspot user set [find name="${s.name}"] disabled=yes; /ip hotspot active remove [find user="${s.name}"] } on-error={}`;
       lines.push(`:execute script="${rscStr(job)}"`);
     }
+    // Accès libre qui se termine avant la prochaine synchro : retiré par le routeur à la seconde près
+    const { rows: devSoon } = await db.query(`
+      select id, mac, ceil(extract(epoch from expires_at - now()))::int as secs from device_access
+       where zone_id=$1 and kind='bypass' and expires_at > now() and expires_at <= now() + interval '150 seconds'`, [z.id]);
+    for (const d of devSoon) {
+      if (!MAC_RE.test(d.mac)) continue;
+      const job = `:delay ${Math.max(1, d.secs)}s; :do { /ip hotspot ip-binding remove [find comment="wz-dev ${d.id}"]; /ip hotspot host remove [find mac-address=${d.mac}] } on-error={}`;
+      lines.push(`:execute script="${rscStr(job)}"`);
+    }
     const defProfile = profs.find((p) => PROFILE_RE.test(p.profile))?.profile;
     for (const a of accts) {
       const prof = a.profile || defProfile;
@@ -519,6 +535,12 @@ app.get('/api/router/sync', async (req, res) => {
     if (bs.hash !== z.branches_hash) {
       lines.push(`:do { ${bs.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=branches&h=${bs.hash}" mode=https check-certificate=yes output=none; ` +
         `:log info "sync-tickets : debit des branches applique" } on-error={ :log warning "sync-tickets : debit des branches non applique" }`);
+    }
+    // Accès libres / appareils bloqués : réappliqués quand la liste change (ou quand une autorisation arrive à échéance)
+    const ds = await devicesScript(z.id);
+    if (ds.hash !== z.devices_hash) {
+      lines.push(`:do { ${ds.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=devices&h=${ds.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : acces libres mis a jour" } on-error={ :log warning "sync-tickets : acces libres non mis a jour" }`);
     }
     // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
     // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
@@ -556,6 +578,10 @@ app.get('/api/router/sync', async (req, res) => {
       ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl) } };` +
       // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
       ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' +
+      // appareils connectés au Wi-Fi mais sans code (pour les « autoriser » d'un clic dans le tableau de bord)
+      ' :local hc 0; :foreach h in=[/ip hotspot host find where authorized=no bypassed=no] do={ :set hc ($hc + 1); :if ($hc <= 30) do={' +
+      ' :local m [/ip hotspot host get $h mac-address]; :local hn ""; :do { :set hn [/ip dhcp-server lease get [find mac-address=$m] host-name] } on-error={};' +
+      ' :set d ($d . "\\nh=" . $m . ";" . [/ip hotspot host get $h address] . ";" . $hn) } };' +
       // points d'accès / antennes de la zone : répondent-ils ? (2 pings chacun)
       (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={ :local r 0; :do { :set r [/ping $ip count=2 interval=300ms] } on-error={}; :set d ($d . "\\ne=" . $ip . ";" . $r) };` : '') +
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
@@ -655,10 +681,31 @@ function branchScript(z) {
   const hash = crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16);
   return { cmds, hash };
 }
+// Appareils autorisés sans code (ip-binding « bypassed ») ou bloqués (« blocked »), reconnus par leur adresse MAC.
+// Seules les règles créées par la plateforme (commentaire wz-dev) sont remplacées ; celles du routeur restent.
+const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+async function devicesScript(zoneId) {
+  const { rows } = await db.query(`select id, mac, kind, expires_at from device_access
+     where zone_id=$1 and (expires_at is null or expires_at > now()) order by id`, [zoneId]);
+  const cmds = ['/ip hotspot ip-binding remove [find comment~"^wz-dev"]'];
+  for (const d of rows) {
+    if (!MAC_RE.test(d.mac)) continue;
+    cmds.push(`/ip hotspot ip-binding add mac-address=${d.mac} type=${d.kind === 'block' ? 'blocked' : 'bypassed'} comment="wz-dev ${d.id}"`);
+    // effet immédiat : on oublie l'ancien état de l'appareil (connecté avec un code, ou en attente du portail)
+    cmds.push(`:do { /ip hotspot active remove [find mac-address=${d.mac}]; /ip hotspot host remove [find mac-address=${d.mac}] } on-error={}`);
+  }
+  // l'échéance compte dans l'empreinte : une durée prolongée renvoie la liste au routeur, même si une coupure
+  // programmée (« :execute ... :delay ») a déjà retiré l'appareil de son côté
+  const hash = crypto.createHash('sha256').update(JSON.stringify([cmds, rows.map((d) => [d.id, d.expires_at])])).digest('hex').slice(0, 16);
+  return { cmds, hash };
+}
+
 app.get('/api/router/cfg-ack', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   if (req.query.k === 'branches' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set branches_hash=$2 where id=$1', [z.id, req.query.h]);
+  if (req.query.k === 'devices' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set devices_hash=$2 where id=$1', [z.id, req.query.h]);
   res.type('text/plain').send('# ok\n');
 });
 
@@ -706,11 +753,14 @@ const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n)
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
-      if (k === 'e') {                                   // équipement : adresse ; nombre de pings revenus
+      if (k === 'h') {                                   // appareil sans code : mac ; ip ; nom
+        const [mac, ip, name] = v.split(';');
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && hosts.length < 30) hosts.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
+      } else if (k === 'e') {                            // équipement : adresse ; nombre de pings revenus
         const [ip, n] = v.split(';');
         if (IPV4.test(ip || '') && eqs.length < 60) eqs.push([ip, Number(n) > 0]);
       } else if (k === 'a') {                            // compte client : identifiant ; temps consommé
@@ -739,6 +789,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
+    await db.query('update router_status set hosts=$2 where zone_id=$1', [z.id, JSON.stringify(hosts)]);
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
     if (sessions.length) {
       const codes = sessions.map((s) => s.user);
@@ -1325,6 +1376,59 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   await db.query("update alerts set resolved_at=now() where zone_id=$1 and kind=$2 and resolved_at is null", [req.query.zone, 'eq:' + req.params.id]).catch(() => {});
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
+// ---------------------------------------------------------------- ACCÈS LIBRES (sans code) / APPAREILS BLOQUÉS
+const normMac = (m) => String(m || '').trim().toUpperCase().replace(/-/g, ':');
+// Durée de l'accès libre : en heures (hours) ou en jours (days) à partir de maintenant ; vide = toujours
+function accessUntil(b) {
+  const h = b.hours !== undefined && b.hours !== null && b.hours !== '' ? Number(String(b.hours).replace(',', '.'))
+          : b.days ? Number(b.days) * 24 : null;
+  if (h === null) return null;
+  if (!Number.isFinite(h) || h < 0.25 || h > 87600) throw new Error('Durée : de 15 minutes (0,25 h) à 10 ans');
+  return new Date(Date.now() + Math.round(h * 3600) * 1000);
+}
+// Changer la durée d'un appareil déjà enregistré (repart de maintenant ; vide = toujours)
+app.patch('/api/admin/devices/:id', async (req, res) => {
+  try {
+    const exp = accessUntil(req.body || {});
+    const { rowCount } = await db.query('update device_access set expires_at=$3 where id=$1 and zone_id=$2', [req.params.id, req.body.zone, exp]);
+    rowCount ? res.json({ ok: true, expires_at: exp }) : res.status(404).json({ error: 'Appareil inconnu' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/admin/devices', async (req, res) => {
+  const zone = req.query.zone;
+  const [{ rows: list }, { rows: [st] }, { rows: [z] }] = await Promise.all([
+    db.query(`select id, mac, name, kind, expires_at, created_at, (expires_at is not null and expires_at <= now()) as expired
+                from device_access where zone_id=$1 order by kind, name`, [zone]).catch(() => ({ rows: [] })),
+    db.query("select hosts, reported_at > now() - interval '10 minutes' as fresh from router_status where zone_id=$1", [zone]).catch(() => ({ rows: [] })),
+    db.query('select devices_hash from zones where id=$1', [zone]).catch(() => ({ rows: [] })),
+  ]);
+  const known = new Set(list.map((d) => d.mac));
+  res.json({ list, applied: z ? (await devicesScript(zone)).hash === z.devices_hash : false,
+    waiting: st?.fresh ? (st.hosts || []).filter((h) => !known.has(h.mac)) : [] });
+});
+app.post('/api/admin/devices', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const mac = normMac(b.mac);
+    if (!MAC_RE.test(mac)) throw new Error('Adresse MAC invalide (ex. AA:BB:CC:11:22:33)');
+    const name = String(b.name || '').trim().slice(0, 40);
+    if (name.length < 2) throw new Error('Nom de l\'appareil : 2 caractères minimum');
+    const kind = b.kind === 'block' ? 'block' : 'bypass';
+    const exp = accessUntil(b);
+    const { rows: [r] } = await db.query(`
+      insert into device_access(zone_id,mac,name,kind,expires_at) values($1,$2,$3,$4,$5)
+      on conflict (zone_id, mac) do update set name=excluded.name, kind=excluded.kind, expires_at=excluded.expires_at returning id`,
+      [z.id, mac, name, kind, exp]);
+    res.json({ id: r.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/devices/:id', async (req, res) => {
+  const { rowCount } = await db.query('delete from device_access where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Appareil inconnu' });
+});
+
 // Débit par branche : { ether2: { label, down_m, up_m }, ... } en Mbit/s (vide = pas de plafond)
 app.get('/api/admin/zones/:id/branches', async (req, res) => {
   const z = await zoneOr404(req, res); if (!z) return;

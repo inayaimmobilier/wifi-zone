@@ -314,6 +314,33 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </div>
     </section>
 
+    <!-- ===================== ACCÈS LIBRES ===================== -->
+    <section class="page" id="p-devices">
+      <div class="pagehead"><h2>Accès libres &amp; appareils bloqués <span id="dvState" class="chip grey" style="font-size:12px;vertical-align:middle"></span></h2></div>
+      <div class="card"><h3>Connectés au Wi-Fi en ce moment, sans code</h3>
+        <p class="note" style="margin-top:0">Connecte l'appareil au Wi-Fi de la zone (sans entrer de code) : il apparaît ici en 2 minutes au plus. Clique « Autoriser » pour qu'il ait
+          internet directement, sans portail.</p>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px;margin-top:8px">Durée de l'accès autorisé :
+          <select id="dvWaitDur" data-dur style="width:auto"></select></label>
+        <div class="scroll" style="margin-top:8px"><table id="dvWait"></table></div>
+      </div>
+      <div class="card"><h3>＋ Ajouter un appareil à la main</h3>
+        <form id="dvForm" class="form">
+          <label>Nom<input id="dvName" maxlength="40" required placeholder="Ex : Téléphone de Prince, Caméra boutique"></label>
+          <label>Adresse MAC<input id="dvMac" required placeholder="AA:BB:CC:11:22:33" autocapitalize="characters"></label>
+          <label>Action<select id="dvKind"><option value="bypass">✅ Internet sans code</option><option value="block">⛔ Bloqué (aucun accès)</option></select></label>
+          <label>Durée<select id="dvDays" data-dur></select></label>
+          <div class="formact"><button>Ajouter</button></div>
+        </form>
+      </div>
+      <div class="card"><h3>Appareils de la zone</h3><div class="scroll"><table id="dvTbl"></table></div>
+        <p class="note">« Internet sans code » : l'appareil n'a jamais le portail et passe directement (le débit total de la zone et celui de sa branche s'appliquent quand même).
+          « Bloqué » : l'appareil ne peut plus du tout se connecter, même avec un code ou un compte. Le routeur applique les changements à sa prochaine synchro (2 min).<br>
+          📱 Les téléphones récents utilisent une adresse MAC « privée » par réseau : elle reste la même pour notre Wi-Fi, sauf si l'option
+          « adresse aléatoire à chaque connexion » est activée. Pour un téléphone autorisé, mets <b>« Utiliser l'adresse MAC de l'appareil »</b> dans les détails du réseau Wi-Fi.</p>
+      </div>
+    </section>
+
     <!-- ===================== ÉQUIPEMENTS ===================== -->
     <section class="page" id="p-network">
       <div class="pagehead"><h2>Points d'accès, antennes &amp; débit par branche</h2></div>
@@ -498,7 +525,7 @@ const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'�
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
   ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['resellers','🤝','Revendeurs'], ['sales','💰','Ventes'],
-  ['plans','📦','Forfaits'], ['network','🛰️','Équipements'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
+  ['plans','📦','Forfaits'], ['devices','🔓','Accès libres'], ['network','🛰️','Équipements'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
 const F = (n) => (n || 0).toLocaleString('fr-FR') + ' F';
@@ -595,7 +622,7 @@ function selectZone(id) {
   if (!id || id === ZID) return;
   ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
   $('zone').value = id; $('zoneM').value = id;
-  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl']
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl','dvWait','dvTbl']
     .forEach((x) => { $(x).innerHTML = ''; });
   $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
   $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; RS = [];
@@ -633,6 +660,7 @@ async function loadPage(auto) {
     if (PAGE === 'resellers') await loadResellers();
     if (PAGE === 'portal') await loadPortal(auto);
     if (PAGE === 'network') await loadNetwork(auto);
+    if (PAGE === 'devices') await loadDevices();
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
@@ -707,10 +735,12 @@ function renderLive() {
   ].map(([t, v, x]) => `<div class="mini"><div class="s">${t}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
   $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
   const list = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
-  $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th></tr>` +
+  $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
     list.map((c) => `<tr><td><span class="code">${esc(c.user)}</span></td><td>${esc(c.label || '—')}</td>
       <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
-      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td></tr>`).join('')
+      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil">✅</button>
+        <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil">⛔</button></td></tr>`).join('')
     : `<tr><td class="empty">${fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
 }
 
@@ -916,6 +946,84 @@ $('accTbl').addEventListener('click', async (e) => {
     }
     loadAccounts();
   } catch (err) { oops(err); b.disabled = false; }
+});
+
+// ---------------------------------------------------------------- accès libres / appareils bloqués
+let DV = { list: [], waiting: [] };
+// Durées proposées (en heures) ; « autre » demande un nombre d'heures
+const DURS = [['', 'Toujours'], ['1', '1 heure'], ['3', '3 heures'], ['12', '12 heures'], ['24', '24 heures'], ['168', '7 jours'], ['720', '30 jours'], ['8760', '1 an'], ['custom', 'Autre durée…']];
+document.querySelectorAll('select[data-dur]').forEach((s) => { s.innerHTML = DURS.map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); });
+// Valeur choisie en heures ('' = toujours, undefined = annulé)
+function pickHours(sel) {
+  if (sel.value !== 'custom') return sel.value;
+  const v = prompt('Durée de l\'accès en heures (ex : 2 = 2 heures, 48 = 2 jours, 0.5 = 30 minutes) :', '2');
+  return v === null ? undefined : v.trim().replace(',', '.');
+}
+const leftTxt = (d) => { const s = (new Date(d) - Date.now()) / 1000; return s <= 0 ? 'terminé' : 'reste ' + dhm(s); };
+async function loadDevices() {
+  const zid = ZID;
+  const d = await api('/devices?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  DV = d;
+  $('dvState').className = 'chip ' + (d.applied ? 'ok' : 'pending');
+  $('dvState').textContent = d.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
+  $('dvWait').innerHTML = d.waiting.length ? `<tr><th>Appareil</th><th>Adresse MAC</th><th>Adresse IP</th><th></th></tr>` +
+    d.waiting.map((h, i) => `<tr><td><b>${esc(h.name || 'Appareil sans nom')}</b></td><td><span class="code" style="font-size:13px">${esc(h.mac)}</span></td>
+      <td class="muted">${esc(h.ip)}</td><td style="white-space:nowrap"><button class="small" type="button" data-dvadd="${i}" data-k="bypass">✅ Autoriser sans code</button>
+      <button class="small ghost" type="button" data-dvadd="${i}" data-k="block">⛔ Bloquer</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun appareil en attente du portail en ce moment (ou routeur hors ligne).</td></tr>';
+  $('dvTbl').innerHTML = d.list.length ? `<tr><th>Nom</th><th>Adresse MAC</th><th>Action</th><th>Jusqu'au</th><th></th></tr>` +
+    d.list.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td><span class="code" style="font-size:13px">${esc(x.mac)}</span></td>
+      <td>${x.kind === 'block' ? '<span class="chip bad">⛔ Bloqué</span>' : '<span class="chip ok">✅ Internet sans code</span>'}</td>
+      <td>${x.expires_at ? `${dt(x.expires_at)}<div class="muted" style="font-size:12px">${x.expired ? 'accès terminé' : leftTxt(x.expires_at)}</div>` : '<span class="muted">toujours</span>'}</td>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-dvdur="${x.id}" title="Changer la durée">⏱ Durée</button>
+        <button class="small ghost" type="button" data-dvdel="${x.id}">Retirer</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun appareil autorisé ou bloqué dans cette zone.</td></tr>';
+}
+async function addDevice(mac, name, kind, hours) {
+  await api('/devices', { method:'POST', body: JSON.stringify({ zoneId: ZID, mac, name, kind, hours: hours || undefined }) });
+  await loadDevices();
+}
+$('sessions').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-livedev]'); if (!b) return;
+  const block = b.dataset.k === 'block';
+  if (!confirm(block ? `Bloquer l'appareil ${b.dataset.livedev} (code ${b.dataset.n}) ?\nIl sera déconnecté dans 2 min et ne pourra plus se connecter, même avec un autre code.`
+                     : `Donner internet sans code à l'appareil ${b.dataset.livedev} ?`)) return;
+  const name = prompt('Nom de cet appareil :', block ? 'Bloqué (code ' + b.dataset.n + ')' : 'Appareil ' + b.dataset.n); if (name === null) return;
+  const hours = prompt(block ? 'Bloquer pendant combien d\'heures ? (vide = toujours)' : 'Accès sans code pendant combien d\'heures ? (ex : 24 ; vide = toujours)', '');
+  if (hours === null) return;
+  try { await api('/devices', { method:'POST', body: JSON.stringify({ zoneId: ZID, mac: b.dataset.livedev, name: name || b.dataset.livedev, kind: b.dataset.k,
+      hours: hours.trim().replace(',', '.') || undefined }) });
+    alert('Enregistré : le routeur l\'applique à sa prochaine synchro (2 min). Liste complète dans « Accès libres ».'); }
+  catch (err) { oops(err); }
+});
+$('dvWait').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-dvadd]'); if (!b) return;
+  const h = DV.waiting[+b.dataset.dvadd]; if (!h) return;
+  const hours = b.dataset.k === 'block' ? '' : pickHours($('dvWaitDur')); if (hours === undefined) return;
+  const name = prompt(`Nom de cet appareil (${h.mac}) :`, h.name || ''); if (name === null) return;
+  try { await addDevice(h.mac, name || h.mac, b.dataset.k, hours); } catch (err) { oops(err); }
+});
+$('dvForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const hours = pickHours($('dvDays')); if (hours === undefined) return;
+  try { await addDevice($('dvMac').value, $('dvName').value, $('dvKind').value, hours); $('dvMac').value = ''; $('dvName').value = ''; }
+  catch (err) { oops(err); }
+};
+$('dvTbl').addEventListener('click', async (e) => {
+  const d = e.target.closest('[data-dvdur]');
+  if (d) {
+    const x = DV.list.find((v) => String(v.id) === d.dataset.dvdur);
+    const v = prompt(`Nouvelle durée pour « ${x?.name} », en heures à partir de maintenant\n(ex : 1 = 1 heure, 24 = 1 jour, 168 = 7 jours). Laisse vide pour « toujours » :`, '');
+    if (v === null) return;
+    try { await api(`/devices/${d.dataset.dvdur}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, hours: v.trim().replace(',', '.') }) }); loadDevices(); }
+    catch (err) { oops(err); }
+    return;
+  }
+  const b = e.target.closest('[data-dvdel]'); if (!b) return;
+  const x = DV.list.find((d) => String(d.id) === b.dataset.dvdel);
+  if (!confirm(`Retirer « ${x?.name} » ? Il repassera par le portail comme tout le monde.`)) return;
+  try { await api(`/devices/${b.dataset.dvdel}?zone=${encodeURIComponent(ZID)}`, { method:'DELETE' }); loadDevices(); } catch (err) { oops(err); }
 });
 
 // ---------------------------------------------------------------- équipements & branches
