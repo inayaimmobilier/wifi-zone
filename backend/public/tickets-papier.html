@@ -74,7 +74,7 @@ async function load() {
   const ready = d.on_router === d.codes.length;
   $('msg').innerHTML = `Lot <b>${esc(d.lot)}</b> · ${d.codes.length} tickets « ${esc(d.label)} » · ${pages} page(s) A4 · ` +
     (ready ? '✅ tous les codes sont sur le routeur'
-           : `<span class="warn">⏳ ${d.on_router}/${d.codes.length} codes sur le routeur — attends la prochaine synchro (2 min) avant d'imprimer</span>`);
+           : `<span class="warn">⏳ ${d.on_router}/${d.codes.length} codes sur le routeur — attends la prochaine synchro avant d'imprimer</span>`);
   $('print').disabled = !ready;
   if (!ready) setTimeout(load, 20000);
 }

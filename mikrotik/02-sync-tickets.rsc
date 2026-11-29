@@ -47,7 +47,7 @@
   }
 }
 
-/system scheduler add name=sync-tickets interval=2m on-event=sync-tickets start-time=startup policy=ftp,reboot,read,write,test,policy
+/system scheduler add name=sync-tickets interval=30s on-event=sync-tickets start-time=startup policy=ftp,reboot,read,write,test,policy
 
 # Premier lancement immédiat
 /system script run sync-tickets

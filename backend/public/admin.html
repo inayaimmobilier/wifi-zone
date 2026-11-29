@@ -192,7 +192,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
         <div class="scroll"><table id="codes"></table></div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button>
           <span class="muted" id="cInfo" style="font-size:13px"></span></div>
-        <p class="note">Un code suspendu est bloqué par le routeur à sa prochaine synchro (2 min) et la connexion en cours est coupée.
+        <p class="note">Un code suspendu est bloqué par le routeur à sa prochaine synchro et la connexion en cours est coupée.
           Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait.</p>
       </div>
       <div class="pagehead" style="margin-top:22px"><h2>Tickets papier (revendeurs)</h2>
@@ -204,7 +204,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <input id="pVal" type="number" min="0.25" step="0.25" style="width:200px" placeholder="Délai (h) · vide = forfait" aria-label="Délai d'utilisation du lot en heures">
           <button id="pMake" type="button">Créer le lot</button>
         </div>
-        <p class="note">40 tickets par page A4. Les codes partent sur le routeur de CETTE zone à la prochaine synchro (2 min) ;
+        <p class="note">40 tickets par page A4. Les codes partent sur le routeur de CETTE zone à la prochaine synchro ;
           ils ne sont jamais vendus en ligne. Imprime, découpe, confie-les aux revendeurs.</p>
         <div class="scroll" style="margin-top:8px"><table id="lots"></table></div>
       </div>
@@ -222,7 +222,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Première recharge<select id="kPlan"></select></label>
           <label>Paiement reçu<select id="kMethod"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu sur mon numéro</option></select></label>
           <div class="formact"><button id="kGo">Créer le compte</button>
-            <span class="muted" style="font-size:13px">Le compte est créé sur le routeur de cette zone à la prochaine synchro (2 min).</span></div>
+            <span class="muted" style="font-size:13px">Le compte est créé sur le routeur de cette zone à la prochaine synchro.</span></div>
         </form>
         <div id="accRes" hidden style="margin-top:14px;padding:14px;border-radius:12px;background:var(--okbg)"></div>
       </div>
@@ -295,7 +295,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       <div class="card">
         <div class="scroll"><table id="stock"></table></div>
         <p class="note">Chaque modification est enregistrée dès que tu quittes la case. Débit et appareils sont appliqués par le routeur
-          de cette zone à sa prochaine synchro (2 min), pour les nouvelles connexions. « En route » = pas encore confirmés par le MikroTik.</p>
+          de cette zone à sa prochaine synchro, pour les nouvelles connexions. « En route » = pas encore confirmés par le MikroTik.</p>
       </div>
       <div class="card"><h3>＋ Ajouter un forfait</h3>
         <form id="addForm" class="form">
@@ -318,7 +318,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
     <section class="page" id="p-devices">
       <div class="pagehead"><h2>Accès libres &amp; appareils bloqués <span id="dvState" class="chip grey" style="font-size:12px;vertical-align:middle"></span></h2></div>
       <div class="card"><h3>Connectés au Wi-Fi en ce moment, sans code</h3>
-        <p class="note" style="margin-top:0">Connecte l'appareil au Wi-Fi de la zone (sans entrer de code) : il apparaît ici en 2 minutes au plus. Clique « Autoriser » pour qu'il ait
+        <p class="note" style="margin-top:0">Connecte l'appareil au Wi-Fi de la zone (sans entrer de code) : il apparaît ici à la prochaine synchro. Clique « Autoriser » pour qu'il ait
           internet directement, sans portail.</p>
         <label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px;margin-top:8px">Durée de l'accès autorisé :
           <select id="dvWaitDur" data-dur style="width:auto"></select></label>
@@ -335,7 +335,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </div>
       <div class="card"><h3>Appareils de la zone</h3><div class="scroll"><table id="dvTbl"></table></div>
         <p class="note">« Internet sans code » : l'appareil n'a jamais le portail et passe directement (le débit total de la zone et celui de sa branche s'appliquent quand même).
-          « Bloqué » : l'appareil ne peut plus du tout se connecter, même avec un code ou un compte. Le routeur applique les changements à sa prochaine synchro (2 min).<br>
+          « Bloqué » : l'appareil ne peut plus du tout se connecter, même avec un code ou un compte. Le routeur applique les changements à sa prochaine synchro.<br>
           📱 Les téléphones récents utilisent une adresse MAC « privée » par réseau : elle reste la même pour notre Wi-Fi, sauf si l'option
           « adresse aléatoire à chaque connexion » est activée. Pour un téléphone autorisé, mets <b>« Utiliser l'adresse MAC de l'appareil »</b> dans les détails du réseau Wi-Fi.</p>
       </div>
@@ -354,7 +354,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <div class="formact"><button>Ajouter l'équipement</button></div>
         </form>
         <div class="scroll" style="margin-top:12px"><table id="eqTbl"></table></div>
-        <p class="note">Toutes les 2 minutes, le routeur principal vérifie que chaque équipement répond. S'il ne répond plus pendant 4 minutes
+        <p class="note">À chaque synchro, le routeur principal vérifie que chaque équipement répond. S'il ne répond plus pendant 4 minutes
           (courant coupé, câble débranché, panne), tu reçois une alerte Telegram, puis un message quand il revient.</p>
       </div>
       <div class="card"><h3>Débit par branche du routeur principal <span id="brState" class="chip grey" style="margin-left:6px"></span></h3>
@@ -408,7 +408,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
               <button type="button" class="ghost" id="ptReset">Couleurs d'origine</button><span id="ptMsg" class="muted"></span></div>
           </form>
           <p class="note">Le nom, la localité et le numéro d'appel viennent de <b>Réglages &amp; routeur</b>. Après l'enregistrement, le routeur de
-            cette zone télécharge tout seul son nouveau portail (et les pages « connecté » / « mon temps restant ») à la prochaine synchro, en 2 minutes au plus.
+            cette zone télécharge tout seul son nouveau portail (et les pages « connecté » / « mon temps restant ») à la prochaine synchro.
             Plus besoin de glisser de fichier dans Winbox.</p>
         </div>
         <div class="card" style="margin-top:0;padding:10px">
@@ -453,7 +453,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
         <pre id="repPrev" hidden style="white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px;margin-top:12px;font-family:inherit;font-size:14px"></pre>
       </div>
       <div class="card"><h3>🧹 Entretien automatique</h3>
-        <p class="note" style="margin-top:0">Toutes les 2 minutes, le routeur est entretenu tout seul : les codes expirés depuis plus de 24 h en sont retirés
+        <p class="note" style="margin-top:0">À chaque synchro, le routeur est entretenu tout seul : les codes expirés depuis plus de 24 h en sont retirés
           (ils restent dans l'historique et les statistiques), les paiements en ligne jamais terminés sont clos après 24 h,
           et les réglages des forfaits ne sont réécrits que s'ils ont changé. Rien à faire de ton côté.</p>
       </div>
@@ -472,13 +472,15 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Numéro du service client (appel + WhatsApp)<input id="fPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
           <label>Débit total ↓ téléchargement (Mbit/s)<input id="fTotDown" type="number" min="1" step="1" placeholder="Ex : 90 (≈ 90 % du Starlink)"></label>
           <label>Débit total ↑ envoi (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
+          <label>Fréquence de synchro du routeur<select id="fSync"><option value="30">Toutes les 30 secondes (recommandé)</option>
+            <option value="60">Toutes les minutes</option><option value="120">Toutes les 2 minutes</option><option value="300">Toutes les 5 minutes</option></select></label>
           <label id="fCountryL" hidden>Pays<select id="fCountry"><option value="CI">Côte d'Ivoire</option><option value="BJ">Bénin</option>
             <option value="TG">Togo</option><option value="SN">Sénégal</option><option value="ML">Mali</option><option value="BF">Burkina Faso</option></select></label>
           <div class="formact"><button id="fSave">Enregistrer</button><button type="button" class="ghost" id="fCancel" hidden>Annuler</button>
             <span id="fMsg" class="muted"></span></div>
         </form>
         <p class="note">Le nom et le numéro changent tout de suite sur le portail et la page d'achat. Le nom du Wi-Fi est appliqué
-          par le routeur à sa prochaine synchro (2 min) : les téléphones devront se reconnecter au nouveau nom.</p>
+          par le routeur à sa prochaine synchro : les téléphones devront se reconnecter au nouveau nom.</p>
       </div>
       <div class="card" id="routerCard"><h3>Le MikroTik de cette zone</h3><div class="info" id="routerInfo"></div>
         <p class="note">Chaque zone a son propre jeton secret : seul le routeur qui a importé le script de CETTE zone peut y envoyer
@@ -490,7 +492,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
         </div>
         <div id="cmdPerm"></div>
         <div class="scroll" style="margin-top:10px"><table id="cmdTbl"></table></div>
-        <p class="note">Les commandes passent par la synchro : le routeur les exécute dans les 2 minutes, même derrière Starlink.
+        <p class="note">Les commandes passent par la synchro : le routeur les exécute à la prochaine synchro, même derrière Starlink.
           Pour déconnecter un seul client, utilise le bouton ⏏ de la page « En direct ». Un client déconnecté garde le temps qui lui reste et devra retaper son code.</p>
       </div>
       <div class="card" id="install"><h3>Installer ou réinstaller le routeur</h3>
@@ -732,7 +734,7 @@ function renderLive() {
   const s = d.status, fresh = s && s.age <= d.offline_min * 60;
   $('liveAge').textContent = s ? `· rapport ${s.age < 90 ? 'à l\'instant' : 'il y a ' + dhm(s.age)}` : '';
   if (!s) {
-    $('liveKpis').innerHTML = '<p class="muted" style="margin:0">Pas encore de rapport du routeur de cette zone. Il arrive tout seul à chaque synchro (2 min).</p>';
+    $('liveKpis').innerHTML = '<p class="muted" style="margin:0">Pas encore de rapport du routeur de cette zone. Il arrive tout seul à chaque synchro.</p>';
     $('liveChart').innerHTML = ''; $('sessions').innerHTML = ''; return;
   }
   const memPct = s.total_mem ? Math.round((1 - s.free_mem / s.total_mem) * 100) : null;
@@ -802,9 +804,9 @@ async function loadCodes(more) {
 }
 async function setDisabled(ids, disabled) {
   if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
-  if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro (2 min).`)) return;
+  if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro.`)) return;
   try { const r = await api('/tickets/disable', { method:'POST', body: JSON.stringify({ zone: ZID, ids, disabled }) });
-    await loadCodes(); $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'} — appliqué par le routeur dans 2 min.`; }
+    await loadCodes(); $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'} — appliqué par le routeur à la prochaine synchro.`; }
   catch (err) { oops(err); }
 }
 const checked = () => [...document.querySelectorAll('input[data-cid]:checked')].map((x) => +x.dataset.cid);
@@ -814,7 +816,7 @@ $('cDelay').onclick = async () => {
   const ids = checked(); if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
   const v = askDelay(`${ids.length} code(s)`); if (v === undefined) return;
   try { const r = await api('/tickets/validity', { method:'POST', body: JSON.stringify({ zone: ZID, ids, validity_h: v || null }) });
-    await loadCodes(); $('cInfo').textContent = `Délai modifié pour ${r.changed} code(s). Un code expiré encore dans son nouveau délai est réactivé dans 2 min.`; }
+    await loadCodes(); $('cInfo').textContent = `Délai modifié pour ${r.changed} code(s). Un code expiré encore dans son nouveau délai est réactivé à la prochaine synchro.`; }
   catch (err) { oops(err); }
 };
 $('cMore').onclick = () => loadCodes(true).catch(oops);
@@ -859,7 +861,7 @@ $('pMake').onclick = async () => {
   $('pMake').disabled = true;
   try {
     const r = await api('/paper', { method:'POST', body: JSON.stringify({ zoneId: ZID, pricingId: parseInt($('pPricing').value, 10), qty, validity_h: $('pVal').value || undefined }) });
-    alert(`Lot ${r.lot} créé (${r.qty} tickets).\nAttends la prochaine synchro du routeur (2 min) puis clique « Imprimer ».`);
+    alert(`Lot ${r.lot} créé (${r.qty} tickets).\nAttends la prochaine synchro du routeur puis clique « Imprimer ».`);
     loadPage();
   } catch (err) { oops(err); }
   $('pMake').disabled = false;
@@ -937,16 +939,16 @@ $('accTbl').addEventListener('click', async (e) => {
       if (!confirm(`Recharger le compte ${a.login} (${a.name || ''}) avec « ${sel.selectedOptions[0]?.textContent} » ?\nPaiement : ${meth.value === 'ESPECES' ? 'espèces' : 'Mobile Money reçu'}`)) return;
       b.disabled = true;
       const r = await api(`/accounts/${id}/recharge`, { method:'POST', body: JSON.stringify({ zone: ZID, pricingId: parseInt(sel.value, 10), method: meth.value }) });
-      alert(`Compte ${a.login} rechargé : ${r.plan}.\nCrédit restant : ${dhm(r.remaining_s)}.\nLe routeur l'applique à la prochaine synchro (2 min).`);
+      alert(`Compte ${a.login} rechargé : ${r.plan}.\nCrédit restant : ${dhm(r.remaining_s)}.\nLe routeur l'applique à la prochaine synchro.`);
     } else if (b.dataset.kdis) {
       const dis = b.dataset.v === '1';
-      if (dis && !confirm(`Suspendre le compte ${a.login} ? Le client sera déconnecté dans 2 min. Son crédit est conservé.`)) return;
+      if (dis && !confirm(`Suspendre le compte ${a.login} ? Le client sera déconnecté à la prochaine synchro. Son crédit est conservé.`)) return;
       await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, disabled: dis }) });
     } else if (b.dataset.kpw) {
       const pw = prompt(`Nouveau mot de passe pour ${a.login} (4 à 20 lettres ou chiffres).\nLaisse vide pour 4 chiffres au hasard :`, '');
       if (pw === null) return;
       const r = await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
-      alert(`Nouveau mot de passe de ${a.login} : ${r.password}\nActif sur le routeur dans 2 min.`);
+      alert(`Nouveau mot de passe de ${a.login} : ${r.password}\nActif sur le routeur à la prochaine synchro.`);
     } else if (b.dataset.khist) {
       const h = await api(`/accounts/${id}/history?zone=${encodeURIComponent(ZID)}`);
       $('accHist').hidden = false; $('accHistT').textContent = `Historique des recharges — ${a.name || a.login}`;
@@ -998,21 +1000,21 @@ async function addDevice(mac, name, kind, hours) {
 $('sessions').addEventListener('click', async (e) => {
   const k = e.target.closest('[data-kick]');
   if (k) {
-    if (!confirm(`Déconnecter ${k.dataset.n} (${k.dataset.kick}) ?\nIl garde son temps restant et devra retaper son code. Effet dans 2 min au plus.`)) return;
+    if (!confirm(`Déconnecter ${k.dataset.n} (${k.dataset.kick}) ?\nIl garde son temps restant et devra retaper son code. Effet à la prochaine synchro.`)) return;
     try { await api('/commands', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: 'kick', mac: k.dataset.kick, label: k.dataset.n }) });
       k.disabled = true; k.textContent = '⏳'; } catch (err) { oops(err); }
     return;
   }
   const b = e.target.closest('[data-livedev]'); if (!b) return;
   const block = b.dataset.k === 'block';
-  if (!confirm(block ? `Bloquer l'appareil ${b.dataset.livedev} (code ${b.dataset.n}) ?\nIl sera déconnecté dans 2 min et ne pourra plus se connecter, même avec un autre code.`
+  if (!confirm(block ? `Bloquer l'appareil ${b.dataset.livedev} (code ${b.dataset.n}) ?\nIl sera déconnecté à la prochaine synchro et ne pourra plus se connecter, même avec un autre code.`
                      : `Donner internet sans code à l'appareil ${b.dataset.livedev} ?`)) return;
   const name = prompt('Nom de cet appareil :', block ? 'Bloqué (code ' + b.dataset.n + ')' : 'Appareil ' + b.dataset.n); if (name === null) return;
   const hours = prompt(block ? 'Bloquer pendant combien d\'heures ? (vide = toujours)' : 'Accès sans code pendant combien d\'heures ? (ex : 24 ; vide = toujours)', '');
   if (hours === null) return;
   try { await api('/devices', { method:'POST', body: JSON.stringify({ zoneId: ZID, mac: b.dataset.livedev, name: name || b.dataset.livedev, kind: b.dataset.k,
       hours: hours.trim().replace(',', '.') || undefined }) });
-    alert('Enregistré : le routeur l\'applique à sa prochaine synchro (2 min). Liste complète dans « Accès libres ».'); }
+    alert('Enregistré : le routeur l\'applique à sa prochaine synchro. Liste complète dans « Accès libres ».'); }
   catch (err) { oops(err); }
 });
 $('dvWait').addEventListener('click', async (e) => {
@@ -1092,7 +1094,7 @@ $('brSave').onclick = async () => {
     body[k][i.dataset.f === 'label' ? 'label' : i.dataset.f === 'down' ? 'down_m' : 'up_m'] = i.value;
   });
   try { await api(`/zones/${ZID}/branches`, { method:'PUT', body: JSON.stringify(body) });
-    $('brMsg').textContent = '✅ Enregistré : le routeur l\'applique à sa prochaine synchro (2 min).'; loadNetwork(); }
+    $('brMsg').textContent = '✅ Enregistré : le routeur l\'applique à sa prochaine synchro.'; loadNetwork(); }
   catch (err) { if (err.message !== '401') $('brMsg').textContent = '⚠️ ' + err.message; }
 };
 
@@ -1149,7 +1151,7 @@ $('ptReset').onclick = () => { $('ptColor').value = '#0E5A49'; $('ptAccent').val
 $('ptForm').onsubmit = async (e) => {
   e.preventDefault(); $('ptSave').disabled = true; $('ptMsg').textContent = '';
   try { await api(`/zones/${ZID}/portal`, { method:'PUT', body: JSON.stringify(ptDraft()) });
-    $('ptMsg').textContent = '✅ Enregistré. Le routeur l\'installe à sa prochaine synchro (2 min).';
+    $('ptMsg').textContent = '✅ Enregistré. Le routeur l\'installe à sa prochaine synchro.';
     ptState(await api(`/zones/${ZID}/portal`)); }
   catch (err) { if (err.message !== '401') $('ptMsg').textContent = '⚠️ ' + err.message; }
   $('ptSave').disabled = false;
@@ -1351,7 +1353,7 @@ $('addForm').onsubmit = async (e) => {
       category: $('aCat').value, duration: parseInt($('aDur').value, 10), unit: $('aUnit').value, price: parseInt($('aPrice').value, 10),
       rate_down_k: Math.round(parseFloat($('aDown').value) * 1000), rate_up_k: Math.round(parseFloat($('aUp').value) * 1000),
       shared_users: parseInt($('aDev').value, 10), validity_h: $('aVal').value || undefined }) });
-    $('aLabel').value = ''; alert('Forfait créé. Le routeur de cette zone reçoit son profil et ses codes à la prochaine synchro (2 min).');
+    $('aLabel').value = ''; alert('Forfait créé. Le routeur de cette zone reçoit son profil et ses codes à la prochaine synchro.');
     loadPage();
   } catch (err) { oops(err); }
 };
@@ -1453,6 +1455,7 @@ function fillForm(z) {
   $('fName').value = z.name || ''; $('fLoc').value = z.locality || ''; $('fSsid').value = z.ssid || '';
   $('fPhone').value = z.support_phone || '';
   $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
+  $('fSync').value = String(z.sync_interval_s || 30);
 }
 function renderSettings() {
   if (creating) return;
@@ -1514,7 +1517,7 @@ $('setForm').onsubmit = async (e) => {
   e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
   const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
   const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
-                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value) };
+                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10) };
   try {
     if (body.total_down_k && body.total_up_k && body.total_up_k > body.total_down_k &&
         !confirm('Le débit d\'envoi (↑) est plus grand que le téléchargement (↓). C\'est presque toujours l\'inverse. Enregistrer quand même ?')) throw new Error('Rien n\'a été enregistré.');

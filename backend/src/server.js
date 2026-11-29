@@ -39,6 +39,8 @@ const migrated = (async () => {
     'alter table zones add column if not exists locality text',
     'alter table zones add column if not exists total_up_k integer',      // débit total de la zone (kbit/s)
     'alter table zones add column if not exists total_down_k integer',
+    // Fréquence de synchro du routeur (secondes) : 30 s par défaut, réglable par zone
+    'alter table zones add column if not exists sync_interval_s integer not null default 30',
     // Telegram propre à chaque zone (jeton du bot + Id de la discussion qui reçoit les alertes)
     'alter table zones add column if not exists telegram_token text',
     'alter table zones add column if not exists telegram_chat_id text',
@@ -179,6 +181,7 @@ const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M, 512 -> 512k
 const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
+const SYNC_INTERVALS = [30, 60, 120, 300];      // fréquences de synchro proposées (secondes)
 // Comptes : identifiant en minuscules/chiffres (jamais confondu avec un code en MAJUSCULES), mot de passe simple
 const LOGIN_RE = /^[a-z0-9._-]{3,20}$/;
 const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
@@ -623,6 +626,10 @@ app.get('/api/router/sync', async (req, res) => {
       else if (c.kind === 'reboot')
         cmdLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
     }
+    // Fréquence de synchro choisie dans le tableau de bord (le routeur règle lui-même son planificateur)
+    const iv = SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30;
+    lines.push(`:do { :local s [/system scheduler find name="sync-tickets"]; :if ([/system scheduler get $s interval] != [:totime "${iv}s"]) do={ ` +
+      `/system scheduler set $s interval=${iv}s; :log info "sync-tickets : synchro toutes les ${iv} s" } } on-error={}`);
     // Nom du Wi-Fi choisi dans le tableau de bord : appliqué seulement s'il a changé
     if (z.ssid && SSID_RE.test(z.ssid)) {
       lines.push(runIfExists(`:foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } }`));
@@ -1161,7 +1168,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -1185,6 +1192,11 @@ function zoneFields(body, partial) {
     const n = b[k] === '' || b[k] === null ? null : Number(b[k]);
     if (n !== null && (!Number.isInteger(n) || n < 1000 || n > 10000000)) throw new Error('Débit total : 1 Mbit/s minimum');
     out[k] = n;
+  }
+  if (b.sync_interval_s !== undefined) {
+    const n = Number(b.sync_interval_s);
+    if (!SYNC_INTERVALS.includes(n)) throw new Error('Fréquence de synchro : 30 s, 1 min, 2 min ou 5 min');
+    out.sync_interval_s = n;
   }
   if (b.support_phone !== undefined) {
     const d = String(b.support_phone || '').replace(/\D/g, '');

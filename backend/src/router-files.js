@@ -39,7 +39,7 @@ function syncScript(syncUrl, zoneName) {
   }
 }
 
-/system scheduler add name=sync-tickets interval=2m on-event=sync-tickets start-time=startup policy=ftp,reboot,read,write,test,policy
+/system scheduler add name=sync-tickets interval=30s on-event=sync-tickets start-time=startup policy=ftp,reboot,read,write,test,policy
 /system script run sync-tickets
 :log info "sync-tickets installe. Verifie : /ip hotspot user print count-only"
 `;
