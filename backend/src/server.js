@@ -185,13 +185,20 @@ const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
 // Fin de session (temps écoulé, code pris par un autre appareil, suspension...) : le routeur décroche le
 // téléphone du Wi-Fi une seconde. Il se reconnecte tout seul, Android/iPhone revérifient l'accès à internet
 // et le portail captif s'ouvre automatiquement pour racheter un forfait ou entrer un code.
-const ON_LOGOUT = ':local m $"mac-address"; :log info ("hotspot fin de session " . $user . " " . $m); ' +
-  ':do { /interface wifi registration-table remove [find mac-address=$m] } on-error={}; ' +
-  ':do { /interface wireless registration-table remove [find mac-address=$m] } on-error={}';
-// Décrocher un appareil du Wi-Fi du routeur principal (même effet que la fin de session) pour réafficher le portail
-const unhook = (mac) => `:do { /interface wifi registration-table remove [find mac-address=${mac}] } on-error={}; ` +
-  `:do { /interface wireless registration-table remove [find mac-address=${mac}] } on-error={}`;
+//
+// ATTENTION : un routeur récent (hAP ax³…) n'a que « /interface wifi », un ancien que « /interface wireless ».
+// Une commande inconnue fait rejeter TOUTE la ligne par RouterOS avant même de l'exécuter (on-error ne la
+// rattrape pas). Ces commandes sont donc écrites en texte et interprétées à l'exécution avec :parse : sur un
+// routeur qui ne les connaît pas, seule cette petite partie échoue, proprement.
 const rscStr = (s) => s.replace(/[\\"$]/g, (c) => '\\' + c);   // texte échappé pour une chaîne RouterOS "..."
+const RADIO = ['wifi', 'wireless'];
+const runIfExists = (code) => `:do { [[:parse "${rscStr(code)}"]] } on-error={}`;
+// macExpr : expression RouterOS donnant l'adresse MAC ($m, ou "AA:BB:…" entre guillemets)
+const regRemove = (macExpr) => RADIO.map((r) =>
+  `:do { [[:parse ("/interface ${r} registration-table remove [find mac-address=" . ${macExpr} . "]")]] } on-error={}`).join('; ');
+const ON_LOGOUT = ':local m $"mac-address"; :log info ("hotspot fin de session " . $user . " " . $m); ' + regRemove('$m');
+// Décrocher un appareil du Wi-Fi du routeur principal (même effet que la fin de session) pour réafficher le portail
+const unhook = (mac) => regRemove(`"${mac}"`);
 const ON_LOGOUT_RSC = rscStr(ON_LOGOUT);
 const durSec = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); return m ? Number(m[1]) * { h: 3600, d: 86400, w: 604800 }[m[2]] : 0; };
 
@@ -501,7 +508,7 @@ app.get('/api/router/sync', async (req, res) => {
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
       lines.push(f.disabled || f.expired
-        ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; :do { /interface wifi registration-table remove [find mac-address=$m] } on-error={} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
+        ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
     // Comptes : créer ou mettre à jour (mot de passe, débit, crédit total). Le compteur "uptime" du routeur
@@ -611,15 +618,15 @@ app.get('/api/router/sync', async (req, res) => {
         cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; :delay 1s; ${unhook(c.arg)}; ${ack}; :log info "sync-tickets : client ${c.arg} deconnecte" } on-error={}`);
       else if (c.kind === 'kick_all')
         cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
-          ':do { /interface wifi registration-table remove [find] } on-error={}; :do { /interface wireless registration-table remove [find] } on-error={}; ' +
+          RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
           `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
       else if (c.kind === 'reboot')
         cmdLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
     }
     // Nom du Wi-Fi choisi dans le tableau de bord : appliqué seulement s'il a changé
     if (z.ssid && SSID_RE.test(z.ssid)) {
-      lines.push(`:do { :foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } } } on-error={}`);
-      lines.push(`:do { :foreach i in=[/interface wireless find] do={ :if ([/interface wireless get $i ssid] != "${z.ssid}") do={ /interface wireless set $i ssid="${z.ssid}" } } } on-error={}`);
+      lines.push(runIfExists(`:foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } }`));
+      lines.push(runIfExists(`:foreach i in=[/interface wireless find] do={ :if ([/interface wireless get $i ssid] != "${z.ssid}") do={ /interface wireless set $i ssid="${z.ssid}" } }`));
     }
     res.type('text/plain').send([...lines, ...cmdLines].join('\n') + '\n');
   } catch (e) {
@@ -699,8 +706,7 @@ function branchScript(z) {
     if (!(v.down_k > 0) && !(v.up_k > 0)) continue;
     const c = `comment="wz-branch ${k}"`, cm = `wzb-${k}`;
     const mark = (port) => `/ip firewall mangle add chain=prerouting in-interface=HOTSPOT in-bridge-port=${port} connection-mark=no-mark action=mark-connection new-connection-mark=${cm} passthrough=yes ${c}`;
-    if (k === 'wifi') cmds.push(`:foreach i in=[/interface wifi find] do={ ${mark('[/interface wifi get $i name]')} }`,
-                                `:foreach i in=[/interface wireless find] do={ ${mark('[/interface wireless get $i name]')} }`);
+    if (k === 'wifi') cmds.push(...RADIO.map((r) => runIfExists(`:foreach i in=[/interface ${r} find] do={ ${mark(`[/interface ${r} get $i name]`)} }`)));
     else cmds.push(mark(k));
     cmds.push(`/ip firewall mangle add chain=prerouting in-interface=HOTSPOT connection-mark=${cm} action=mark-packet new-packet-mark=${cm}-up passthrough=no ${c}`);
     cmds.push(`/ip firewall mangle add chain=forward out-interface=HOTSPOT connection-mark=${cm} action=mark-packet new-packet-mark=${cm}-down passthrough=no ${c}`);
