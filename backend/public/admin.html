@@ -238,6 +238,28 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       <div class="card" id="accHist" hidden><h3 id="accHistT">Historique</h3><div class="scroll"><table id="accHistTbl"></table></div></div>
     </section>
 
+    <!-- ===================== REVENDEURS ===================== -->
+    <section class="page" id="p-resellers">
+      <div class="pagehead"><h2>Revendeurs</h2>
+        <div class="tools"><a href="revendeur.html" target="_blank"><button class="ghost" type="button">📱 Ouvrir l'espace revendeur</button></a></div></div>
+      <div class="card"><h3>＋ Nouveau revendeur</h3>
+        <form id="rsForm" class="form">
+          <label>Nom (boutique ou personne)<input id="rsName" maxlength="60" required placeholder="Ex : Boutique Awa, marché"></label>
+          <label>Téléphone<input id="rsPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
+          <label>Identifiant<input id="rsLogin" maxlength="20" autocapitalize="none" placeholder="Vide = r + son numéro"></label>
+          <label>Mot de passe<input id="rsPass" maxlength="40" autocapitalize="none" placeholder="Vide = 6 chiffres au hasard"></label>
+          <label>Commission (%)<input id="rsCom" type="number" min="0" max="50" step="0.5" value="10"></label>
+          <div class="formact"><button id="rsGo">Créer le revendeur</button></div>
+        </form>
+        <div id="rsRes" hidden style="margin-top:14px;padding:14px;border-radius:12px;background:var(--okbg)"></div>
+        <p class="note">Le revendeur se connecte sur <b>/revendeur.html</b> avec son téléphone. Il ne voit que cette zone.
+          Il te paie d'avance : tu crédites son <b>solde</b>. À chaque vente, le prix moins sa commission est retiré de son solde ;
+          il encaisse le prix complet auprès du client et garde la différence.</p>
+      </div>
+      <div class="card"><div class="scroll"><table id="rsTbl"></table></div></div>
+      <div class="card" id="rsHist" hidden><h3 id="rsHistT">Mouvements</h3><div class="scroll"><table id="rsHistTbl"></table></div></div>
+    </section>
+
     <!-- ===================== VENTES ===================== -->
     <section class="page" id="p-sales">
       <div class="pagehead"><h2>Ventes</h2>
@@ -374,13 +396,14 @@ const OPS = { OM_CI:'Orange Money', MTN_CI:'MTN MoMo', MOOV_CI:'Moov Money', WAV
   mtn_bj:'MTN MoMo', moov_bj:'Moov Money', celtiis_bj:'Celtiis', orange_sn:'Orange Money', wave_sn:'Wave',
   freemoney_sn:'Free Money', orange_ml:'Orange Money', moov_ml:'Moov Money', orange_bf:'Orange Money',
   moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé',
-  PAPIER:'🎫 Ticket papier', ESPECES:'💵 Espèces', MOMO_DIRECT:'📲 Mobile Money direct' };
-const CHANNELS = { en_ligne:'🌐 En ligne (CinetPay)', papier:'🎫 Tickets papier (revendeurs)', direct:'🤝 Vente directe (appel, WhatsApp)', compte:'👤 Recharges de comptes' };
+  PAPIER:'🎫 Ticket papier', ESPECES:'💵 Espèces', MOMO_DIRECT:'📲 Mobile Money direct', REVENDEUR:'🤝 Revendeur' };
+const CHANNELS = { en_ligne:'🌐 En ligne (CinetPay)', papier:'🎫 Tickets papier', direct:'📞 Vente directe (appel, WhatsApp)',
+  compte:'👤 Recharges de comptes', revendeur:'🤝 Revendeurs (espace revendeur)' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
 const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
-  ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['sales','💰','Ventes'],
+  ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['resellers','🤝','Revendeurs'], ['sales','💰','Ventes'],
   ['plans','📦','Forfaits'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
@@ -478,10 +501,10 @@ function selectZone(id) {
   if (!id || id === ZID) return;
   ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
   $('zone').value = id; $('zoneM').value = id;
-  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes']
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes']
     .forEach((x) => { $(x).innerHTML = ''; });
   $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
-  $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true;
+  $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; RS = [];
   $('cPricing').innerHTML = ''; $('pPricing').innerHTML = '';
   if (creating) { creating = false; }
   renderContext(); loadPage();
@@ -513,6 +536,7 @@ async function loadPage(auto) {
     if (PAGE === 'home') renderHome();
     if (PAGE === 'live') renderLive();
     if (PAGE === 'sales') renderSales();
+    if (PAGE === 'resellers') await loadResellers();
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
@@ -561,7 +585,7 @@ function hours(h) {
 function payRows(rows) {
   return `<tr><th>Date</th><th>Téléphone</th><th>Forfait</th><th class="n">Montant</th><th>Opérateur</th><th>Statut</th><th>Code</th></tr>` +
     (rows.length ? rows.map((p) => `<tr><td>${dt(p.completed_at || p.created_at)}</td><td>${esc(p.phone || '—')}</td><td>${esc(p.label)}</td>
-      <td class="n">${F(p.amount)}</td><td>${esc(OPS[p.method] || p.method || '—')}</td>
+      <td class="n">${F(p.amount)}</td><td>${esc(OPS[p.method] || p.method || '—')}${p.reseller ? `<div class="muted" style="font-size:12px">${esc(p.reseller)}</div>` : ''}${p.account ? `<div class="muted" style="font-size:12px">compte ${esc(p.account)}</div>` : ''}</td>
       <td><span class="chip ${esc(p.status)}">${STAT[p.status] || esc(p.status)}</span>
         ${p.status === 'pending' ? `<button class="small ghost" data-recheck="${esc(p.id)}">Vérifier</button>` : ''}</td>
       <td><span class="code" style="font-size:14px">${esc(p.code || '')}</span></td></tr>`).join('')
@@ -795,6 +819,87 @@ $('accTbl').addEventListener('click', async (e) => {
     }
     loadAccounts();
   } catch (err) { oops(err); b.disabled = false; }
+});
+
+// ---------------------------------------------------------------- revendeurs
+let RS = [];
+const MOVE = { credit:'💰 Crédit', retrait:'↩️ Retrait', vente:'🎟️ Vente', recharge:'👤 Recharge compte' };
+async function loadResellers() {
+  const zid = ZID;
+  const rows = await api('/resellers?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  RS = rows;
+  $('rsTbl').innerHTML = rows.length ? `<tr><th>Revendeur</th><th>Identifiant</th><th class="n">Solde</th><th class="n">Commission</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th><th class="n">Sa commission (30 j)</th><th>Dernière activité</th><th>Créditer</th><th></th></tr>` +
+    rows.map((r) => `<tr><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
+      <td><span class="code" style="font-size:14px">${esc(r.login)}</span></td>
+      <td class="n"><b style="color:var(--${r.balance < 1000 ? 'bad' : 'txt'})">${F(r.balance)}</b></td>
+      <td class="n"><input type="number" min="0" max="50" step="0.5" value="${r.commission_pct}" data-rcom="${r.id}" style="width:64px;text-align:right"> %</td>
+      <td class="n">${F(r.today)}</td><td class="n">${F(r.month)}<div class="muted" style="font-size:12px">${r.month_sales} vente(s)</div></td>
+      <td class="n">${F(r.month_commission)}</td><td class="muted">${dt(r.last_seen_at)}</td>
+      <td style="white-space:nowrap"><input type="number" step="500" placeholder="Montant" data-ramt="${r.id}" style="width:100px"> <button class="small" type="button" data-rcredit="${r.id}">＋</button></td>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-ract="${r.id}" data-v="${r.active ? 0 : 1}">${r.active ? 'Suspendre' : 'Réactiver'}</button>
+        <button class="small ghost" type="button" data-rpw="${r.id}" title="Nouveau mot de passe">🔑</button>
+        <button class="small ghost" type="button" data-rhist="${r.id}" title="Mouvements du solde">📜</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun revendeur dans cette zone.</td></tr>';
+}
+$('rsForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const z = ZONES.find((x) => x.id === ZID);
+  try {
+    const r = await api('/resellers', { method:'POST', body: JSON.stringify({ zoneId: ZID, name: $('rsName').value, phone: $('rsPhone').value,
+      login: $('rsLogin').value, password: $('rsPass').value, commission: $('rsCom').value }) });
+    const link = location.origin + '/revendeur.html';
+    const msg = `Ton espace revendeur Wi-Fi ${z?.name || ''} : ${link} — identifiant ${r.login}, mot de passe ${r.password}`;
+    const tel = $('rsPhone').value.replace(/\D/g, ''), dial = z?.dial_code || '225', intl = tel ? (tel.startsWith(dial) ? tel : dial + tel) : '';
+    $('rsRes').hidden = false;
+    $('rsRes').innerHTML = `<div class="muted" style="font-size:13px">Revendeur créé. Donne-lui ces informations (le mot de passe ne sera plus affiché) :</div>
+      <div style="margin:8px 0;font-size:17px">Identifiant <span class="code">${esc(r.login)}</span> · Mot de passe <span class="code">${esc(r.password)}</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="rsCopy">📋 Copier</button>
+      ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>` : ''}</div>
+      <div class="note">Crédite ensuite son solde dans le tableau ci-dessous quand il te paie.</div>`;
+    $('rsCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('rsCopy').textContent = '✅ Copié'; });
+    ['rsName','rsPhone','rsLogin','rsPass'].forEach((x) => { $(x).value = ''; });
+    loadResellers();
+  } catch (err) { oops(err); }
+};
+$('rsTbl').addEventListener('change', async (e) => {
+  const id = e.target.dataset.rcom; if (!id) return;
+  try { await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, commission: e.target.value }) });
+    e.target.style.borderColor = 'var(--ok)'; setTimeout(() => { e.target.style.borderColor = ''; }, 1500); }
+  catch (err) { oops(err); loadResellers(); }
+});
+$('rsTbl').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.rcredit || b.dataset.ract || b.dataset.rpw || b.dataset.rhist; if (!id) return;
+  const r = RS.find((x) => String(x.id) === id); if (!r) return;
+  try {
+    if (b.dataset.rcredit) {
+      const amt = parseInt(document.querySelector(`[data-ramt="${id}"]`).value, 10);
+      if (!amt) return alert('Entre le montant reçu du revendeur (ex : 10000). Un montant négatif retire du solde.');
+      if (!confirm(`${amt > 0 ? 'Créditer' : 'Retirer'} ${F(Math.abs(amt))} ${amt > 0 ? 'au' : 'du'} solde de ${r.name} ?`)) return;
+      const note = amt > 0 ? (prompt('Note (facultatif) : ex. « espèces reçues »', 'espèces reçues') || '') : (prompt('Raison du retrait :', '') || '');
+      const x = await api(`/resellers/${id}/credit`, { method:'POST', body: JSON.stringify({ zone: ZID, amount: amt, note }) });
+      alert(`Nouveau solde de ${r.name} : ${F(x.balance)}`);
+    } else if (b.dataset.ract) {
+      const on = b.dataset.v === '1';
+      if (!on && !confirm(`Suspendre ${r.name} ? Il ne pourra plus vendre (son solde est conservé).`)) return;
+      await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, active: on }) });
+    } else if (b.dataset.rpw) {
+      const pw = prompt(`Nouveau mot de passe pour ${r.name} (6 caractères minimum).\nLaisse vide pour 6 chiffres au hasard :`, '');
+      if (pw === null) return;
+      const x = await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
+      alert(`Nouveau mot de passe de ${r.name} : ${x.password}\nIl est déconnecté de ses autres appareils.`);
+    } else if (b.dataset.rhist) {
+      const h = await api(`/resellers/${id}/moves?zone=${encodeURIComponent(ZID)}`);
+      $('rsHist').hidden = false; $('rsHistT').textContent = `Mouvements du solde — ${r.name}`;
+      $('rsHistTbl').innerHTML = h.length ? `<tr><th>Date</th><th>Mouvement</th><th>Détail</th><th class="n">Montant</th><th class="n">Solde après</th></tr>` +
+        h.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${MOVE[m.kind] || esc(m.kind)}</td><td>${esc(m.note || '')}${m.code ? ' · <span class="code" style="font-size:13px">' + esc(m.code) + '</span>' : ''}</td>
+          <td class="n" style="color:var(--${m.amount > 0 ? 'ok' : 'txt'})">${m.amount > 0 ? '+' : ''}${F(m.amount)}</td><td class="n">${F(m.balance_after)}</td></tr>`).join('')
+        : '<tr><td class="empty">Aucun mouvement.</td></tr>';
+      $('rsHist').scrollIntoView({ behavior:'smooth' }); return;
+    }
+    loadResellers();
+  } catch (err) { oops(err); }
 });
 
 // ---------------------------------------------------------------- ventes
