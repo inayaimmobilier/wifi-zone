@@ -18,7 +18,7 @@ function syncScript(syncUrl, zoneName) {
 :do { /system scheduler remove [find name=sync-tickets] } on-error={}
 :do { /system script remove [find name=sync-tickets] } on-error={}
 
-/system script add name=sync-tickets comment=$SYNCURL policy=ftp,read,write,test,policy source={
+/system script add name=sync-tickets comment=$SYNCURL policy=ftp,reboot,read,write,test,policy source={
   :local url [/system script get [find name="sync-tickets"] comment]
   :local ok true
   :do { /file remove [find name="sync.rsc"] } on-error={}
@@ -39,7 +39,7 @@ function syncScript(syncUrl, zoneName) {
   }
 }
 
-/system scheduler add name=sync-tickets interval=2m on-event=sync-tickets start-time=startup policy=ftp,read,write,test,policy
+/system scheduler add name=sync-tickets interval=2m on-event=sync-tickets start-time=startup policy=ftp,reboot,read,write,test,policy
 /system script run sync-tickets
 :log info "sync-tickets installe. Verifie : /ip hotspot user print count-only"
 `;

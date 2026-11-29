@@ -26,7 +26,7 @@
 
 # L'adresse est rangée dans le commentaire du script : elle survit aux redémarrages.
 # En cas d'échec, le Log affiche la VRAIE erreur (403 = jeton refusé, etc.).
-/system script add name=sync-tickets comment=$SYNCURL policy=ftp,read,write,test,policy source={
+/system script add name=sync-tickets comment=$SYNCURL policy=ftp,reboot,read,write,test,policy source={
   :local url [/system script get [find name="sync-tickets"] comment]
   :local ok true
   :do { /file remove [find name="sync.rsc"] } on-error={}
@@ -47,7 +47,7 @@
   }
 }
 
-/system scheduler add name=sync-tickets interval=2m on-event=sync-tickets start-time=startup policy=ftp,read,write,test,policy
+/system scheduler add name=sync-tickets interval=2m on-event=sync-tickets start-time=startup policy=ftp,reboot,read,write,test,policy
 
 # Premier lancement immédiat
 /system script run sync-tickets

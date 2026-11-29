@@ -483,6 +483,16 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       <div class="card" id="routerCard"><h3>Le MikroTik de cette zone</h3><div class="info" id="routerInfo"></div>
         <p class="note">Chaque zone a son propre jeton secret : seul le routeur qui a importé le script de CETTE zone peut y envoyer
           ses données. Si un autre MikroTik utilise ce jeton, une alerte est levée.</p></div>
+      <div class="card" id="cmdCard"><h3>🛠️ Commandes à distance</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" class="ghost" id="cmdKickAll">⏏ Déconnecter tout le monde</button>
+          <button type="button" class="ghost" id="cmdReboot" style="color:var(--bad)">🔄 Redémarrer le routeur</button>
+        </div>
+        <div id="cmdPerm"></div>
+        <div class="scroll" style="margin-top:10px"><table id="cmdTbl"></table></div>
+        <p class="note">Les commandes passent par la synchro : le routeur les exécute dans les 2 minutes, même derrière Starlink.
+          Pour déconnecter un seul client, utilise le bouton ⏏ de la page « En direct ». Un client déconnecté garde le temps qui lui reste et devra retaper son code.</p>
+      </div>
       <div class="card" id="install"><h3>Installer ou réinstaller le routeur</h3>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           <button type="button" class="ghost" id="dlSync">⬇ Script de synchro (.rsc)</button>
@@ -664,7 +674,7 @@ async function loadPage(auto) {
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
-    if (PAGE === 'settings') renderSettings();
+    if (PAGE === 'settings') { renderSettings(); if (!creating) await loadCommands(); }
     if (PAGE === 'codes') {
       fillPricingSelects();
       if (!auto || (!checked().length && document.activeElement !== $('cq'))) await loadCodes();
@@ -739,7 +749,8 @@ function renderLive() {
     list.map((c) => `<tr><td><span class="code">${esc(c.user)}</span></td><td>${esc(c.label || '—')}</td>
       <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
       <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td>
-      <td style="white-space:nowrap"><button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil">✅</button>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client">⏏</button>
+        <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil">✅</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil">⛔</button></td></tr>`).join('')
     : `<tr><td class="empty">${fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
 }
@@ -985,6 +996,13 @@ async function addDevice(mac, name, kind, hours) {
   await loadDevices();
 }
 $('sessions').addEventListener('click', async (e) => {
+  const k = e.target.closest('[data-kick]');
+  if (k) {
+    if (!confirm(`Déconnecter ${k.dataset.n} (${k.dataset.kick}) ?\nIl garde son temps restant et devra retaper son code. Effet dans 2 min au plus.`)) return;
+    try { await api('/commands', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: 'kick', mac: k.dataset.kick, label: k.dataset.n }) });
+      k.disabled = true; k.textContent = '⏳'; } catch (err) { oops(err); }
+    return;
+  }
   const b = e.target.closest('[data-livedev]'); if (!b) return;
   const block = b.dataset.k === 'block';
   if (!confirm(block ? `Bloquer l'appareil ${b.dataset.livedev} (code ${b.dataset.n}) ?\nIl sera déconnecté dans 2 min et ne pourra plus se connecter, même avec un autre code.`
@@ -1440,7 +1458,7 @@ function renderSettings() {
   if (creating) return;
   const z = ZONES.find((x) => x.id === ZID) || {};
   $('setTitle').textContent = 'Réglages de la zone'; $('fSave').textContent = 'Enregistrer';
-  $('fCountryL').hidden = true; $('fCancel').hidden = true; $('routerCard').hidden = false; $('install').hidden = false;
+  $('fCountryL').hidden = true; $('fCancel').hidden = true; $('routerCard').hidden = false; $('install').hidden = false; $('cmdCard').hidden = false;
   if (!$('setForm').contains(document.activeElement)) fillForm(z);
   const s = LIVE?.status, m = ago(z.last_sync_at);
   $('routerInfo').innerHTML = [
@@ -1450,13 +1468,43 @@ function renderSettings() {
     ['RouterOS', s?.version || '—'], ['Codes sur le routeur', s?.users ?? '—'],
   ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
 }
+// ---------- commandes à distance
+const CMDS = { kick:'⏏ Déconnecter', kick_all:'⏏ Tout le monde déconnecté', reboot:'🔄 Redémarrage' };
+const CST = { pending:['pending','⏳ en attente de la synchro'], sent:['pending','📨 envoyée au routeur'], done:['ok','✅ exécutée'], failed:['bad','❌ pas de réponse'] };
+async function loadCommands() {
+  const zid = ZID;
+  const d = await api('/commands?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  $('cmdReboot').disabled = !d.can_reboot;
+  $('cmdPerm').innerHTML = d.can_reboot ? '' : `<div class="alert warn" style="margin-top:10px;font-weight:500">Le redémarrage à distance demande une autorisation à donner <b>une seule fois</b>
+    dans le Terminal Winbox de ce routeur :<br><code>/system script set [find name="sync-tickets"] policy=ftp,reboot,read,write,test,policy</code><br>
+    <code>/system scheduler set [find name="sync-tickets"] policy=ftp,reboot,read,write,test,policy</code>
+    ${d.policy_known ? '' : '<br>(État inconnu : le routeur n\'a pas encore envoyé son rapport.)'}</div>`;
+  $('cmdTbl').innerHTML = d.list.length ? `<tr><th>Demandée</th><th>Commande</th><th>État</th><th>Exécutée</th><th></th></tr>` +
+    d.list.map((c) => `<tr><td>${dt(c.created_at)}</td><td>${CMDS[c.kind] || esc(c.kind)}${c.label ? ' · ' + esc(c.label) : ''}${c.arg ? ` <span class="muted">${esc(c.arg)}</span>` : ''}</td>
+      <td><span class="chip ${CST[c.status]?.[0] || 'grey'}">${CST[c.status]?.[1] || esc(c.status)}</span></td><td class="muted">${dt(c.done_at)}</td>
+      <td>${c.status === 'pending' ? `<button class="small ghost" type="button" data-cmdcancel="${c.id}">Annuler</button>` : ''}</td></tr>`).join('')
+    : '<tr><td class="empty">Aucune commande envoyée.</td></tr>';
+}
+async function sendCmd(kind, msg) {
+  if (!confirm(msg)) return;
+  try { await api('/commands', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind }) }); loadCommands(); } catch (err) { oops(err); }
+}
+$('cmdKickAll').onclick = () => sendCmd('kick_all', 'Déconnecter TOUS les clients de cette zone ?\nIls gardent leur temps restant et devront retaper leur code.');
+$('cmdReboot').onclick = () => { const z = ZONES.find((x) => x.id === ZID);
+  sendCmd('reboot', `Redémarrer le routeur de « ${z?.name} » ?\nTout le monde est coupé environ 1 à 2 minutes. Commande exécutée à la prochaine synchro.`); };
+$('cmdTbl').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-cmdcancel]'); if (!b) return;
+  try { await api(`/commands/${b.dataset.cmdcancel}?zone=${encodeURIComponent(ZID)}`, { method:'DELETE' }); loadCommands(); } catch (err) { oops(err); loadCommands(); }
+});
+
 function openCreate() {
   creating = true; PAGE = 'settings';
   document.querySelectorAll('.page').forEach((s) => s.classList.toggle('on', s.id === 'p-settings'));
   renderNav();
   $('setTitle').textContent = 'Nouvelle zone Wi-Fi (un village, un MikroTik)';
   fillForm({}); $('fCountryL').hidden = false; $('fCancel').hidden = !ZONES.length;
-  $('routerCard').hidden = true; $('install').hidden = true; $('fMsg').textContent = '';
+  $('routerCard').hidden = true; $('install').hidden = true; $('cmdCard').hidden = true; $('fMsg').textContent = '';
   $('fSave').textContent = 'Créer la zone';
   $('fName').focus();
 }

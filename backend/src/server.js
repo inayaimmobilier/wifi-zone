@@ -136,6 +136,13 @@ const migrated = (async () => {
        mac text not null, name text not null, kind text not null default 'bypass', expires_at timestamptz,
        created_at timestamptz not null default now(), unique (zone_id, mac))`,
     'alter table zones add column if not exists devices_hash text',
+    // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
+    `create table if not exists router_commands (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
+       kind text not null, arg text, label text, status text not null default 'pending',
+       created_at timestamptz not null default now(), sent_at timestamptz, done_at timestamptz)`,
+    'create index if not exists router_commands_pending on router_commands(zone_id) where status in (\'pending\',\'sent\')',
+    'alter table router_status add column if not exists policy text',
     "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
     "alter table zones add column if not exists branches jsonb not null default '{}'::jsonb",
     'alter table zones add column if not exists branches_hash text',
@@ -572,6 +579,8 @@ app.get('/api/router/sync', async (req, res) => {
       ' . "\\nfree=" . [/system resource get free-memory] . "\\ntotal=" . [/system resource get total-memory]' +
       ' . "\\nversion=" . [/system resource get version] . "\\nboard=" . [/system resource get board-name]' +
       ' . "\\nusers=" . [/ip hotspot user print count-only]); :local n 0;' +
+      // droits du script de synchro (le redémarrage à distance demande le droit « reboot »)
+      ' :do { :set d ($d . "\\npol=" . [:tostr [/system script get [find name="sync-tickets"] policy]]) } on-error={};' +
       ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 150) do={ :local tl "";' +
       ` :do { :set tl ${ag('session-time-left')} } on-error={};` +
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
@@ -587,12 +596,26 @@ app.get('/api/router/sync', async (req, res) => {
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
       ' http-header-field="Content-Type: text/plain" http-data=$d output=none }' +
       ' on-error={ :log warning "sync-tickets : rapport en direct impossible" }');
+    // Commandes à distance demandées dans le tableau de bord (en DERNIER : un redémarrage passe après tout le reste)
+    await db.query("update router_commands set status='failed' where zone_id=$1 and status='sent' and sent_at < now() - interval '15 minutes'", [z.id]);
+    const { rows: cmdsTodo } = await db.query(
+      "update router_commands set status='sent', sent_at=now() where zone_id=$1 and status='pending' returning id, kind, arg", [z.id]);
+    const cmdLines = [];
+    for (const c of cmdsTodo.sort((a, b) => (a.kind === 'reboot') - (b.kind === 'reboot') || a.id - b.id)) {
+      const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${c.id}" mode=https check-certificate=yes output=none`;
+      if (c.kind === 'kick' && MAC_RE.test(c.arg || ''))
+        cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; ${ack}; :log info "sync-tickets : client ${c.arg} deconnecte" } on-error={}`);
+      else if (c.kind === 'kick_all')
+        cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; ${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
+      else if (c.kind === 'reboot')
+        cmdLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
+    }
     // Nom du Wi-Fi choisi dans le tableau de bord : appliqué seulement s'il a changé
     if (z.ssid && SSID_RE.test(z.ssid)) {
       lines.push(`:do { :foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } } } on-error={}`);
       lines.push(`:do { :foreach i in=[/interface wireless find] do={ :if ([/interface wireless get $i ssid] != "${z.ssid}") do={ /interface wireless set $i ssid="${z.ssid}" } } } on-error={}`);
     }
-    res.type('text/plain').send(lines.join('\n') + '\n');
+    res.type('text/plain').send([...lines, ...cmdLines].join('\n') + '\n');
   } catch (e) {
     await client.query('rollback').catch(() => {});
     console.error('sync', e.message);
@@ -700,6 +723,13 @@ async function devicesScript(zoneId) {
   return { cmds, hash };
 }
 
+// Le routeur confirme l'exécution d'une commande à distance
+app.get('/api/router/cmd-ack', async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  await db.query("update router_commands set status='done', done_at=now() where id=$1 and zone_id=$2", [Number(req.query.id) || 0, z.id]).catch(() => {});
+  res.type('text/plain').send('# ok\n');
+});
+
 app.get('/api/router/cfg-ack', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   if (req.query.k === 'branches' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
@@ -789,7 +819,8 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
-    await db.query('update router_status set hosts=$2 where zone_id=$1', [z.id, JSON.stringify(hosts)]);
+    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy) where zone_id=$1',
+      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null]);
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
     if (sessions.length) {
       const codes = sessions.map((s) => s.user);
@@ -1376,6 +1407,40 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   await db.query("update alerts set resolved_at=now() where zone_id=$1 and kind=$2 and resolved_at is null", [req.query.zone, 'eq:' + req.params.id]).catch(() => {});
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
+// ---------------------------------------------------------------- COMMANDES À DISTANCE
+const CMD_LABEL = { kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur' };
+app.get('/api/admin/commands', async (req, res) => {
+  const zone = req.query.zone;
+  const [{ rows }, { rows: [st] }] = await Promise.all([
+    db.query(`select id, kind, arg, label, status, created_at, sent_at, done_at from router_commands
+               where zone_id=$1 order by id desc limit 20`, [zone]).catch(() => ({ rows: [] })),
+    db.query('select policy from router_status where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
+  ]);
+  res.json({ list: rows, can_reboot: /reboot/.test(st?.policy || ''), policy_known: Boolean(st?.policy) });
+});
+app.post('/api/admin/commands', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    if (!CMD_LABEL[b.kind]) throw new Error('Commande inconnue');
+    let arg = null;
+    if (b.kind === 'kick') { arg = normMac(b.mac); if (!MAC_RE.test(arg)) throw new Error('Adresse MAC invalide'); }
+    // pas de doublon : un redémarrage déjà en attente suffit
+    if (b.kind !== 'kick') {
+      const { rows: [dup] } = await db.query("select 1 from router_commands where zone_id=$1 and kind=$2 and status in ('pending','sent')", [z.id, b.kind]);
+      if (dup) throw new Error('Cette commande est déjà en attente : le routeur l\'exécute à sa prochaine synchro.');
+    }
+    const label = String(b.label || '').slice(0, 60) || null;
+    const { rows: [c] } = await db.query('insert into router_commands(zone_id,kind,arg,label) values($1,$2,$3,$4) returning id', [z.id, b.kind, arg, label]);
+    res.json({ id: c.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/commands/:id', async (req, res) => {   // annuler une commande pas encore partie
+  const { rowCount } = await db.query("delete from router_commands where id=$1 and zone_id=$2 and status='pending'", [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(409).json({ error: 'Déjà envoyée au routeur : impossible d\'annuler' });
+});
+
 // ---------------------------------------------------------------- ACCÈS LIBRES (sans code) / APPAREILS BLOQUÉS
 const normMac = (m) => String(m || '').trim().toUpperCase().replace(/-/g, ':');
 // Durée de l'accès libre : en heures (hours) ou en jours (days) à partir de maintenant ; vide = toujours
