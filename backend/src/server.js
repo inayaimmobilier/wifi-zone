@@ -646,11 +646,23 @@ async function notify(text) {
       { signal: AbortSignal.timeout(20000) })]);
   }
   if (c.telegram) {
-    jobs.push(['Telegram', fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN.trim()}/sendMessage`, {
+    // Tolère les erreurs de copier-coller : guillemets, espaces, « bot » collé devant le jeton
+    const tok = process.env.TELEGRAM_BOT_TOKEN.replace(/["'\s]/g, '').replace(/^bot(?=\d)/i, '');
+    const chat = process.env.TELEGRAM_CHAT_ID.replace(/["'\s]/g, '');
+    jobs.push(['Telegram', fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
-      body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID.trim(), text }) })]);
+      body: JSON.stringify({ chat_id: chat, text }) })]);
   }
-  const out = await Promise.allSettled(jobs.map(([, p]) => p.then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); })));
+  // Erreur lisible : la raison donnée par Telegram, traduite (jamais le jeton)
+  const why = async (r) => {
+    const d = await r.json().catch(() => ({}));
+    const desc = String(d.description || '');
+    if (r.status === 401 || r.status === 404) return 'jeton du bot refusé (TELEGRAM_BOT_TOKEN incorrect : recopie-le depuis @BotFather)';
+    if (/chat not found/i.test(desc)) return 'discussion introuvable (TELEGRAM_CHAT_ID incorrect, ou tu n\'as pas appuyé sur Démarrer dans TON bot)';
+    if (/blocked/i.test(desc)) return 'tu as bloqué le bot : débloque-le dans Telegram';
+    return 'HTTP ' + r.status + (desc ? ' — ' + desc.slice(0, 120) : '');
+  };
+  const out = await Promise.allSettled(jobs.map(([, p]) => p.then(async (r) => { if (!r.ok) throw new Error(await why(r)); })));
   const sent = [], errors = [];
   out.forEach((r, i) => (r.status === 'fulfilled' ? sent : errors).push(jobs[i][0] + (r.status === 'rejected' ? ' : ' + r.reason.message : '')));
   if (errors.length) console.error('alerte non envoyée', errors.join(', '));
