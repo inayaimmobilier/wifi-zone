@@ -650,6 +650,11 @@ app.get('/api/router/sync', async (req, res) => {
       ' :do { :local lc 0; :foreach l in=[/ip dhcp-server lease find where dynamic=yes] do={ :local m [/ip dhcp-server lease get $l mac-address];' +
       ' :if (($lc < 40) && ([:len [/ip hotspot active find mac-address=$m]] = 0)) do={ :set lc ($lc + 1);' +
       ' :set d ($d . "\\nl=" . $m . ";" . [/ip dhcp-server lease get $l address] . ";" . [/ip dhcp-server lease get $l host-name]) } } } on-error={};' +
+      // appareils branchés en câble mais SANS bail DHCP (point d'accès resté en adresse fixe, ex. 192.168.1.1)
+      ' :do { :local bc 0; :foreach b in=[/interface bridge host find where local=no] do={ :local m [/interface bridge host get $b mac-address];' +
+      ' :local i [/interface bridge host get $b on-interface];' +
+      ' :if (($bc < 20) && ([:pick $i 0 5] = "ether") && ([:len [/ip dhcp-server lease find mac-address=$m]] = 0) && ([:len [/ip hotspot active find mac-address=$m]] = 0)) do={' +
+      ' :set bc ($bc + 1); :set d ($d . "\\nb=" . $m . ";" . $i) } } } on-error={};' +
       // points d'accès / antennes de la zone : répondent-ils ? (2 pings chacun)
       (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={ :local r 0; :do { :set r [/ping $ip count=2 interval=300ms] } on-error={}; :set d ($d . "\\ne=" . $ip . ";" . $r) };` : '') +
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
@@ -871,7 +876,11 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
-      if (k === 'l') {                                   // bail DHCP (hors clients connectés) : mac ; ip ; nom
+      if (k === 'b') {                                   // appareil branché sans bail DHCP : mac ; port
+        const [mac, port] = v.split(';');
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && leases.length < 60)
+          leases.push({ mac: mac.toUpperCase(), ip: 'adresse fixe (pas de DHCP)', name: 'Appareil sans nom sur ' + txt(port, 12), nodhcp: true });
+      } else if (k === 'l') {                            // bail DHCP (hors clients connectés) : mac ; ip ; nom
         const [mac, ip, name] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && leases.length < 40) leases.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
       } else if (k === 'h') {                            // appareil sans code : mac ; ip ; nom
