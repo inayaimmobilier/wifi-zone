@@ -481,6 +481,11 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Débit total ↑ envoi (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
           <label>Fréquence de synchro du routeur<select id="fSync"><option value="30">Toutes les 30 secondes (recommandé)</option>
             <option value="60">Toutes les minutes</option><option value="120">Toutes les 2 minutes</option><option value="300">Toutes les 5 minutes</option></select></label>
+          <label>Réaction instantanée (veille rapide)<select id="fWatch"><option value="3">Toutes les 3 secondes</option>
+            <option value="5">Toutes les 5 secondes (recommandé)</option><option value="10">Toutes les 10 secondes</option>
+            <option value="0">Désactivée (attendre la synchro)</option></select>
+            <span class="muted" style="font-size:12px;font-weight:400">Le routeur demande au serveur s'il y a du nouveau : déconnexion, code suspendu, compte rechargé,
+            accès libre… appliqués en quelques secondes. Consomme environ 2 à 6 Go d'internet par mois (3 s = le plus) : sur une connexion 4G limitée, choisis 10 s.</span></label>
           <label id="fCountryL" hidden>Pays<select id="fCountry"><option value="CI">Côte d'Ivoire</option><option value="BJ">Bénin</option>
             <option value="TG">Togo</option><option value="SN">Sénégal</option><option value="ML">Mali</option><option value="BF">Burkina Faso</option></select></label>
           <div class="formact"><button id="fSave">Enregistrer</button><button type="button" class="ghost" id="fCancel" hidden>Annuler</button>
@@ -499,7 +504,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
         </div>
         <div id="cmdPerm"></div>
         <div class="scroll" style="margin-top:10px"><table id="cmdTbl"></table></div>
-        <p class="note">Les commandes passent par la synchro : le routeur les exécute à la prochaine synchro, même derrière Starlink.
+        <p class="note">Les commandes passent par la synchro : avec la réaction instantanée, le routeur les exécute en quelques secondes, même derrière Starlink.
           Pour déconnecter un seul client, utilise le bouton ⏏ de la page « En direct ». Un client déconnecté garde le temps qui lui reste et devra retaper son code.</p>
       </div>
       <div class="card" id="install"><h3>Installer ou réinstaller le routeur</h3>
@@ -1492,6 +1497,7 @@ function fillForm(z) {
   $('fPhone').value = z.support_phone || '';
   $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
   $('fSync').value = String(z.sync_interval_s || 30);
+  $('fWatch').value = String(z.watch_s ?? 5);
 }
 function renderSettings() {
   if (creating) return;
@@ -1553,7 +1559,7 @@ $('setForm').onsubmit = async (e) => {
   e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
   const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
   const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
-                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10) };
+                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10), watch_s: parseInt($('fWatch').value, 10) };
   try {
     if (body.total_down_k && body.total_up_k && body.total_up_k > body.total_down_k &&
         !confirm('Le débit d\'envoi (↑) est plus grand que le téléchargement (↓). C\'est presque toujours l\'inverse. Enregistrer quand même ?')) throw new Error('Rien n\'a été enregistré.');

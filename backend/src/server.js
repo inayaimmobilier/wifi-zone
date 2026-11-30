@@ -41,6 +41,8 @@ const migrated = (async () => {
     'alter table zones add column if not exists total_down_k integer',
     // Fréquence de synchro du routeur (secondes) : 30 s par défaut, réglable par zone
     'alter table zones add column if not exists sync_interval_s integer not null default 30',
+    // Veille rapide : le routeur demande toutes les N secondes s'il y a du nouveau (0 = désactivée)
+    'alter table zones add column if not exists watch_s integer not null default 5',
     // Telegram propre à chaque zone (jeton du bot + Id de la discussion qui reçoit les alertes)
     'alter table zones add column if not exists telegram_token text',
     'alter table zones add column if not exists telegram_chat_id text',
@@ -186,6 +188,14 @@ const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M, 512 -> 512k
 const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
 const SYNC_INTERVALS = [30, 60, 120, 300];      // fréquences de synchro proposées (secondes)
+const WATCH_INTERVALS = [0, 3, 5, 10];          // veille rapide : 0 = désactivée
+const watchOf = (z) => (WATCH_INTERVALS.includes(z.watch_s) ? z.watch_s : 5);
+// Délai avant que le routeur applique une demande : veille rapide si active, sinon la synchro normale
+const reactS = (z) => watchOf(z) || (SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30);
+// Réveil des routeurs : un changement fait dans le tableau de bord déclenche une synchro tout de suite
+const WAKE = new Map(); let WAKE_ALL = 0;
+const wake = (zid) => { if (zid) WAKE.set(String(zid), Date.now()); else WAKE_ALL = Date.now(); };
+const LIVE = new Map();   // zone affichée en direct dans le tableau de bord -> rapport toutes les 10 s
 // Comptes : identifiant en minuscules/chiffres (jamais confondu avec un code en MAJUSCULES), mot de passe simple
 const LOGIN_RE = /^[a-z0-9._-]{3,20}$/;
 const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
@@ -335,7 +345,7 @@ app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), async (
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { zone, code, login, password } = req.body || {};
-    const { rows: [z] } = await db.query('select id, sync_interval_s from zones where id=$1', [zone]).catch(() => ({ rows: [] }));
+    const { rows: [z] } = await db.query('select id, sync_interval_s, watch_s from zones where id=$1', [zone]).catch(() => ({ rows: [] }));
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     let user = null;
     if (code) {
@@ -354,7 +364,8 @@ app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), async (
     } else return res.status(400).json({ error: 'Code manquant' });
     const { rows: [dup] } = await db.query("select 1 from router_commands where zone_id=$1 and kind='kick_user' and arg=$2 and status in ('pending','sent')", [z.id, user]);
     if (!dup) await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_user',$2,'demandé par le client')", [z.id, user]);
-    res.json({ ok: true, wait_s: (SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30) + 8 });
+    wake(z.id);
+    res.json({ ok: true, wait_s: reactS(z) + 8 });
   } catch (e) { console.error('takeover', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 app.options('/api/takeover', (_, res) => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST' }).sendStatus(204));
@@ -680,6 +691,20 @@ app.get('/api/router/sync', async (req, res) => {
       else if (c.kind === 'reboot')
         cmdLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
     }
+    // Veille rapide : petit script qui demande au serveur toutes les N s s'il y a du nouveau, et lance alors la synchro.
+    // Il ne démarre jamais une synchro si une autre tourne déjà, ni deux veilles en même temps.
+    const ws = watchOf(z);
+    const pollUrl = `${PUBLIC_URL}/api/router/poll?zone=${z.id}&token=${z.router_token}`;
+    const wsrc = `:if (([:len [/system script job find where script="sync-tickets"]] = 0) && ([:len [/system script job find where script="wz-watch"]] <= 1)) do={ ` +
+      `:do { :local r [/tool fetch url="${pollUrl}" mode=https check-certificate=yes output=user as-value]; ` +
+      `:if (($r->"data") = "1") do={ /system script run sync-tickets } } on-error={} }`;
+    const W = rscStr(wsrc);
+    lines.push(`:do { :local s [/system script find name="wz-watch"]; :if ([:len $s]=0) do={ /system script add name=wz-watch policy=ftp,reboot,read,write,test,policy source="${W}" } ` +
+      `else={ :if ([/system script get $s source] != "${W}") do={ /system script set $s source="${W}" } } } on-error={ :log warning "sync-tickets : veille rapide non installee" }`);
+    lines.push(ws
+      ? `:do { :local k [/system scheduler find name="wz-watch"]; :if ([:len $k]=0) do={ /system scheduler add name=wz-watch interval=${ws}s on-event=wz-watch start-time=startup policy=ftp,reboot,read,write,test,policy; :log info "sync-tickets : veille rapide toutes les ${ws} s" } ` +
+        `else={ :if ([/system scheduler get $k interval] != [:totime "${ws}s"]) do={ /system scheduler set $k interval=${ws}s } } } on-error={}`
+      : ':do { /system scheduler remove [find name="wz-watch"] } on-error={}');
     // Fréquence de synchro choisie dans le tableau de bord (le routeur règle lui-même son planificateur)
     const iv = SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30;
     lines.push(`:do { :local s [/system scheduler find name="sync-tickets"]; :if ([/system scheduler get $s interval] != [:totime "${iv}s"]) do={ ` +
@@ -797,6 +822,24 @@ async function devicesScript(zoneId) {
 }
 
 // Le routeur confirme l'exécution d'une commande à distance
+// Veille rapide : réponse minuscule ("1" = lance une synchro maintenant, "0" = rien de nouveau)
+app.get('/api/router/poll', async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  const id = String(z.id), now = Date.now();
+  const last = z.last_sync_at ? new Date(z.last_sync_at).getTime() : 0;
+  let go = Math.max(WAKE.get(id) || 0, WAKE_ALL) > last                       // changement depuis la dernière synchro
+    || ((LIVE.get(id) || 0) > now && now - last > 10_000);                     // page « En direct » ouverte
+  if (!go) {
+    const { rows: [r] } = await db.query(`select
+        exists(select 1 from router_commands where zone_id=$1 and status='pending')
+        or exists(select 1 from tickets where zone_id=$1 and ((flag_pending and flag_batch is null) or status='pending_router'))
+        or exists(select 1 from accounts where zone_id=$1 and sync_pending and sync_batch is null) as p`, [z.id]).catch(() => ({ rows: [{}] }));
+    go = !!r.p;
+  }
+  if (go && now - last < 4000) go = false;   // anti-rafale : une synchro vient de passer
+  res.type('text/plain').send(go ? '1' : '0');
+});
+
 app.get('/api/router/cmd-ack', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   await db.query("update router_commands set status='done', done_at=now() where id=$1 and zone_id=$2", [Number(req.query.id) || 0, z.id]).catch(() => {});
@@ -1235,6 +1278,17 @@ function admin(req, res, next) {
   next();
 }
 app.use('/api/admin', adminLimiter, admin);
+// Toute modification réussie dans le tableau de bord réveille le routeur concerné (ou tous si la zone n'est pas connue)
+const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+app.use('/api/admin', (req, res, next) => {
+  if (req.method !== 'GET') res.on('finish', () => {
+    if (res.statusCode >= 400) return;
+    const b = req.body || {};
+    const zid = req.query.zone || b.zoneId || b.zone || (/\/zones\//.test(req.path) && (UUID_IN.exec(req.path) || [])[0]);
+    wake(typeof zid === 'string' && UUID_IN.test(zid) ? zid : null);
+  });
+  next();
+});
 
 // ---------------------------------------------------------------- ZONES (plusieurs villages / routeurs)
 app.get('/api/admin/zones', async (_, res) => {
@@ -1245,7 +1299,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -1274,6 +1328,11 @@ function zoneFields(body, partial) {
     const n = Number(b.sync_interval_s);
     if (!SYNC_INTERVALS.includes(n)) throw new Error('Fréquence de synchro : 30 s, 1 min, 2 min ou 5 min');
     out.sync_interval_s = n;
+  }
+  if (b.watch_s !== undefined) {
+    const n = Number(b.watch_s);
+    if (!WATCH_INTERVALS.includes(n)) throw new Error('Veille rapide : 3 s, 5 s, 10 s ou désactivée');
+    out.watch_s = n;
   }
   if (b.support_phone !== undefined) {
     const d = String(b.support_phone || '').replace(/\D/g, '');
@@ -1408,6 +1467,7 @@ app.get('/api/admin/stats', async (req, res) => {
 app.get('/api/admin/live', async (req, res) => {
   try {
     const zone = req.query.zone;
+    if (UUID_IN.test(zone || '')) LIVE.set(String(zone), Date.now() + 60_000);   // page « En direct » ouverte
     const [{ rows: [st] }, { rows: hours }, { rows: [peak] }, { rows: alerts }] = await Promise.all([
       db.query(`select *, extract(epoch from now()-reported_at)::int as age from router_status where zone_id=$1`, [zone]),
       db.query(`select to_char(h,'HH24') as h, coalesce(max(s.active),0)::int as max
