@@ -146,7 +146,11 @@ const migrated = (async () => {
     'create index if not exists router_commands_pending on router_commands(zone_id) where status in (\'pending\',\'sent\')',
     'alter table router_status add column if not exists policy text',
     "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
+    "alter table router_status add column if not exists leases jsonb not null default '[]'::jsonb",
     "alter table zones add column if not exists branches jsonb not null default '{}'::jsonb",
+    // Adresse MAC d'un équipement : le routeur lui réserve son adresse IP (bail DHCP fixe)
+    'alter table equipments add column if not exists mac text',
+    'alter table zones add column if not exists leases_hash text',
     'alter table zones add column if not exists branches_hash text',
     // Portail personnalisé (couleurs, logo, textes) et empreinte de la version installée sur le routeur
     "alter table zones add column if not exists portal jsonb not null default '{}'::jsonb",
@@ -557,6 +561,12 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(`:do { ${bs.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=branches&h=${bs.hash}" mode=https check-certificate=yes output=none; ` +
         `:log info "sync-tickets : debit des branches applique" } on-error={ :log warning "sync-tickets : debit des branches non applique" }`);
     }
+    // Adresses fixes des points d'accès / antennes (ceux qui ne permettent pas de régler leur IP eux-mêmes)
+    const ls = await leasesScript(z.id);
+    if (ls.hash !== z.leases_hash) {
+      lines.push(`:do { ${ls.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=leases&h=${ls.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : adresses fixes des equipements appliquees" } on-error={ :log warning "sync-tickets : adresses fixes non appliquees" }`);
+    }
     // Accès libres / appareils bloqués : réappliqués quand la liste change (ou quand une autorisation arrive à échéance)
     const ds = await devicesScript(z.id);
     if (ds.hash !== z.devices_hash) {
@@ -605,6 +615,10 @@ app.get('/api/router/sync', async (req, res) => {
       ' :local hc 0; :foreach h in=[/ip hotspot host find where authorized=no bypassed=no] do={ :set hc ($hc + 1); :if ($hc <= 30) do={' +
       ' :local m [/ip hotspot host get $h mac-address]; :local hn ""; :do { :set hn [/ip dhcp-server lease get [find mac-address=$m] host-name] } on-error={};' +
       ' :set d ($d . "\\nh=" . $m . ";" . [/ip hotspot host get $h address] . ";" . $hn) } };' +
+      // appareils du réseau qui ne sont pas des clients connectés (points d'accès, antennes…) : pour choisir leur MAC
+      ' :do { :local lc 0; :foreach l in=[/ip dhcp-server lease find where dynamic=yes] do={ :local m [/ip dhcp-server lease get $l mac-address];' +
+      ' :if (($lc < 40) && ([:len [/ip hotspot active find mac-address=$m]] = 0)) do={ :set lc ($lc + 1);' +
+      ' :set d ($d . "\\nl=" . $m . ";" . [/ip dhcp-server lease get $l address] . ";" . [/ip dhcp-server lease get $l host-name]) } } } on-error={};' +
       // points d'accès / antennes de la zone : répondent-ils ? (2 pings chacun)
       (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={ :local r 0; :do { :set r [/ping $ip count=2 interval=300ms] } on-error={}; :set d ($d . "\\ne=" . $ip . ";" . $r) };` : '') +
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
@@ -749,8 +763,24 @@ app.get('/api/router/cmd-ack', async (req, res) => {
   res.type('text/plain').send('# ok\n');
 });
 
+// Bail DHCP fixe pour chaque équipement déclaré avec son adresse MAC : il reçoit toujours son adresse IP.
+// Seuls les bails créés par la plateforme (commentaire wz-eq) sont remplacés.
+async function leasesScript(zoneId) {
+  const { rows } = await db.query("select id, mac, ip from equipments where zone_id=$1 and mac is not null order by id", [zoneId]);
+  const cmds = ['/ip dhcp-server lease remove [find comment~"^wz-eq"]'];
+  const ok = rows.filter((e) => MAC_RE.test(e.mac) && IPV4.test(e.ip));
+  if (ok.length) cmds.push(':local srv [/ip dhcp-server get [:pick [/ip dhcp-server find] 0] name]');
+  for (const e of ok) {
+    cmds.push(`/ip dhcp-server lease remove [find mac-address=${e.mac}]`);   // l'ancien bail automatique de cet appareil
+    cmds.push(`/ip dhcp-server lease add mac-address=${e.mac} address=${e.ip} server=$srv comment="wz-eq ${e.id}"`);
+  }
+  return { cmds, hash: crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16) };
+}
+
 app.get('/api/router/cfg-ack', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
+  if (req.query.k === 'leases' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set leases_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'branches' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set branches_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'devices' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
@@ -802,11 +832,14 @@ const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n)
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [], hosts = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
-      if (k === 'h') {                                   // appareil sans code : mac ; ip ; nom
+      if (k === 'l') {                                   // bail DHCP (hors clients connectés) : mac ; ip ; nom
+        const [mac, ip, name] = v.split(';');
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && leases.length < 40) leases.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
+      } else if (k === 'h') {                            // appareil sans code : mac ; ip ; nom
         const [mac, ip, name] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && hosts.length < 30) hosts.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
       } else if (k === 'e') {                            // équipement : adresse ; nombre de pings revenus
@@ -838,8 +871,8 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
-    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy) where zone_id=$1',
-      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null]);
+    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4 where zone_id=$1',
+      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases)]);
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
     if (sessions.length) {
       const codes = sessions.map((s) => s.user);
@@ -1397,12 +1430,24 @@ function eqFields(b, z) {
     if (out.ip === '10.10.0.1') throw new Error('10.10.0.1 est le routeur principal lui-même');
   }
   if (b.branch !== undefined) { out.branch = b.branch || null; if (out.branch && !BRANCHES.includes(out.branch)) throw new Error('Branche inconnue'); }
+  if (b.mac !== undefined) {
+    out.mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':') || null;
+    if (out.mac && !MAC_RE.test(out.mac)) throw new Error('Adresse MAC invalide (ex. 50:C7:BF:12:34:56)');
+    if (out.mac && out.ip && !/^10\.10\.0\.(\d+)$/.test(out.ip)) throw new Error('Avec une adresse MAC, choisis une adresse de 10.10.0.2 à 10.10.0.49');
+  }
   return out;
 }
 app.get('/api/admin/equipments', async (req, res) => {
-  const { rows } = await db.query(`select id, name, kind, model, ip, branch, up, last_ok_at, last_check_at, down_since
-      from equipments where zone_id=$1 order by branch nulls last, ip`, [req.query.zone]).catch(() => ({ rows: [] }));
-  res.json(rows);
+  const [{ rows }, { rows: [st] }, { rows: [z] }] = await Promise.all([
+    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since
+      from equipments where zone_id=$1 order by branch nulls last, ip`, [req.query.zone]).catch(() => ({ rows: [] })),
+    db.query('select leases from router_status where zone_id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
+    db.query('select leases_hash from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
+  ]);
+  // appareils vus sur le réseau (bails DHCP), pour choisir l'adresse MAC d'un point d'accès sans la recopier
+  const known = new Set(rows.map((e) => e.mac));
+  res.json({ list: rows, seen: (st?.leases || []).filter((l) => !known.has(l.mac)),
+    leases_applied: z ? (await leasesScript(req.query.zone)).hash === z.leases_hash : false });
 });
 app.post('/api/admin/equipments', async (req, res) => {
   try {
@@ -1411,8 +1456,12 @@ app.post('/api/admin/equipments', async (req, res) => {
     if (!z) throw new Error('Zone inconnue');
     const f = eqFields({ kind: 'ap', ...b }, z);
     if (!f.name || !f.ip) throw new Error('Nom et adresse IP obligatoires');
-    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,branch) values($1,$2,$3,$4,$5,$6)
-       on conflict (zone_id, ip) do nothing returning id`, [z.id, f.name, f.kind, f.model || null, f.ip, f.branch || null]);
+    if (f.mac) {
+      const { rows: [dup] } = await db.query('select name from equipments where zone_id=$1 and mac=$2', [z.id, f.mac]);
+      if (dup) throw new Error(`Cette adresse MAC est déjà celle de « ${dup.name} »`);
+    }
+    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,branch,mac) values($1,$2,$3,$4,$5,$6,$7)
+       on conflict (zone_id, ip) do nothing returning id`, [z.id, f.name, f.kind, f.model || null, f.ip, f.branch || null, f.mac || null]);
     if (!e) throw new Error('Cette adresse IP est déjà utilisée par un autre équipement de la zone');
     res.json({ id: e.id });
   } catch (e) { res.status(400).json({ error: e.message }); }

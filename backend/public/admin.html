@@ -350,10 +350,15 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Type<select id="eqKind"><option value="ap">📶 Point d'accès</option><option value="antenna">📡 Antenne</option><option value="other">🔌 Autre (switch…)</option></select></label>
           <label>Modèle<input id="eqModel" maxlength="40" placeholder="Ex : TP-Link TL-WR840N"></label>
           <label>Adresse IP fixe<input id="eqIp" required placeholder="Ex : 10.10.0.11" inputmode="decimal"></label>
+          <label>Appareil vu sur le réseau (facultatif)<select id="eqSeen"></select></label>
+          <label>Adresse MAC (facultatif)<input id="eqMac" placeholder="Ex : 50:C7:BF:12:34:56" autocapitalize="characters"></label>
           <label>Branché sur<select id="eqBranch"></select></label>
           <div class="formact"><button>Ajouter l'équipement</button></div>
         </form>
         <div class="scroll" style="margin-top:12px"><table id="eqTbl"></table></div>
+        <p class="note">📌 <b>Point d'accès qui ne permet pas de régler son adresse</b> (TP-Link en mode AP…) : branche-le, choisis-le dans
+          « Appareil vu sur le réseau » (ou saisis son adresse MAC, écrite sous l'appareil) et une adresse de 10.10.0.11 à 10.10.0.49.
+          Le routeur principal lui réserve cette adresse ; débranche puis rebranche le point d'accès pour qu'il la prenne. <span id="lsState"></span></p>
         <p class="note">À chaque synchro, le routeur principal vérifie que chaque équipement répond. S'il ne répond plus pendant 4 minutes
           (courant coupé, câble débranché, panne), tu reçois une alerte Telegram, puis un message quand il revient.</p>
       </div>
@@ -1052,16 +1057,22 @@ const KINDS = { ap:'📶 Point d\'accès', antenna:'📡 Antenne', other:'🔌 A
 let EQ = [];
 async function loadNetwork(auto) {
   const zid = ZID;
-  const [eq, br] = await Promise.all([api('/equipments?zone=' + encodeURIComponent(zid)), api(`/zones/${zid}/branches`)]);
+  const [eqr, br] = await Promise.all([api('/equipments?zone=' + encodeURIComponent(zid)), api(`/zones/${zid}/branches`)]);
   if (zid !== ZID) return;
-  EQ = eq;
+  const eq = eqr.list; EQ = eq;
+  if (document.activeElement !== $('eqSeen')) {
+    $('eqSeen').innerHTML = '<option value="">— choisir (point d\'accès branché) —</option>' +
+      eqr.seen.map((l) => `<option value="${esc(l.mac)}">${esc(l.name || 'sans nom')} · ${esc(l.mac)} · ${esc(l.ip)}</option>`).join('');
+  }
+  $('lsState').innerHTML = eq.some((e) => e.mac) ? (eqr.leases_applied ? '<span class="chip ok">✅ adresses réservées sur le routeur</span>' : '<span class="chip pending">⏳ en attente de la synchro</span>') : '';
   if (!$('eqBranch').options.length) $('eqBranch').innerHTML = '<option value="">—</option>' + BR.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   $('eqTbl').innerHTML = eq.length ? `<tr><th>État</th><th>Nom</th><th>Type</th><th>Modèle</th><th>Adresse IP</th><th>Branché sur</th><th>Dernière réponse</th><th></th></tr>` +
     eq.map((e) => `<tr><td>${e.up == null ? '<span class="chip grey">pas encore vérifié</span>' : e.up ? '<span class="chip ok">🟢 répond</span>' : `<span class="chip bad">🔴 muet${e.down_since ? ' depuis ' + dt(e.down_since) : ''}</span>`}</td>
       <td><b>${esc(e.name)}</b></td><td>${KINDS[e.kind] || esc(e.kind)}</td><td class="muted">${esc(e.model || '—')}</td>
-      <td><span class="code" style="font-size:14px">${esc(e.ip)}</span></td><td>${esc((BR.find(([k]) => k === e.branch) || [, '—'])[1])}</td>
+      <td><span class="code" style="font-size:14px">${esc(e.ip)}</span>${e.mac ? `<div class="muted" style="font-size:11px">📌 ${esc(e.mac)}</div>` : ''}</td><td>${esc((BR.find(([k]) => k === e.branch) || [, '—'])[1])}</td>
       <td class="muted">${dt(e.last_ok_at)}</td>
-      <td><button type="button" class="small ghost" data-eqdel="${e.id}">Retirer</button></td></tr>`).join('')
+      <td style="white-space:nowrap"><button type="button" class="small ghost" data-eqmac="${e.id}" title="Réserver son adresse IP par son adresse MAC">📌 MAC</button>
+        <button type="button" class="small ghost" data-eqdel="${e.id}">Retirer</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun équipement déclaré pour cette zone.</td></tr>';
   $('brState').className = 'chip ' + (br.applied ? 'ok' : 'pending');
   $('brState').textContent = br.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
@@ -1077,11 +1088,34 @@ async function loadNetwork(auto) {
 $('eqForm').onsubmit = async (e) => {
   e.preventDefault();
   try { await api('/equipments', { method:'POST', body: JSON.stringify({ zoneId: ZID, name: $('eqName').value, kind: $('eqKind').value,
-      model: $('eqModel').value, ip: $('eqIp').value, branch: $('eqBranch').value }) });
-    ['eqName','eqModel','eqIp'].forEach((x) => { $(x).value = ''; }); loadNetwork(); }
+      model: $('eqModel').value, ip: $('eqIp').value, branch: $('eqBranch').value, mac: $('eqMac').value }) });
+    if ($('eqMac').value) alert('Enregistré. Le routeur réserve l\'adresse ' + $('eqIp').value + ' à cet appareil à la prochaine synchro.\nDébranche puis rebranche ensuite le point d\'accès pour qu\'il la prenne.');
+    ['eqName','eqModel','eqIp','eqMac'].forEach((x) => { $(x).value = ''; }); loadNetwork(); }
   catch (err) { oops(err); }
 };
+// Choisir un appareil vu : remplit son adresse MAC (et son nom de modèle s'il est connu)
+$('eqSeen').onchange = () => {
+  const mac = $('eqSeen').value; if (!mac) return;
+  $('eqMac').value = mac;
+  const t = $('eqSeen').selectedOptions[0].textContent.split(' · ')[0];
+  if (!$('eqModel').value && t !== 'sans nom') $('eqModel').value = t;
+  if (!$('eqIp').value) {   // première adresse libre à partir de 10.10.0.11
+    const used = new Set(EQ.map((x) => x.ip));
+    for (let i = 11; i <= 49; i++) if (!used.has('10.10.0.' + i)) { $('eqIp').value = '10.10.0.' + i; break; }
+  }
+};
 $('eqTbl').addEventListener('click', async (e) => {
+  const m = e.target.closest('[data-eqmac]');
+  if (m) {
+    const q = EQ.find((x) => String(x.id) === m.dataset.eqmac);
+    const seen = $('eqSeen').value;
+    const v = prompt(`Adresse MAC de « ${q?.name} » (écrite sous l'appareil, ou choisie dans « Appareil vu sur le réseau »).\nLe routeur lui réservera l'adresse ${q?.ip}. Vide = plus de réservation :`, q?.mac || seen || '');
+    if (v === null) return;
+    try { await api(`/equipments/${q.id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, mac: v, ip: q.ip }) });
+      if (v.trim()) alert(`Le routeur réserve ${q.ip} à cet appareil à la prochaine synchro. Débranche puis rebranche-le ensuite.`); loadNetwork(); }
+    catch (err) { oops(err); }
+    return;
+  }
   const b = e.target.closest('[data-eqdel]'); if (!b) return;
   const q = EQ.find((x) => String(x.id) === b.dataset.eqdel);
   if (!confirm(`Retirer « ${q?.name} » de la surveillance ?`)) return;
