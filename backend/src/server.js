@@ -190,6 +190,30 @@ const migrated = (async () => {
        update payments set status = 'success', ticket_id = t.id, method = p_method, completed_at = now() where id = p_payment;
        return t.code;
      end $$`,
+    // Sécurité : les codes en stock (jamais vendus, jamais utilisés) de moins de 8 caractères sont retirés du routeur
+    // et remplacés automatiquement par des codes de 8 caractères. Codes vendus, papier ou déjà utilisés : inchangés.
+    'alter table tickets add column if not exists retire boolean not null default false',
+    `update tickets set retire=true, disabled=true where channel='online' and status='free' and first_used_at is null
+       and length(code) < 8 and removed_at is null and not retire`,
+    `create or replace function assign_ticket(p_payment uuid, p_method text)
+     returns text language plpgsql as $$
+     declare pay payments%rowtype; t tickets%rowtype;
+     begin
+       select * into pay from payments where id = p_payment for update;
+       if not found then return null; end if;
+       if pay.ticket_id is not null then return (select code from tickets where id = pay.ticket_id); end if;
+       select * into t from tickets
+        where zone_id = pay.zone_id and pricing_id = pay.pricing_id and status = 'free' and channel = 'online' and not disabled
+          and not retire and not expired and first_used_at is null
+        order by id limit 1 for update skip locked;
+       if not found then
+         update payments set status = 'paid_no_stock', method = p_method, completed_at = now() where id = p_payment;
+         return null;
+       end if;
+       update tickets set status = 'sold', payment_id = p_payment, sold_at = now() where id = t.id;
+       update payments set status = 'success', ticket_id = t.id, method = p_method, completed_at = now() where id = p_payment;
+       return t.code;
+     end $$`,
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
 })().catch((e) => console.error('migration', e.message));
@@ -240,10 +264,20 @@ const app = express();
 app.set('trust proxy', 1);
 
 // ---------------------------------------------------------------- utilitaires
+// Échecs de connexion : au-delà de MAX en 30 min, la clé (identifiant, compte, adresse IP…) est bloquée 30 min
+const FAILS = new Map();
+function failed(key) { const now = Date.now(), l = (FAILS.get(key) || []).filter((t) => now - t < 30 * 60_000); l.push(now); FAILS.set(key, l); return l.length; }
+function lockedOut(key, max = 10) { const now = Date.now(), l = (FAILS.get(key) || []).filter((t) => now - t < 30 * 60_000); FAILS.set(key, l); return l.length >= max; }
+setInterval(() => { const now = Date.now(); for (const [k, l] of FAILS) if (!l.some((t) => now - t < 30 * 60_000)) FAILS.delete(k); }, 10 * 60_000).unref();
+const BF_MAX = 8;   // codes faux tolérés par appareil en 30 min avant blocage
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sans 0/O, 1/I/L
-function newCode(len = 6) {
-  const b = crypto.randomBytes(len);
-  return Array.from(b, (x) => ALPHABET[x % ALPHABET.length]).join('');
+// 8 caractères parmi 31 = 852 milliards de combinaisons : impossible à deviner, même avec des milliers d'essais par seconde.
+// crypto.randomInt : tirage uniforme et imprévisible (pas de biais, pas de suite devinable).
+const CODE_LEN = 8;
+function newCode(len = CODE_LEN) {
+  let c = '';
+  for (let i = 0; i < len; i++) c += ALPHABET[crypto.randomInt(ALPHABET.length)];
+  return c;
 }
 function normalizePhone(raw, dial) {
   let d = String(raw || '').replace(/\D/g, '');
@@ -367,14 +401,15 @@ app.get('/api/remaining', async (req, res) => {
     select rs.sessions, rs.reported_at,
       (select p.data_mb from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code=upper($2) limit 1) as data_mb
       from router_status rs where rs.zone_id=$1`, [req.query.zone, user]).catch(() => ({ rows: [] }));
-  if (!r || !r.data_mb) return res.json({ remaining_b: null });
-  const s = (r.sessions || []).find((x) => String(x.user).toUpperCase() === user.toUpperCase());
+  const s = r && (r.sessions || []).find((x) => String(x.user).toUpperCase() === user.toUpperCase());
+  if (!r || !r.data_mb || !s) return res.json({ remaining_b: null });
   const used = s ? (s.dl || 0) + (s.ul || 0) : 0;
   const limit = s && s.lb ? s.lb : r.data_mb * 1048576;   // le routeur donne le volume restant au début de la session
   res.json({ remaining_b: Math.max(0, limit - used), total_b: r.data_mb * 1048576, at: r.reported_at });
 });
 
-app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), async (req, res) => {
+const takeoverZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 60, keyGenerator: (req) => 'z:' + String(req.body?.zone || '') });
+app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), takeoverZoneLimit, async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { zone, code, login, password } = req.body || {};
@@ -384,14 +419,16 @@ app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), async (
     if (code) {
       const c = String(code).trim().toUpperCase();
       const { rows: [t] } = await db.query(`select t.code, t.disabled, t.expired from tickets t where t.zone_id=$1 and t.code=$2`, [z.id, c]);
-      if (!t) return res.status(404).json({ error: 'Code inconnu' });
-      if (t.disabled) return res.status(403).json({ error: 'Ce code est suspendu : contacte le service client.' });
-      if (t.expired) return res.status(403).json({ error: 'Ce code a fini son délai d\'utilisation.' });
+      // Code inconnu, suspendu ou expiré : on répond EXACTEMENT comme pour un bon code (rien n'est fait).
+      // Sinon ce point d'accès servirait à tester des codes au hasard. Le routeur refusera la connexion ensuite.
+      if (!t || t.disabled || t.expired) return res.json({ ok: true, wait_s: reactS(z) + 8 });
       user = t.code;
     } else if (login) {
+      const key = 'acc:' + z.id + ':' + String(login).trim().toLowerCase();
+      if (lockedOut(key)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
       const { rows: [a] } = await db.query('select login, password, disabled, expired from accounts where zone_id=$1 and login=$2',
         [z.id, String(login).trim().toLowerCase()]);
-      if (!a || !safeEq(String(password || ''), a.password)) return res.status(403).json({ error: 'Identifiant ou mot de passe incorrect' });
+      if (!a || !safeEq(String(password || ''), a.password)) { failed(key); return res.status(403).json({ error: 'Identifiant ou mot de passe incorrect' }); }
       if (a.disabled || a.expired) return res.status(403).json({ error: 'Ce compte est suspendu ou son délai est dépassé.' });
       user = a.login;
     } else return res.status(400).json({ error: 'Code manquant' });
@@ -478,7 +515,8 @@ app.get('/api/payment/:key', async (req, res) => {
 });
 
 // Retrouver ses tickets (numéro de téléphone + montant payé, pour limiter les abus)
-app.post('/api/recover', rateLimit({ windowMs: 60_000, max: 5 }), async (req, res) => {
+const recoverZoneLimit = rateLimit({ windowMs: 60 * 60_000, max: 100, keyGenerator: (req) => 'z:' + String(req.body?.zoneId || '') });
+app.post('/api/recover', rateLimit({ windowMs: 60_000, max: 5 }), recoverZoneLimit, async (req, res) => {
   const { zoneId, phone, amount } = req.body || {};
   try {
     const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [zoneId]);
@@ -514,12 +552,12 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: pricings } = await client.query('select * from pricings where zone_id=$1 and active', [z.id]);
     for (const p of pricings) {
       const { rows: [c] } = await client.query(
-        "select count(*)::int n from tickets where pricing_id=$1 and status<>'sold' and channel='online'", [p.id]);
+        "select count(*)::int n from tickets where pricing_id=$1 and status<>'sold' and channel='online' and not retire", [p.id]);
       const missing = Number(STOCK_TARGET) - c.n;
       for (let i = 0; i < missing; i++) {
         await client.query(
           'insert into tickets(zone_id,pricing_id,code) values($1,$2,$3) on conflict do nothing',
-          [z.id, p.id, newCode(p.uptime.endsWith('h') ? 5 : 6)]);
+          [z.id, p.id, newCode()]);
       }
     }
     // 2. Envoyer les tickets pas encore confirmés (ou tous les libres si ?full=1 après un reset)
@@ -540,8 +578,8 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: purge } = await client.query(`
       update tickets set purge_batch=$2
        where id in (select t.id from tickets t join pricings p on p.id=t.pricing_id
-                     where t.zone_id=$1 and t.expired and t.removed_at is null and not t.flag_pending
-                       and ${T_EXPIRES} < now() - interval '24 hours' order by t.id limit 300)
+                     where t.zone_id=$1 and t.removed_at is null and not t.flag_pending
+                       and ((t.expired and ${T_EXPIRES} < now() - interval '24 hours') or t.retire) order by t.id limit 300)
       returning code`, [z.id, batch]);
     // Comptes clients créés, rechargés, suspendus ou modifiés : à (re)écrire sur le routeur
     const { rows: accts } = await client.query(`
@@ -692,6 +730,16 @@ app.get('/api/router/sync', async (req, res) => {
       ' . "\\nusers=" . [/ip hotspot user print count-only]); :local n 0;' +
       // droits du script de synchro (le redémarrage à distance demande le droit « reboot »)
       ' :do { :set d ($d . "\\npol=" . [:tostr [/system script get [find name="sync-tickets"] policy]]) } on-error={};' +
+      // échecs de connexion au portail depuis le dernier rapport (force brute) : f=mac;ip;code essayé
+      ' :do { :global wzLastFail; :if ([:typeof $wzLastFail] != "num") do={ :set wzLastFail 0;' +
+      // premier passage (après installation ou redémarrage) : on ignore les anciens échecs déjà dans le journal
+      ' :foreach i in=[/log find where message~"login failed"] do={ :local n [:tonum ("0x" . [:pick [:tostr $i] 1 [:len [:tostr $i]]])]; :if ($n > $wzLastFail) do={ :set wzLastFail $n } } };' +
+      ' :local mx $wzLastFail; :local fc 0;' +
+      ' :foreach i in=[/log find where message~"login failed"] do={ :local n [:tonum ("0x" . [:pick [:tostr $i] 1 [:len [:tostr $i]]])];' +
+      ' :if ($n > $wzLastFail) do={ :if ($n > $mx) do={ :set mx $n }; :local m [/log get $i message]; :local a [:find $m " ("]; :local b [:find $m "): login failed"];' +
+      ' :if (([:typeof $a] = "num") && ([:typeof $b] = "num") && ($fc < 60)) do={ :local ip [:pick $m ($a + 2) $b]; :local u [:pick $m 0 $a]; :if ([:pick $u 0 4] = "->: ") do={ :set u [:pick $u 4 [:len $u]] };' +
+      ' :local mac ""; :do { :set mac [/ip hotspot host get [find address=$ip] mac-address] } on-error={}; :set fc ($fc + 1); :set d ($d . "\\nf=" . $mac . ";" . $ip . ";" . [:pick $u 0 20]) } } };' +
+      ' :set wzLastFail $mx } on-error={};' +
       // heure synchronisée ? date de la dernière sauvegarde automatique ?
       ' :do { :set d ($d . "\\nntp=" . [:tostr [/system ntp client get status]]) } on-error={};' +
       ' :do { :local f [/file find name="wz-auto.backup"]; :if ([:len $f]>0) do={ :local t ""; :do { :set t [:tostr [/file get $f last-modified]] } on-error={ :do { :set t [:tostr [/file get $f creation-time]] } on-error={} }; :set d ($d . "\\nbk=" . $t) } } on-error={};' +
@@ -978,7 +1026,7 @@ const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n)
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
@@ -989,6 +1037,9 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       } else if (k === 'l') {                            // bail DHCP (hors clients connectés) : mac ; ip ; nom
         const [mac, ip, name] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && leases.length < 40) leases.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
+      } else if (k === 'f') {                            // échec de connexion : mac ; ip ; code essayé
+        const [mac, ip, u] = v.split(';');
+        if (fails.length < 60) fails.push({ mac: String(mac || '').toUpperCase(), ip: txt(ip, 40), user: txt(u, 20) });
       } else if (k === 'h') {                            // appareil sans code : mac ; ip ; nom
         const [mac, ip, name] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && hosts.length < 30) hosts.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
@@ -1024,6 +1075,19 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
     await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at) where zone_id=$1',
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null]);
+    // Force brute : un appareil qui enchaîne les codes faux est bloqué 30 minutes, le gérant est prévenu
+    for (const fl of fails) {
+      if (!MAC_RE.test(fl.mac) || /^T-/i.test(fl.user || '')) continue;   // essais gratuits : pas des codes devinés
+      const n = failed('bf:' + z.id + ':' + fl.mac);
+      if (n !== BF_MAX) continue;
+      const { rowCount } = await db.query(`insert into device_access(zone_id,mac,name,kind,expires_at)
+        values($1,$2,$3,'block',now() + interval '30 minutes') on conflict (zone_id, mac) do nothing`,
+        [z.id, fl.mac, `Bloqué auto : ${BF_MAX} codes faux`]).catch(() => ({ rowCount: 0 }));
+      if (rowCount) {
+        wake(z.id);
+        await raise(z, 'bruteforce', 'warn', `l'appareil ${fl.mac} (${fl.ip}) a essayé ${BF_MAX} codes faux en moins de 30 min : bloqué 30 minutes (tentative de deviner des codes ?)`, true).catch(() => {});
+      }
+    }
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
     if (sessions.length) {
       const codes = sessions.map((s) => s.user);
@@ -1233,8 +1297,9 @@ const costOf = (price, pct) => price - Math.round(price * Number(pct) / 100);   
 
 app.post('/api/reseller/login', rateLimit({ windowMs: 15 * 60_000, max: 20 }), async (req, res) => {
   const login = String(req.body?.login || '').trim().toLowerCase();
+  if (lockedOut('rs:' + login)) return res.status(429).json({ error: 'Trop d\'essais : compte bloqué 30 minutes. Contacte le gérant si besoin.' });
   const { rows: [r] } = await db.query('select * from resellers where login=$1', [login]).catch(() => ({ rows: [] }));
-  if (!r || !checkPw(req.body?.password || '', r.pass_hash)) return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' });
+  if (!r || !checkPw(req.body?.password || '', r.pass_hash)) { failed('rs:' + login); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' }); }
   if (!r.active) return res.status(403).json({ error: 'Compte revendeur suspendu : contacte le gérant' });
   const token = crypto.randomBytes(24).toString('hex');
   await db.query("insert into reseller_sessions(token_hash,reseller_id,expires_at) values($1,$2,now()+interval '30 days')", [sha(token), r.id]);
@@ -1338,7 +1403,9 @@ function admin(req, res, next) {
   const pw = process.env.ADMIN_PASSWORD;
   const given = (req.get('Authorization') || '').replace(/^Bearer /, '');
   if (!pw || pw.length < 10) return res.status(503).json({ error: 'ADMIN_PASSWORD absent ou trop court (10 caractères min.)' });
-  if (!safeEq(given, pw)) return res.status(401).json({ error: 'Mot de passe incorrect' });
+  const key = 'adm:' + req.ip;
+  if (lockedOut(key)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
+  if (!safeEq(given, pw)) { failed(key); return res.status(401).json({ error: 'Mot de passe incorrect' }); }
   next();
 }
 app.use('/api/admin', adminLimiter, admin);
@@ -2158,7 +2225,7 @@ app.post('/api/admin/paper', async (req, res) => {
     for (let tries = 0; made < qty && tries < qty * 3; tries++) {
       const r = await db.query(
         `insert into tickets(zone_id,pricing_id,code,channel,lot,validity_s) values($1,$2,$3,'paper',$4,$5) on conflict do nothing`,
-        [zoneId, p.id, newCode(6), lot, v]);
+        [zoneId, p.id, newCode(), lot, v]);
       made += r.rowCount;
     }
     res.json({ lot, qty: made });
@@ -2225,7 +2292,7 @@ app.get('/api/admin/tickets', async (req, res) => {
                coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
                p.label, p.price, p.uptime, pay.phone
           from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
-         where t.zone_id=$1 and ${where}${extra}
+         where t.zone_id=$1 and not t.retire and ${where}${extra}
          order by coalesce(t.sold_at, t.created_at) desc, t.id desc
          limit ${limit} offset ${offset}`, params),
       db.query(`
@@ -2238,7 +2305,7 @@ app.get('/api/admin/tickets', async (req, res) => {
           count(*) filter (where t.first_used_at is not null)::int as used,
           count(*) filter (where t.expired)::int as expired,
           count(*) filter (where ${where}${extra})::int as matching
-          from tickets t left join payments pay on pay.id=t.payment_id where t.zone_id=$1`, params),
+          from tickets t left join payments pay on pay.id=t.payment_id where t.zone_id=$1 and not t.retire`, params),
       db.query('select sessions from router_status where zone_id=$1 and reported_at > now() - interval \'10 minutes\'', [req.query.zone]),
     ]);
     const online = new Set((st?.sessions || []).map((s) => s.user));
