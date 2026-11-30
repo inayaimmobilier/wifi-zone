@@ -675,7 +675,7 @@ app.get('/api/router/sync', async (req, res) => {
     await db.query("update router_commands set status='failed' where zone_id=$1 and status='sent' and sent_at < now() - interval '15 minutes'", [z.id]);
     const { rows: cmdsTodo } = await db.query(
       "update router_commands set status='sent', sent_at=now() where zone_id=$1 and status='pending' returning id, kind, arg", [z.id]);
-    const cmdLines = [];
+    const cmdLines = [], rebootLines = [];   // déconnexions EN PREMIER (effet immédiat), redémarrage en tout dernier
     for (const c of cmdsTodo.sort((a, b) => (a.kind === 'reboot') - (b.kind === 'reboot') || a.id - b.id)) {
       const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${c.id}" mode=https check-certificate=yes output=none`;
       if (c.kind === 'kick' && MAC_RE.test(c.arg || ''))
@@ -689,7 +689,7 @@ app.get('/api/router/sync', async (req, res) => {
           RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
           `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
       else if (c.kind === 'reboot')
-        cmdLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
+        rebootLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
     }
     // Veille rapide : petit script qui demande au serveur toutes les N s s'il y a du nouveau, et lance alors la synchro.
     // Il ne démarre jamais une synchro si une autre tourne déjà, ni deux veilles en même temps.
@@ -714,7 +714,7 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(runIfExists(`:foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } }`));
       lines.push(runIfExists(`:foreach i in=[/interface wireless find] do={ :if ([/interface wireless get $i ssid] != "${z.ssid}") do={ /interface wireless set $i ssid="${z.ssid}" } }`));
     }
-    res.type('text/plain').send([...lines, ...cmdLines].join('\n') + '\n');
+    res.type('text/plain').send([lines[0], ...cmdLines, ...lines.slice(1), ...rebootLines].join('\n') + '\n');
   } catch (e) {
     await client.query('rollback').catch(() => {});
     console.error('sync', e.message);
@@ -836,7 +836,7 @@ app.get('/api/router/poll', async (req, res) => {
         or exists(select 1 from accounts where zone_id=$1 and sync_pending and sync_batch is null) as p`, [z.id]).catch(() => ({ rows: [{}] }));
     go = !!r.p;
   }
-  if (go && now - last < 4000) go = false;   // anti-rafale : une synchro vient de passer
+  if (go && now - last < 2000) go = false;   // anti-rafale : une synchro vient de passer
   res.type('text/plain').send(go ? '1' : '0');
 });
 
