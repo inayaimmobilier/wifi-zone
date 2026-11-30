@@ -45,6 +45,9 @@ const migrated = (async () => {
     'alter table zones add column if not exists watch_s integer not null default 5',
     // Essai gratuit (minutes par appareil et par jour, 0 = désactivé) et son débit (kbit/s)
     'alter table zones add column if not exists trial_min integer not null default 0',
+    // Secours 4G : port du MikroTik où est branchée la box 4G (vide = pas de secours) + empreinte appliquée
+    'alter table zones add column if not exists wan2_port text',
+    'alter table zones add column if not exists wan_hash text',
     'alter table zones add column if not exists trial_rate_k integer not null default 1000',
     // Telegram propre à chaque zone (jeton du bot + Id de la discussion qui reçoit les alertes)
     'alter table zones add column if not exists telegram_token text',
@@ -156,6 +159,8 @@ const migrated = (async () => {
     'alter table router_status add column if not exists policy text',
     "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
     "alter table router_status add column if not exists leases jsonb not null default '[]'::jsonb",
+    // Liaison internet utilisée : 1 = Starlink, 2 = 4G de secours, 0 = aucune
+    'alter table router_status add column if not exists wan text',
     // Heure du routeur (NTP) et dernière sauvegarde automatique, d'après son rapport
     'alter table router_status add column if not exists ntp text',
     'alter table router_status add column if not exists backup_at text',
@@ -680,6 +685,12 @@ app.get('/api/router/sync', async (req, res) => {
         (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
         ` } on-error={ :log warning "sync-tickets : compte ${a.login} non mis a jour" }`);
     }
+    // Secours 4G : appliqué seulement quand le réglage change
+    const wsx = wanScript(z);
+    if (wsx.hash !== z.wan_hash && (wsx.port || z.wan_hash)) {
+      lines.push(`:do { ${wsx.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=wan&h=${wsx.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : secours 4G ${wsx.port ? 'actif sur ' + wsx.port : 'retire'}" } on-error={ :log warning "sync-tickets : secours 4G non applique" }`);
+    }
     // Débit par branche (port du routeur principal ou son propre Wi-Fi) : réappliqué seulement quand il change
     const bs = branchScript(z);
     if (bs.hash !== z.branches_hash) {
@@ -740,6 +751,9 @@ app.get('/api/router/sync', async (req, res) => {
       ' :if (([:typeof $a] = "num") && ([:typeof $b] = "num") && ($fc < 60)) do={ :local ip [:pick $m ($a + 2) $b]; :local u [:pick $m 0 $a]; :if ([:pick $u 0 4] = "->: ") do={ :set u [:pick $u 4 [:len $u]] };' +
       ' :local mac ""; :do { :set mac [/ip hotspot host get [find address=$ip] mac-address] } on-error={}; :set fc ($fc + 1); :set d ($d . "\\nf=" . $mac . ";" . $ip . ";" . [:pick $u 0 20]) } } };' +
       ' :set wzLastFail $mx } on-error={};' +
+      // liaison internet utilisée (secours 4G) : 1 = Starlink, 2 = 4G, 0 = aucune
+      ' :do { :if ([:len [/ip route find comment="wz-wan1"]]>0) do={ :local w "0"; :if ([:len [/ip route find where comment="wz-wan1" active=yes]]>0) do={ :set w "1" } else={' +
+      ' :if ([:len [/ip route find where comment="wz-wan2" active=yes]]>0) do={ :set w "2" } }; :set d ($d . "\\nwan=" . $w) } } on-error={};' +
       // heure synchronisée ? date de la dernière sauvegarde automatique ?
       ' :do { :set d ($d . "\\nntp=" . [:tostr [/system ntp client get status]]) } on-error={};' +
       ' :do { :local f [/file find name="wz-auto.backup"]; :if ([:len $f]>0) do={ :local t ""; :do { :set t [:tostr [/file get $f last-modified]] } on-error={ :do { :set t [:tostr [/file get $f creation-time]] } on-error={} }; :set d ($d . "\\nbk=" . $t) } } on-error={};' +
@@ -806,7 +820,7 @@ app.get('/api/router/sync', async (req, res) => {
     // Il ne démarre jamais une synchro si une autre tourne déjà, ni deux veilles en même temps.
     const ws = watchOf(z);
     const pollUrl = `${PUBLIC_URL}/api/router/poll?zone=${z.id}&token=${z.router_token}`;
-    const wsrc = `:if (([:len [/system script job find where script="sync-tickets"]] = 0) && ([:len [/system script job find where script="wz-watch"]] <= 1)) do={ ` +
+    const wsrc = `:if (([:len [/system script job find where script="sync-tickets"]] = 0) && ([:len [/system script job find where script="wz-watch"]] <= 1) && ([:len [/ip route find where comment="wz-wan2" active=yes]] = 0)) do={ ` +
       `:do { :local r [/tool fetch url="${pollUrl}" mode=https check-certificate=yes output=user as-value]; ` +
       `:if (($r->"data") = "1") do={ /system script run sync-tickets } } on-error={} }`;
     const W = rscStr(wsrc);
@@ -932,6 +946,40 @@ async function devicesScript(zoneId) {
   return { cmds, hash };
 }
 
+// ---------------------------------------------------------------- SECOURS 4G (Starlink -> box 4G)
+// Chaque liaison est vérifiée par un « ping » vers une adresse internet qui ne passe QUE par elle
+// (Quad9 pour Starlink, OpenDNS pour la 4G) : si Starlink n'a plus internet (même si le câble est branché),
+// sa route tombe et la 4G prend le relais en 20 à 30 s ; retour automatique sur Starlink quand il revient.
+// La route d'origine de Starlink reste en dernier recours (distance 5) : jamais de routeur coupé du monde.
+const WAN2_PORTS = ['ether2', 'ether3', 'ether4', 'ether5'];
+const CHK1 = '9.9.9.9', CHK2 = '208.67.222.222';
+const dhcpHook = (ip, tag) => `:if ($bound=1) do={ /ip route remove [find comment="${tag}"]; /ip route add dst-address=${ip}/32 gateway=$"gateway-address" scope=10 comment="${tag}" } else={ /ip route remove [find comment="${tag}"] }`;
+function wanScript(z) {
+  const p = WAN2_PORTS.includes(z.wan2_port) ? z.wan2_port : null;
+  // ports ethernet sortis du bridge pour un ancien secours : on les remet dans le réseau des clients
+  const rebridge = (keep) => `:foreach i in=[/interface ethernet find] do={ :local n [/interface ethernet get $i name]; ` +
+    `:if (($n != "ether1") && ($n != "${keep}") && ([:len [/interface bridge port find interface=$n]]=0) && ([:len [/interface list member find interface=$n]]=0)) do={ /interface bridge port add bridge=HOTSPOT interface=$n } }`;
+  const cmds = [
+    '/interface list member remove [find comment="wz-wan"]',
+    '/ip route remove [find comment~"^wz-(wan|chk)"]',
+    '/ip dhcp-client remove [find comment="wz-4g"]',
+  ];
+  if (!p) {
+    cmds.push('/ip dhcp-client set [find interface=ether1] default-route-distance=1 script=""', rebridge(''));
+  } else {
+    cmds.push(rebridge(p),
+      `/interface bridge port remove [find interface=${p}]`,
+      `/interface list member add list=WAN interface=${p} comment="wz-wan"`,
+      `/ip dhcp-client set [find interface=ether1] default-route-distance=5 script="${rscStr(dhcpHook(CHK1, 'wz-chk1'))}"`,
+      `/ip dhcp-client add interface=${p} use-peer-dns=no add-default-route=yes default-route-distance=6 comment="wz-4g" script="${rscStr(dhcpHook(CHK2, 'wz-chk2'))}"`,
+      `:do { :local g [/ip dhcp-client get [find interface=ether1] gateway]; :if ([:len $g]>0) do={ /ip route add dst-address=${CHK1}/32 gateway=$g scope=10 comment="wz-chk1" } } on-error={}`,
+      `/ip route add dst-address=0.0.0.0/0 gateway=${CHK1} target-scope=11 check-gateway=ping distance=1 comment="wz-wan1"`,
+      `/ip route add dst-address=0.0.0.0/0 gateway=${CHK2} target-scope=11 check-gateway=ping distance=2 comment="wz-wan2"`);
+  }
+  const hash = crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16);
+  return { cmds, hash, port: p };
+}
+
 // Le routeur confirme l'exécution d'une commande à distance
 // Veille rapide : réponse minuscule ("1" = lance une synchro maintenant, "0" = rien de nouveau)
 app.get('/api/router/poll', async (req, res) => {
@@ -977,6 +1025,8 @@ app.get('/api/router/cfg-ack', async (req, res) => {
     await db.query('update zones set leases_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'branches' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set branches_hash=$2 where id=$1', [z.id, req.query.h]);
+  if (req.query.k === 'wan' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set wan_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'devices' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set devices_hash=$2 where id=$1', [z.id, req.query.h]);
   res.type('text/plain').send('# ok\n');
@@ -1073,8 +1123,12 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
-    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at) where zone_id=$1',
-      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null]);
+    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at), wan=$7 where zone_id=$1',
+      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
+       ['0', '1', '2'].includes(kv.wan) ? kv.wan : null]);
+    // Bascule Starlink <-> 4G : le gérant est prévenu
+    if (kv.wan === '2') await raise(z, 'failover', 'warn', 'Starlink n\'a plus internet : la zone fonctionne sur la 4G de secours (données mobiles).').catch(() => {});
+    if (kv.wan === '1') await clear(z, 'failover', 'Starlink est revenu : la zone repasse sur Starlink.').catch(() => {});
     // Force brute : un appareil qui enchaîne les codes faux est bloqué 30 minutes, le gérant est prévenu
     for (const fl of fails) {
       if (!MAC_RE.test(fl.mac) || /^T-/i.test(fl.user || '')) continue;   // essais gratuits : pas des codes devinés
@@ -1430,7 +1484,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, rs.wan,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -1459,6 +1513,11 @@ function zoneFields(body, partial) {
     const n = Number(b.sync_interval_s);
     if (!SYNC_INTERVALS.includes(n)) throw new Error('Fréquence de synchro : 30 s, 1 min, 2 min ou 5 min');
     out.sync_interval_s = n;
+  }
+  if (b.wan2_port !== undefined) {
+    const p = b.wan2_port || null;
+    if (p !== null && !WAN2_PORTS.includes(p)) throw new Error('Secours 4G : port ether2 à ether5, ou désactivé');
+    out.wan2_port = p;
   }
   if (b.trial_min !== undefined) {
     const n = Number(b.trial_min);

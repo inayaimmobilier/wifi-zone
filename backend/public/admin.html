@@ -485,6 +485,11 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Débit total ↑ envoi (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
           <label>Fréquence de synchro du routeur<select id="fSync"><option value="30">Toutes les 30 secondes (recommandé)</option>
             <option value="60">Toutes les minutes</option><option value="120">Toutes les 2 minutes</option><option value="300">Toutes les 5 minutes</option></select></label>
+          <label>Secours 4G (box 4G branchée en câble)<select id="fWan2"><option value="">Pas de secours</option>
+            <option value="ether2">Box 4G sur ether2</option><option value="ether3">Box 4G sur ether3</option>
+            <option value="ether4">Box 4G sur ether4</option><option value="ether5">Box 4G sur ether5</option></select>
+            <span class="muted" style="font-size:12px;font-weight:400">Si Starlink n'a plus internet, la zone passe toute seule sur la 4G (20 à 30 s), puis revient sur Starlink.
+            ⚠️ Le port choisi sort du réseau des clients : n'y branche plus de point d'accès ni le PC.</span></label>
           <label>Essai gratuit (par téléphone et par jour)<select id="fTrial"><option value="0">Désactivé</option>
             <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select>
             <span class="muted" style="font-size:12px;font-weight:400">Un bouton « 🎁 Essai gratuit » apparaît sur le portail : le client surfe sans code, une fois par jour, puis doit acheter.</span></label>
@@ -1511,6 +1516,7 @@ function fillForm(z) {
   $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
   $('fSync').value = String(z.sync_interval_s || 30);
   $('fWatch').value = String(z.watch_s ?? 5);
+  $('fWan2').value = z.wan2_port || '';
   $('fTrial').value = String(z.trial_min || 0); $('fTrialRate').value = z.trial_rate_k ? z.trial_rate_k / 1000 : 1;
 }
 function renderSettings() {
@@ -1525,6 +1531,7 @@ function renderSettings() {
     ['Dernière synchro', z.last_sync_at ? dt(z.last_sync_at) : '—'],
     ['Modèle', s?.board || '—'], ['N° de série', s?.serial || '—'], ['Nom (identity)', s?.identity || '—'],
     ['RouterOS', s?.version || '—'], ['Codes sur le routeur', s?.users ?? '—'],
+    ['Internet', !z.wan2_port ? '🛰️ Starlink (pas de secours 4G)' : z.wan === '1' ? '🛰️ Starlink · secours 4G prêt sur ' + z.wan2_port : z.wan === '2' ? '📶 4G DE SECOURS (Starlink coupé)' : z.wan === '0' ? '🔴 aucune liaison ne répond' : '⏳ secours 4G en cours de mise en place'],
   ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
 }
 // ---------- commandes à distance
@@ -1579,7 +1586,7 @@ $('setForm').onsubmit = async (e) => {
   const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
   const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
                  total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10), watch_s: parseInt($('fWatch').value, 10),
-                 trial_min: parseInt($('fTrial').value, 10), trial_rate_k: Math.round(parseFloat($('fTrialRate').value || '1') * 1000) };
+                 trial_min: parseInt($('fTrial').value, 10), wan2_port: $('fWan2').value || null, trial_rate_k: Math.round(parseFloat($('fTrialRate').value || '1') * 1000) };
   try {
     if (body.total_down_k && body.total_up_k && body.total_up_k > body.total_down_k &&
         !confirm('Le débit d\'envoi (↑) est plus grand que le téléchargement (↓). C\'est presque toujours l\'inverse. Enregistrer quand même ?')) throw new Error('Rien n\'a été enregistré.');
