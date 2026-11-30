@@ -70,8 +70,16 @@
   .spin { width:18px; height:18px; border:3px solid rgba(255,255,255,.4); border-top-color:#fff; border-radius:50%;
           animation:rot .8s linear infinite; display:none; }
   .busy .spin { display:block; } @keyframes rot { to { transform:rotate(360deg) } }
-  .err { background:var(--bad-bg); color:var(--bad); padding:12px 14px; border-radius:12px; margin-bottom:12px; font-size:14px;
-         font-weight:600; display:flex; gap:8px; }
+  .err { background:var(--bad-bg); color:var(--bad); padding:14px; border-radius:14px; margin-bottom:12px; font-size:15px;
+         font-weight:700; border:1px solid rgba(255,255,255,.08); }
+  .err-head { display:flex; gap:10px; align-items:flex-start; line-height:1.35; }
+  .err-head .ico { flex:none; font-size:20px; line-height:1; }
+  .err-hint { color:var(--ink); opacity:.85; font-size:13.5px; font-weight:500; line-height:1.45; margin:8px 0 0 30px; }
+  .err .btn-go { width:100%; margin:12px 0 0; }
+  .err-wait { display:none; align-items:center; gap:8px; margin-top:10px; padding:10px 12px; border-radius:10px;
+              background:rgba(255,255,255,.06); color:var(--ink); font-size:13.5px; font-weight:600; }
+  .err-wait.on { display:flex; }
+  .err-raw { font-size:11px; font-weight:400; opacity:.55; margin-top:10px; word-break:break-word; }
 
   .offers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   .cats { display:flex; gap:6px; overflow-x:auto; margin:0 0 12px; padding-bottom:2px; }
@@ -155,7 +163,7 @@
 
     <!-- SE CONNECTER -->
     <section id="p-code" class="pane on">
-      $(if error)<div class="err" id="err" data-raw="$(error)">⚠️ <span id="errtxt">$(error)</span></div>$(endif)
+      $(if error)<div class="err" id="err" data-raw="$(error)"><div class="err-head"><span class="ico">⚠️</span><span id="errtxt">$(error)</span></div></div>$(endif)
       <p class="hint">Tape le code reçu après ton paiement ou sur ton ticket papier.</p>
       <form name="login" action="$(link-login-only)" method="post" onsubmit="return seConnecter()">
         <input type="hidden" name="dst" value="$(link-orig)">
@@ -284,28 +292,32 @@ try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('a
   else if (raw.indexOf('disabled') >= 0) msg = "Ce compte est suspendu. Appelle le service client.";
   else if (raw.indexOf('session') >= 0) msg = acc ? "Ton compte est déjà connecté sur un autre appareil." : "Ce code est déjà utilisé sur un autre appareil.";
   else if (raw.indexOf('radius') >= 0 || raw.indexOf('timeout') >= 0) msg = "Le réseau est occupé, réessaie dans un instant.";
-  if (msg) {
-    byId('errtxt').textContent = msg;
-    // message exact du routeur, en petit : utile au service client pour comprendre le problème
-    var d = document.createElement('div');
-    d.style.cssText = 'font-size:11px;font-weight:400;opacity:.7;margin-top:4px';
-    d.textContent = 'Routeur : ' + e.getAttribute('data-raw');
-    e.appendChild(d);
-  }
+  if (msg) byId('errtxt').textContent = msg;
   if (!acc) { var c = byId('code'); c.className += ' shake'; }
   // Code / compte déjà connecté sur un autre appareil (changement de point d'accès, de téléphone…) :
   // on propose de le reprendre ICI. L'ancienne session est coupée par le routeur, puis on se reconnecte tout seul.
   if (raw.indexOf('session') >= 0 && SITE && ZONE) {
+    var hint = document.createElement('div');
+    hint.className = 'err-hint';
+    hint.textContent = 'Tu as changé de Wi-Fi ou d\'appareil ? Touche le bouton : l\'autre appareil sera déconnecté et tu seras reconnecté ici automatiquement.';
+    e.appendChild(hint);
     var bx = document.createElement('div');
-    bx.style.cssText = 'margin-top:10px';
-    bx.innerHTML = '<button type="button" class="btn btn-go" id="take-btn" style="margin:0">📲 Utiliser ' + (acc ? 'mon compte' : 'mon code') + ' sur cet appareil</button>' +
-      '<div id="take-msg" style="font-size:13px;font-weight:600;margin-top:8px;opacity:.9"></div>';
+    bx.innerHTML = '<button type="button" class="btn btn-go" id="take-btn">📲 Utiliser ' + (acc ? 'mon compte' : 'mon code') + ' sur cet appareil</button>' +
+      '<div class="err-wait" id="take-msg"></div>';
     e.appendChild(bx);
     byId('take-btn').onclick = function () { reprendre(acc); };
+  }
+  if (msg) {
+    // message exact du routeur, en petit et en dernier : utile au service client pour comprendre le problème
+    var d = document.createElement('div');
+    d.className = 'err-raw';
+    d.textContent = 'Détail technique : ' + e.getAttribute('data-raw');
+    e.appendChild(d);
   }
 })();
 function reprendre(acc) {
   var msg = byId('take-msg'), btn = byId('take-btn');
+  msg.className = 'err-wait on';
   var body = acc ? { zone: ZONE, login: byId('acc-user').value.trim().toLowerCase(), password: byId('acc-pass').value }
                  : { zone: ZONE, code: codeEl.value.trim().toUpperCase() };
   if (acc && !body.password) { msg.textContent = 'Entre ton mot de passe ci-dessous, puis touche à nouveau le bouton.'; byId('acc-pass').focus(); return; }
