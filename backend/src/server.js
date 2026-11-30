@@ -128,6 +128,9 @@ const migrated = (async () => {
        created_at timestamptz not null default now())`,
     // Droits de chaque revendeur (réglés par le gérant) ; comptes clients créés par un revendeur
     "alter table resellers add column if not exists perms jsonb not null default '{}'::jsonb",
+    // Détaillant (niveau 2) rattaché à son grossiste (niveau 1) ; part du grossiste sur chaque vente de ses détaillants
+    'alter table resellers add column if not exists parent_id integer references resellers(id) on delete set null',
+    'alter table payments add column if not exists parent_commission integer not null default 0',
     'alter table accounts add column if not exists reseller_id integer',
     'create index if not exists reseller_moves_r on reseller_moves(reseller_id, created_at desc)',
     `create table if not exists reseller_sessions (
@@ -1283,7 +1286,7 @@ async function buildReport(zoneId) {
   const [[z], [tot], chans, [best], [peak], stock, [st], [alerts], lowRs] = await Promise.all([
     one('select name, locality, last_sync_at from zones where id=$1'),
     one(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross,
-           coalesce(sum(amount - commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end),0)::int as net
+           coalesce(sum(amount - commission - parent_commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end),0)::int as net
            from payments where ${day}`),
     one(`select case when reseller_id is not null then 'revendeur' when account_id is not null then 'compte' when method='PAPIER' then 'papier'
                  when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as ch, count(*)::int as n, sum(amount)::int as gross
@@ -1365,12 +1368,12 @@ app.post('/api/reseller/login', rateLimit({ windowMs: 15 * 60_000, max: 20 }), a
 });
 
 // ---- Droits d'un revendeur. Par défaut : vendre, recharger, voir ses statistiques et ses codes.
-const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true,
+const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false,
   pricings: null, daily_limit: 0, overdraft: 0 };
 const rsPerms = (r) => ({ ...RS_DEFAULT, ...(r?.perms || {}) });
 function cleanPerms(p) {
   const o = {};
-  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
+  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
   if (p.pricings !== undefined) {
     if (p.pricings === null) o.pricings = null;
     else if (Array.isArray(p.pricings) && p.pricings.every((x) => Number.isInteger(Number(x)))) o.pricings = [...new Set(p.pricings.map(Number))].slice(0, 50);
@@ -1383,6 +1386,13 @@ function cleanPerms(p) {
   }
   return o;
 }
+// Droits réels d'un détaillant : les siens, plafonnés par ceux de son grossiste (jamais de détaillants à lui)
+function capPerms(child, parent) {
+  const c = rsPerms(child), p = rsPerms(parent), o = { ...c, subs: false };
+  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones']) o[k] = c[k] && p[k];
+  if (p.pricings) o.pricings = (c.pricings || p.pricings).filter((x) => p.pricings.includes(x));
+  return o;
+}
 const maskPhone = (p) => (p ? String(p).replace(/^(\d*?)(\d{2})\d{4}(\d{2})$/, '$1$2••••$3') : p);
 
 async function reseller(req, res, next) {
@@ -1393,6 +1403,11 @@ async function reseller(req, res, next) {
      where s.token_hash=$1 and s.expires_at > now()`, [sha(tok)]).catch(() => ({ rows: [] })) : { rows: [] };
   if (!r) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
   if (!r.active) return res.status(403).json({ error: 'Compte revendeur suspendu : contacte le gérant' });
+  if (r.parent_id) {
+    const { rows: [p] } = await db.query('select id, name, active, perms, commission_pct from resellers where id=$1', [r.parent_id]);
+    if (p && !p.active) return res.status(403).json({ error: 'Ton grossiste est suspendu : contacte-le.' });
+    if (p) { r.parent = p; r.perms = capPerms(r, p); }
+  }
   req.rs = r;
   db.query('update resellers set last_seen_at=now() where id=$1', [r.id]).catch(() => {});
   next();
@@ -1416,7 +1431,7 @@ app.get('/api/reseller/me', async (req, res) => {
   const perms = rsPerms(r);
   const allowed = (o) => !perms.pricings || perms.pricings.includes(o.id);
   res.json({ name: r.name, zone: r.zone_name, locality: r.locality, dial: r.dial_code, balance: r.balance, commission_pct: Number(r.commission_pct),
-    perms, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
+    level: r.parent_id ? 2 : 1, parent: r.parent?.name || null, perms, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
     recent: recent.map((h) => ({ ...h, phone: perms.phones ? h.phone : maskPhone(h.phone) })) });
 });
 
@@ -1425,9 +1440,14 @@ async function resellerSale(r, pricingId, { phone, accountLogin }) {
   const c = await db.connect();
   try {
     await c.query('begin');
-    const { rows: [me] } = await c.query('select balance, commission_pct, active, perms from resellers where id=$1 for update', [r.id]);
+    const { rows: [me] } = await c.query('select balance, commission_pct, active, perms, parent_id from resellers where id=$1 for update', [r.id]);
     if (!me?.active) throw new Error('Compte revendeur suspendu');
-    const perms = rsPerms(me);
+    let parent = null;
+    if (me.parent_id) {
+      ({ rows: [parent] } = await c.query('select id, name, active, perms, commission_pct from resellers where id=$1 for update', [me.parent_id]));
+      if (parent && !parent.active) throw new Error('Ton grossiste est suspendu : contacte-le.');
+    }
+    const perms = parent ? capPerms(me, parent) : rsPerms(me);
     if (accountLogin ? !perms.recharge : !perms.sell) throw new Error(accountLogin ? "Le gérant ne t'autorise pas à recharger des comptes." : "Le gérant ne t'autorise pas à vendre des codes.");
     const { rows: [p] } = await c.query('select * from pricings where id=$1 and zone_id=$2 and active', [pricingId, r.zone_id]);
     if (!p) throw new Error('Forfait inconnu');
@@ -1446,10 +1466,12 @@ async function resellerSale(r, pricingId, { phone, accountLogin }) {
       ({ rows: [account] } = await c.query('select id, login from accounts where zone_id=$1 and login=$2', [r.zone_id, String(accountLogin).trim().toLowerCase()]));
       if (!account) throw new Error('Compte client introuvable dans ta zone');
     }
+    // Part du grossiste : différence entre sa commission et celle de son détaillant (créditée sur son solde)
+    const parentShare = parent ? Math.max(0, cost - costOf(p.price, parent.commission_pct)) : 0;
     const { rows: [pay] } = await c.query(
-      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,reseller_id,commission,account_id)
-       values($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-      [r.zone_id, p.id, (account ? 'Recharge ' : '') + p.label, p.price, tel, r.id, commission, account?.id || null]);
+      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,reseller_id,commission,account_id,parent_commission)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+      [r.zone_id, p.id, (account ? 'Recharge ' : '') + p.label, p.price, tel, r.id, commission, account?.id || null, parentShare]);
     let code = null;
     if (account) await creditPayment(pay.id, 'REVENDEUR', c);
     else {
@@ -1459,6 +1481,11 @@ async function resellerSale(r, pricingId, { phone, accountLogin }) {
     const { rows: [b] } = await c.query('update resellers set balance=balance-$2 where id=$1 returning balance', [r.id, cost]);
     await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note) values($1,$2,$3,$4,$5,$6)`,
       [r.id, account ? 'recharge' : 'vente', -cost, b.balance, pay.id, (account ? account.login + ' · ' : '') + p.label]);
+    if (parentShare > 0) {
+      const { rows: [pb] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [parent.id, parentShare]);
+      await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note) values($1,'commission',$2,$3,$4,$5)`,
+        [parent.id, parentShare, pb.balance, pay.id, `vente de ${r.name} · ${p.label}`]);
+    }
     await c.query('commit');
     return { code, account: account?.login || null, label: p.label, price: p.price, cost, commission, balance: b.balance };
   } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
@@ -1537,6 +1564,91 @@ app.post('/api/reseller/accounts', needPerm('create_accounts'), async (req, res)
     wake(r.zone_id);
     res.json({ login, password });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ====== Grossiste : ses détaillants (création, solde, droits, suspension)
+const subOf = async (req, res) => {
+  const { rows: [x] } = await db.query('select * from resellers where id=$1 and parent_id=$2', [req.params.id, req.rs.id]).catch(() => ({ rows: [] }));
+  if (!x) res.status(404).json({ error: 'Détaillant introuvable' });
+  return x;
+};
+const SUB_KEYS = ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones'];
+function subPerms(body, parentPerms) {   // ce que le grossiste donne : jamais plus que ce qu'il a lui-même
+  const o = cleanPerms(Object.fromEntries(Object.entries(body || {}).filter(([k]) => [...SUB_KEYS, 'pricings', 'daily_limit'].includes(k))));
+  for (const k of SUB_KEYS) if (o[k] && !parentPerms[k]) o[k] = false;
+  if (o.pricings && parentPerms.pricings) o.pricings = o.pricings.filter((x) => parentPerms.pricings.includes(x));
+  o.subs = false; o.overdraft = 0;
+  return o;
+}
+app.get('/api/reseller/subs', needPerm('subs'), async (req, res) => {
+  const { rows } = await db.query(`
+    select r.id, r.name, r.phone, r.login, r.commission_pct::float8 as commission_pct, r.balance, r.active, r.last_seen_at, r.perms,
+      coalesce((select sum(amount) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at::date=now()::date),0)::int as today,
+      coalesce((select sum(amount) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at > now()-interval '30 days'),0)::int as month,
+      coalesce((select sum(parent_commission) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at > now()-interval '30 days'),0)::int as my_share
+      from resellers r where r.parent_id=$1 order by r.active desc, r.name`, [req.rs.id]);
+  res.json({ my_pct: Number(req.rs.commission_pct), rows: rows.map((x) => ({ ...x, perms: rsPerms(x) })) });
+});
+app.post('/api/reseller/subs', needPerm('subs'), async (req, res) => {
+  try {
+    const r = req.rs, b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (name.length < 2) throw new Error('Nom : 2 caractères minimum');
+    const phone = String(b.phone || '').replace(/\D/g, '') ? normalizePhone(b.phone, r.dial_code) : null;
+    if (phone === null && String(b.phone || '').replace(/\D/g, '')) throw new Error('Numéro invalide');
+    const login = String(b.login || '').trim().toLowerCase() || (phone ? 'r' + phone.slice(r.dial_code.length) : '');
+    if (!LOGIN_RE.test(login)) throw new Error('Identifiant : 3 à 20 caractères (minuscules, chiffres, . _ -)');
+    const c = pct(b.commission ?? 0);
+    if (c > Number(r.commission_pct)) throw new Error(`Sa commission ne peut pas dépasser la tienne (${Number(r.commission_pct)} %).`);
+    const password = newPass();
+    const perms = subPerms({ sell: true, recharge: true, stats: true, codes: true, phones: true, ...(b.perms || {}) }, rsPerms(r));
+    const { rows: [x] } = await db.query(
+      `insert into resellers(zone_id,name,phone,login,pass_hash,commission_pct,parent_id,perms) values($1,$2,$3,$4,$5,$6,$7,$8)
+       on conflict (login) do nothing returning id`, [r.zone_id, name, phone, login, hashPw(password), c, r.id, JSON.stringify(perms)]);
+    if (!x) throw new Error('Cet identifiant est déjà utilisé');
+    res.json({ id: x.id, login, password });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/reseller/subs/:id', needPerm('subs'), async (req, res) => {
+  try {
+    const x = await subOf(req, res); if (!x) return;
+    const b = req.body || {}, set = {};
+    let password;
+    if (b.active !== undefined) set.active = Boolean(b.active);
+    if (b.commission !== undefined) {
+      set.commission_pct = pct(b.commission);
+      if (set.commission_pct > Number(req.rs.commission_pct)) throw new Error(`Sa commission ne peut pas dépasser la tienne (${Number(req.rs.commission_pct)} %).`);
+    }
+    if (b.perms !== undefined) set.perms = JSON.stringify({ ...rsPerms(x), ...subPerms(b.perms, rsPerms(req.rs)) });
+    if (b.new_password) { password = newPass(); set.pass_hash = hashPw(password); }
+    const keys = Object.keys(set);
+    if (keys.length) await db.query(`update resellers set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [x.id, ...keys.map((k) => set[k])]);
+    if (set.active === false || password) await db.query('delete from reseller_sessions where reseller_id=$1', [x.id]);
+    res.json({ ok: true, password });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Transfert de solde grossiste -> détaillant (négatif : il reprend du solde)
+app.post('/api/reseller/subs/:id/credit', needPerm('subs'), async (req, res) => {
+  const amount = Math.round(Number(req.body?.amount));
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) return res.status(400).json({ error: 'Montant invalide' });
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [me] } = await c.query('select id, balance, name from resellers where id=$1 for update', [req.rs.id]);
+    const { rows: [x] } = await c.query('select id, balance, name from resellers where id=$1 and parent_id=$2 for update', [req.params.id, req.rs.id]);
+    if (!x) throw new Error('Détaillant introuvable');
+    if (amount > 0 && me.balance < amount) throw new Error(`Ton solde (${me.balance} F) ne suffit pas pour transférer ${amount} F.`);
+    if (amount < 0 && x.balance < -amount) throw new Error(`Son solde n'est que de ${x.balance} F.`);
+    const { rows: [a] } = await c.query('update resellers set balance=balance-$2 where id=$1 returning balance', [me.id, amount]);
+    const { rows: [bb] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [x.id, amount]);
+    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
+      [me.id, amount > 0 ? 'transfert' : 'reprise', -amount, a.balance, (amount > 0 ? 'vers ' : 'repris à ') + x.name]);
+    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
+      [x.id, amount > 0 ? 'credit' : 'retrait', amount, bb.balance, (amount > 0 ? 'de ' : 'repris par ') + me.name]);
+    await c.query('commit');
+    res.json({ balance: a.balance, sub_balance: bb.balance });
+  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
+  finally { c.release(); }
 });
 
 app.post('/api/reseller/logout', async (req, res) => {
@@ -1720,11 +1832,11 @@ app.get('/api/admin/stats', async (req, res) => {
            coalesce(sum(amount) filter (where completed_at > now()-interval '7 days'),0)::int as week_gross,
            coalesce(sum(amount) filter (where completed_at > now()-interval '30 days'),0)::int as month_gross,
            count(*) filter (where completed_at > now()-interval '30 days')::int as month_tickets,
-           coalesce(sum(amount - ${fee('amount')} - commission) filter (where completed_at > now()-interval '30 days'),0)::int as month_net,
+           coalesce(sum(amount - ${fee('amount')} - commission - parent_commission) filter (where completed_at > now()-interval '30 days'),0)::int as month_net,
            coalesce(sum(amount),0)::int as all_gross
          from payments where ${ok}`),
       q(`select to_char(d,'YYYY-MM-DD') as day, coalesce(sum(p.amount),0)::int as gross,
-                coalesce(sum(p.amount - ${fee('p.amount', 'p.method')} - p.commission),0)::int as net, count(p.id)::int as tickets
+                coalesce(sum(p.amount - ${fee('p.amount', 'p.method')} - p.commission - p.parent_commission),0)::int as net, count(p.id)::int as tickets
            from generate_series(now()::date - ($2::int - 1), now()::date, interval '1 day') d
            left join payments p on p.zone_id=$1 and p.status='success' and p.completed_at::date = d::date
           group by d order by d`, [zone, days]),
@@ -2215,11 +2327,14 @@ const pct = (v) => { const n = Number(String(v).replace(',', '.')); if (!Number.
 app.get('/api/admin/resellers', async (req, res) => {
   const { rows } = await db.query(`
     select r.id, r.name, r.phone, r.login, r.commission_pct::float8 as commission_pct, r.balance, r.active, r.last_seen_at, r.created_at, r.perms,
+      r.parent_id, (select name from resellers x where x.id=r.parent_id) as parent_name,
+      (select count(*) from resellers x where x.parent_id=r.id)::int as subs_count,
+      coalesce((select sum(parent_commission) from payments y join resellers d on d.id=y.reseller_id where d.parent_id=r.id and y.status='success' and y.completed_at > now()-interval '30 days'),0)::int as month_share,
       coalesce((select sum(amount) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at::date=now()::date),0)::int as today,
       coalesce((select sum(amount) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at > now()-interval '30 days'),0)::int as month,
       coalesce((select sum(commission) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at > now()-interval '30 days'),0)::int as month_commission,
       (select count(*) from payments y where y.reseller_id=r.id and y.status='success' and y.completed_at > now()-interval '30 days')::int as month_sales
-      from resellers r where r.zone_id=$1 order by r.active desc, r.name`, [req.query.zone]).catch(() => ({ rows: [] }));
+      from resellers r where r.zone_id=$1 order by coalesce(r.parent_id, r.id), r.parent_id nulls first, r.name`, [req.query.zone]).catch(() => ({ rows: [] }));
   res.json(rows.map((r) => ({ ...r, perms: rsPerms(r) })));
 });
 
@@ -2237,8 +2352,9 @@ app.post('/api/admin/resellers', async (req, res) => {
     const password = String(b.password || '').trim() || newPass();
     if (password.length < 6) throw new Error('Mot de passe : 6 caractères minimum');
     const { rows: [r] } = await db.query(
-      `insert into resellers(zone_id,name,phone,login,pass_hash,commission_pct) values($1,$2,$3,$4,$5,$6)
-       on conflict (login) do nothing returning id`, [z.id, name, phone, login, hashPw(password), pct(b.commission ?? 10)]);
+      `insert into resellers(zone_id,name,phone,login,pass_hash,commission_pct,perms) values($1,$2,$3,$4,$5,$6,$7)
+       on conflict (login) do nothing returning id`, [z.id, name, phone, login, hashPw(password), pct(b.commission ?? 10),
+       JSON.stringify(b.grossiste ? { subs: true, create_accounts: true, suspend: true } : {})]);
     if (!r) throw new Error('Cet identifiant est déjà utilisé');
     res.json({ id: r.id, login, password });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -2252,7 +2368,11 @@ app.patch('/api/admin/resellers/:id', async (req, res) => {
     if (b.name !== undefined) { set.name = String(b.name).trim().slice(0, 60); if (set.name.length < 2) throw new Error('Nom trop court'); }
     if (b.commission !== undefined) set.commission_pct = pct(b.commission);
     if (b.active !== undefined) set.active = Boolean(b.active);
-    if (b.perms !== undefined) set.perms = JSON.stringify({ ...rsPerms(r), ...cleanPerms(b.perms || {}) });
+    if (b.perms !== undefined) {
+      const np = { ...rsPerms(r), ...cleanPerms(b.perms || {}) };
+      if (r.parent_id) np.subs = false;   // un détaillant ne peut pas avoir ses propres détaillants
+      set.perms = JSON.stringify(np);
+    }
     if (b.password !== undefined) { password = String(b.password).trim() || newPass(); if (password.length < 6) throw new Error('Mot de passe : 6 caractères minimum'); set.pass_hash = hashPw(password); }
     const keys = Object.keys(set);
     if (keys.length) await db.query(`update resellers set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [r.id, ...keys.map((k) => set[k])]);
@@ -2517,8 +2637,8 @@ app.get('/api/admin/export.csv', async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
   const { rows } = await db.query(`
     select to_char(completed_at,'YYYY-MM-DD HH24:MI') as date, pricing_label, amount, method, phone,
-           (case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end + commission)::int as commission,
-           (amount - commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end)::int as net
+           (case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end + commission + parent_commission)::int as commission,
+           (amount - commission - parent_commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end)::int as net
       from payments where zone_id=$1 and status='success' and completed_at > now() - ($2::int * interval '1 day')
      order by completed_at`, [req.query.zone, days]).catch(() => ({ rows: [] }));
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;

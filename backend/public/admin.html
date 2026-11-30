@@ -249,13 +249,18 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Téléphone<input id="rsPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
           <label>Identifiant<input id="rsLogin" maxlength="20" autocapitalize="none" placeholder="Vide = r + son numéro"></label>
           <label>Mot de passe<input id="rsPass" maxlength="40" autocapitalize="none" placeholder="Vide = 6 chiffres au hasard"></label>
+          <label>Niveau<select id="rsLevel"><option value="1">🏬 Grossiste (niveau 1) — crée et gère ses propres détaillants</option>
+            <option value="0" selected>🏪 Revendeur direct — vend lui-même, sans détaillants</option></select></label>
           <label>Commission (%)<input id="rsCom" type="number" min="0" max="50" step="0.5" value="10"></label>
           <div class="formact"><button id="rsGo">Créer le revendeur</button></div>
         </form>
         <div id="rsRes" hidden style="margin-top:14px;padding:14px;border-radius:12px;background:var(--okbg)"></div>
         <p class="note">Le revendeur se connecte sur <b>/revendeur.html</b> avec son téléphone. Il ne voit que cette zone.
           Il te paie d'avance : tu crédites son <b>solde</b>. À chaque vente, le prix moins sa commission est retiré de son solde ;
-          il encaisse le prix complet auprès du client et garde la différence.</p>
+          il encaisse le prix complet auprès du client et garde la différence.<br>
+          <b>Grossiste :</b> il crée ses propres détaillants (niveau 2), leur fixe une commission plus petite que la sienne et leur transfère
+          du solde. Sur chaque vente d'un détaillant, la différence de commission est créditée au grossiste (ex. grossiste 20 %, détaillant 10 % :
+          sur 1 000 F, le détaillant gagne 100 F et le grossiste 100 F). Un détaillant n'a jamais plus de droits que son grossiste.</p>
       </div>
       <div class="card"><div class="scroll"><table id="rsTbl"></table></div></div>
       <div class="card" id="rsPerm" hidden><h3 id="rsPermT">🔐 Droits du revendeur</h3>
@@ -1242,7 +1247,9 @@ async function loadResellers() {
   if (zid !== ZID) return;
   RS = rows;
   $('rsTbl').innerHTML = rows.length ? `<tr><th>Revendeur</th><th>Identifiant</th><th class="n">Solde</th><th class="n">Commission</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th><th class="n">Sa commission (30 j)</th><th>Dernière activité</th><th>Créditer</th><th></th></tr>` +
-    rows.map((r) => `<tr><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
+    rows.map((r) => `<tr${r.parent_id ? ' style="background:var(--bg)"' : ''}><td>${r.parent_id ? '<span class="muted">↳ </span>' : ''}<b>${esc(r.name)}</b>
+      <div style="font-size:12px;font-weight:700">${r.parent_id ? '🧑 Détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `🏬 Grossiste · ${r.subs_count} détaillant(s)${r.month_share ? ' · sa part 30 j : ' + F(r.month_share) : ''}` : ''}</div>
+      <div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
       <td><span class="code" style="font-size:14px">${esc(r.login)}</span><div class="muted" style="font-size:12px">${levelName(r.perms)}</div></td>
       <td class="n"><b style="color:var(--${r.balance < 1000 ? 'bad' : 'txt'})">${F(r.balance)}</b></td>
       <td class="n"><input type="number" min="0" max="50" step="0.5" value="${r.commission_pct}" data-rcom="${r.id}" style="width:64px;text-align:right"> %</td>
@@ -1260,7 +1267,7 @@ $('rsForm').onsubmit = async (e) => {
   const z = ZONES.find((x) => x.id === ZID);
   try {
     const r = await api('/resellers', { method:'POST', body: JSON.stringify({ zoneId: ZID, name: $('rsName').value, phone: $('rsPhone').value,
-      login: $('rsLogin').value, password: $('rsPass').value, commission: $('rsCom').value }) });
+      login: $('rsLogin').value, password: $('rsPass').value, commission: $('rsCom').value, grossiste: $('rsLevel').value === '1' }) });
     const link = location.origin + '/revendeur.html';
     const msg = `Ton espace revendeur Wi-Fi ${z?.name || ''} : ${link} — identifiant ${r.login}, mot de passe ${r.password}`;
     const tel = $('rsPhone').value.replace(/\D/g, ''), dial = z?.dial_code || '225', intl = tel ? (tel.startsWith(dial) ? tel : dial + tel) : '';
@@ -1317,7 +1324,7 @@ $('rsTbl').addEventListener('click', async (e) => {
 });
 
 // ---------- droits des revendeurs
-const PERM_LABELS = { sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes clients', create_accounts: '➕ Créer des comptes clients',
+const PERM_LABELS = { subs: '🏬 Créer et gérer ses détaillants (grossiste)', sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes clients', create_accounts: '➕ Créer des comptes clients',
   stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes vendus et leur état', suspend: '⛔ Suspendre / réactiver ses codes',
   phones: '📞 Voir les numéros des clients' };
 const LEVELS = {
@@ -1325,15 +1332,16 @@ const LEVELS = {
   revendeur: { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true },
   partenaire: { sell: true, recharge: true, create_accounts: true, stats: true, codes: true, suspend: true, phones: true },
 };
-function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
+function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
 function levelName(p) {
   if (!p) return '';
+  if (p.subs) return '🏬 Grossiste' + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '');
   const n = { vendeur: '🎟️ Vendeur simple', revendeur: '🏪 Revendeur', partenaire: '⭐ Partenaire', perso: '⚙️ Personnalisé' }[levelOf(p)];
   return n + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '') + (p.pricings ? ' · ' + p.pricings.length + ' forfait(s)' : '');
 }
 let PERM_RS = null;
 function drawBoxes(p) {
-  $('pBoxes').innerHTML = Object.entries(PERM_LABELS).map(([k, l]) =>
+  $('pBoxes').innerHTML = Object.entries(PERM_LABELS).filter(([k]) => !(k === 'subs' && PERM_RS?.parent_id)).map(([k, l]) =>
     `<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-perm="${k}" ${p[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
 }
 async function openPerms(r) {
@@ -1347,7 +1355,7 @@ async function openPerms(r) {
   $('pDaily').value = p.daily_limit || ''; $('pOver').value = p.overdraft || '';
   $('rsPerm').hidden = false; $('rsPerm').scrollIntoView({ behavior: 'smooth' });
 }
-$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; if (L) drawBoxes(L); };
+$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked; if (L) drawBoxes({ ...L, subs: g }); };
 $('pBoxes').addEventListener('change', () => {
   const p = {}; document.querySelectorAll('[data-perm]').forEach((c) => { p[c.dataset.perm] = c.checked; });
   $('pLevel').value = levelOf(p);

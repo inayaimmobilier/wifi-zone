@@ -77,7 +77,7 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
   </div>
   <div class="tabs" id="tabs"><button type="button" data-t="sell" data-p="sell">🎟️ Vendre</button><button type="button" data-t="rech" data-p="rech">👤 Comptes</button>
     <button type="button" data-t="codes" data-p="codes">🎫 Mes codes</button><button type="button" data-t="stats" data-p="stats">📊 Stats</button>
-    <button type="button" data-t="hist">📜 Solde</button></div>
+    <button type="button" data-t="subs" data-p="subs">🏬 Mes détaillants</button><button type="button" data-t="hist">📜 Solde</button></div>
 
   <div id="t-sell" class="card">
     <div class="offers" id="offers"></div>
@@ -107,6 +107,20 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
   <div id="t-codes" class="card" hidden>
     <div class="chips" id="cDays"><button type="button" data-d="1" class="ghost">Aujourd'hui</button><button type="button" data-d="7" class="ghost">7 jours</button><button type="button" data-d="30">30 jours</button></div>
     <div class="hist" id="codesList"></div>
+  </div>
+
+  <div id="t-subs" class="card" hidden>
+    <div class="muted" style="font-size:14px" id="subsInfo"></div>
+    <div id="subsList" style="margin-top:6px"></div>
+    <div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:8px">
+      <b>➕ Nouveau détaillant</b>
+      <label for="dn">Nom (boutique ou personne)</label><input id="dn" placeholder="Ex : Kiosque Adjamé">
+      <label for="dp">Téléphone</label><input id="dp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
+      <label for="dc">Sa commission (%)</label><input id="dc" type="number" min="0" step="0.5" value="10">
+      <label>Ce qu'il peut faire</label><div id="dPerms" style="display:grid;gap:6px"></div>
+      <button style="margin-top:12px" id="dGo">Créer le détaillant</button>
+      <div id="dRes"></div>
+    </div>
   </div>
 
   <div id="t-stats" class="card" hidden>
@@ -166,7 +180,9 @@ async function load() {
   if (keep) document.querySelector(`.offer[data-id="${keep}"]:not([disabled])`)?.click();
   $('rp').innerHTML = ME.offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)} (tu paies ${F(o.cost)})</option>`).join('');
   const P = ME.perms || {};
-  const show = { sell: P.sell, rech: P.recharge || P.create_accounts, codes: P.codes, stats: P.stats };
+  const show = { sell: P.sell, rech: P.recharge || P.create_accounts, codes: P.codes, stats: P.stats, subs: P.subs };
+  if (ME.level === 2 && ME.parent) $('zone').textContent += ' · détaillant de ' + ME.parent;
+  if (P.subs) $('zone').textContent += ' · 🏬 grossiste';
   document.querySelectorAll('#tabs [data-p]').forEach((b) => { b.hidden = !show[b.dataset.p]; });
   $('rechBox').hidden = !P.recharge; $('newAcc').hidden = !P.create_accounts;
   if (P.daily_limit) $('comm').textContent += ` · plafond du jour : ${F(ME.today.gross)} / ${F(P.daily_limit)}`;
@@ -181,7 +197,8 @@ async function load() {
 $('tabs').onclick = (e) => {
   const b = e.target.closest('[data-t]'); if (!b) return;
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  ['sell', 'rech', 'codes', 'stats', 'hist'].forEach((t) => { $('t-' + t).hidden = t !== b.dataset.t; });
+  ['sell', 'rech', 'codes', 'stats', 'subs', 'hist'].forEach((t) => { $('t-' + t).hidden = t !== b.dataset.t; });
+  if (b.dataset.t === 'subs') loadSubs();
   $('res').innerHTML = '';
   if (b.dataset.t === 'codes') loadCodes(); if (b.dataset.t === 'stats') loadStats(); if (b.dataset.t === 'hist') loadMoves();
 };
@@ -226,7 +243,74 @@ async function loadStats() {
   } catch (x) { if (x.message !== '401') $('kp').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
 }
 // ---- Mouvements du solde
-const KIND = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte' };
+const KIND = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte',
+  commission: '🏬 Part sur un détaillant', transfert: '➡️ Transfert à un détaillant', reprise: '⬅️ Repris à un détaillant' };
+// ---- Grossiste : mes détaillants
+const SUBP = { sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes', create_accounts: '➕ Créer des comptes clients',
+  stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes', suspend: '⛔ Suspendre ses codes', phones: '📞 Voir les numéros' };
+const permBoxes = (p, attr) => Object.entries(SUBP).filter(([k]) => ME.perms[k]).map(([k, l]) =>
+  `<label style="display:flex;gap:8px;align-items:center;margin:0;color:var(--txt);font-weight:600"><input type="checkbox" ${attr}="${k}" ${p[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
+let SUBS = [];
+async function loadSubs() {
+  try {
+    const d = await api('/subs'); SUBS = d.rows;
+    $('subsInfo').textContent = `Ta commission : ${d.my_pct} %. Sur chaque vente d'un détaillant, tu gagnes la différence avec sa commission.`;
+    $('dc').max = d.my_pct;
+    if (!$('dPerms').innerHTML) $('dPerms').innerHTML = permBoxes({ sell: true, recharge: true, stats: true, codes: true, phones: true }, 'data-np');
+    $('subsList').innerHTML = SUBS.length ? SUBS.map((x) => `<div style="padding:12px 0;border-bottom:1px solid var(--line);font-size:14px">
+      <div style="display:flex;justify-content:space-between;gap:8px"><span><b>${esc(x.name)}</b> ${x.active ? '' : '<span class="st bad">suspendu</span>'}<br>
+        <span class="muted">${esc(x.login)} · ${x.commission_pct} % · aujourd'hui ${F(x.today)} · 30 j ${F(x.month)}</span></span>
+        <span style="text-align:right">solde <b>${F(x.balance)}</b><br><span style="color:var(--ok)">ta part 30 j +${F(x.my_share)}</span></span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        <input type="number" step="500" placeholder="Montant" data-amt="${x.id}" style="width:120px;padding:8px;font-size:15px">
+        <button type="button" class="mini-btn" data-give="${x.id}">➡️ Transférer</button>
+        <button type="button" class="ghost mini-btn" data-edit="${x.id}">⚙️ Droits</button>
+        <button type="button" class="ghost mini-btn" data-pw="${x.id}">🔑</button>
+        <button type="button" class="ghost mini-btn" data-act="${x.id}" data-v="${x.active ? 0 : 1}">${x.active ? 'Suspendre' : 'Réactiver'}</button></div>
+      <div data-box="${x.id}" hidden style="margin-top:8px;display:grid;gap:6px">${permBoxes(x.perms, 'data-ep')}
+        <label style="margin:4px 0 0">Commission (%)</label><input type="number" min="0" max="${d.my_pct}" step="0.5" value="${x.commission_pct}" data-com="${x.id}">
+        <button type="button" class="mini-btn" data-save="${x.id}">Enregistrer</button></div></div>`).join('')
+      : '<p class="muted" style="margin:0">Aucun détaillant pour l\'instant : crée le premier ci-dessous.</p>';
+  } catch (x) { if (x.message !== '401') $('subsList').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+}
+$('dGo').onclick = async () => {
+  $('dRes').innerHTML = ''; $('dGo').disabled = true;
+  const perms = {}; document.querySelectorAll('[data-np]').forEach((c) => { perms[c.dataset.np] = c.checked; });
+  try {
+    const r = await api('/subs', { name: $('dn').value, phone: $('dp').value, commission: $('dc').value, perms });
+    const msg = `Ton espace revendeur Wi-Fi ${ME.zone} : ${location.origin}/revendeur.html — identifiant ${r.login}, mot de passe ${r.password}`;
+    $('dRes').innerHTML = `<div class="res"><div class="muted">Détaillant créé — donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
+      <div class="code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b style="font-family:monospace;font-size:20px">${esc(r.password)}</b></div>
+      <div class="acts"><button type="button" id="dCp">📋 Copier</button><a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" style="background:#25D366">💬 WhatsApp</button></a></div></div>`;
+    $('dCp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('dCp').textContent = '✅ Copié'; });
+    $('dn').value = ''; $('dp').value = ''; loadSubs();
+  } catch (x) { if (x.message !== '401') $('dRes').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  $('dGo').disabled = false;
+};
+$('subsList').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.give || b.dataset.edit || b.dataset.pw || b.dataset.act || b.dataset.save; if (!id) return;
+  const x = SUBS.find((y) => String(y.id) === id); if (!x) return;
+  try {
+    if (b.dataset.edit) { const box = document.querySelector(`[data-box="${id}"]`); box.hidden = !box.hidden; return; }
+    if (b.dataset.give) {
+      const amt = parseInt(document.querySelector(`[data-amt="${id}"]`).value, 10);
+      if (!amt) return alert('Entre le montant à transférer (négatif pour reprendre du solde).');
+      if (!confirm(amt > 0 ? `Transférer ${F(amt)} de ton solde vers ${x.name} ?` : `Reprendre ${F(-amt)} du solde de ${x.name} ?`)) return;
+      await api(`/subs/${id}/credit`, { amount: amt });
+    } else if (b.dataset.pw) {
+      if (!confirm(`Donner un nouveau mot de passe à ${x.name} ?`)) return;
+      const r = await api(`/subs/${id}`, { new_password: true }); alert(`Nouveau mot de passe de ${x.name} : ${r.password}`);
+    } else if (b.dataset.act) {
+      if (b.dataset.v === '0' && !confirm(`Suspendre ${x.name} ? Il ne pourra plus vendre.`)) return;
+      await api(`/subs/${id}`, { active: b.dataset.v === '1' });
+    } else if (b.dataset.save) {
+      const perms = {}; document.querySelectorAll(`[data-box="${id}"] [data-ep]`).forEach((c) => { perms[c.dataset.ep] = c.checked; });
+      await api(`/subs/${id}`, { perms, commission: document.querySelector(`[data-com="${id}"]`).value });
+    }
+    await load(); loadSubs();
+  } catch (err) { if (err.message !== '401') alert(err.message); }
+};
 async function loadMoves() {
   try {
     const m = await api('/moves');
