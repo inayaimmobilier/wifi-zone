@@ -813,7 +813,7 @@ async function loadCodes(more) {
       <td><span title="Compté à partir de la 1re connexion">${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''}</span>
         <div class="muted" style="font-size:12px">${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1re connexion'}</div></td>
       <td class="muted">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</td>
-      <td><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled ? 0 : 1}">${r.disabled ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
+      <td><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun code ne correspond.</td></tr>';
   $('cMore').hidden = cRows.length >= c.matching;
   $('cInfo').textContent = `${cRows.length} affiché(s) sur ${c.matching}`;
@@ -821,8 +821,10 @@ async function loadCodes(more) {
 async function setDisabled(ids, disabled) {
   if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
   if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro.`)) return;
+  const exp = ids.filter((id) => (cRows.find((x) => x.id === id) || {}).expired).length;
+  if (!disabled && exp && !confirm(`${exp} code(s) expiré(s) dans la sélection.\nIls seront REMIS À NEUF : temps, données et délai d'utilisation repartent de zéro à la prochaine connexion. Continuer ?`)) return;
   try { const r = await api('/tickets/disable', { method:'POST', body: JSON.stringify({ zone: ZID, ids, disabled }) });
-    await loadCodes(); $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'} — appliqué par le routeur à la prochaine synchro.`; }
+    await loadCodes(); $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'}${r.renewed ? ` dont ${r.renewed} remis à neuf` : ''} — appliqué par le routeur en quelques secondes.`; }
   catch (err) { oops(err); }
 }
 const checked = () => [...document.querySelectorAll('input[data-cid]:checked')].map((x) => +x.dataset.cid);

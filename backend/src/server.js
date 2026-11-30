@@ -99,6 +99,8 @@ const migrated = (async () => {
     'alter table pricings add column if not exists validity_s integer',
     // Volume de données du forfait (Mo, vide = illimité) : le code est coupé quand il est consommé
     'alter table pricings add column if not exists data_mb integer',
+    // Code expiré réactivé par le gérant : remis à neuf sur le routeur (temps et données repartent de zéro)
+    'alter table tickets add column if not exists reset_pending boolean not null default false',
     `update pricings set validity_s = nullif(regexp_replace(uptime,'\\D','','g'),'')::int
         * case right(uptime,1) when 'h' then 3600 when 'd' then 86400 when 'w' then 604800 else 3600 end
       where validity_s is null`,
@@ -518,9 +520,9 @@ app.get('/api/router/sync', async (req, res) => {
       returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb`, [z.id, statuses, batch]);
     // Codes suspendus / réactivés depuis le tableau de bord, pas encore appliqués par le routeur
     const { rows: flags } = await client.query(`
-      update tickets set flag_batch=$2
-       where id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
-      returning code, disabled, expired`, [z.id, batch]);
+      update tickets t set flag_batch=$2 from pricings p
+       where p.id=t.pricing_id and t.id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
+      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb`, [z.id, batch]);
     // Ménage : codes expirés depuis plus de 24 h retirés du routeur (il reste rapide), gardés dans l'historique
     const { rows: purge } = await client.query(`
       update tickets set purge_batch=$2
@@ -576,7 +578,11 @@ app.get('/api/router/sync', async (req, res) => {
     for (const f of flags) {
       lines.push(f.disabled || f.expired
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
-        : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
+        : f.reset_pending
+          // remis à neuf ; recréé s'il avait été retiré du routeur par le ménage
+          ? `:do { :if ([:len [/ip hotspot user find name="${f.code}"]]=0) do={ /ip hotspot user add server=all name="${f.code}" password="${f.code}" profile="${f.profile}" limit-uptime=${f.uptime}${f.data_mb > 0 ? ` limit-bytes-total=${f.data_mb * 1048576}` : ''} comment="auto:${f.pid}" } ` +
+            `else={ /ip hotspot user reset-counters [find name="${f.code}"]; /ip hotspot user set [find name="${f.code}"] disabled=no }; :log info "sync-tickets : code ${f.code} remis a neuf" } on-error={}`
+          : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
     // Comptes : créer ou mettre à jour (mot de passe, débit, crédit total). Le compteur "uptime" du routeur
     // n'est jamais remis à zéro : crédit restant = crédit total acheté - temps déjà consommé.
@@ -747,7 +753,7 @@ app.get('/api/router/ack', async (req, res) => {
     "update tickets set status='free' where zone_id=$1 and batch_id=$2 and status='pushing'",
     [z.id, req.query.batch]).catch(() => ({ rowCount: 0 }));
   // Suspensions appliquées (sauf si le gérant a encore changé d'avis entre-temps : flag_batch remis à null)
-  await db.query('update tickets set flag_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
+  await db.query('update tickets set flag_pending=false, reset_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
     [z.id, req.query.batch]).catch(() => {});
   await db.query('update accounts set sync_pending=false where zone_id=$1 and sync_batch=$2 and sync_pending',
     [z.id, req.query.batch]).catch(() => {});
@@ -2218,7 +2224,17 @@ app.post('/api/admin/tickets/disable', async (req, res) => {
     `update tickets set disabled=$2, flag_pending=true, flag_batch=null
       where id = any($1) and zone_id=$3 and disabled <> $2`, [ids, disabled, req.body.zone])
     .catch(() => ({ rowCount: 0 }));
-  res.json({ changed: rowCount });
+  // Réactiver un code EXPIRÉ : il est remis à neuf (temps, données et délai repartent de zéro à la prochaine connexion).
+  // S'il avait déjà été retiré du routeur (ménage après 24 h), il y est recréé.
+  let renewed = 0;
+  if (!disabled) {
+    const r = await db.query(
+      `update tickets set expired=false, first_used_at=null, last_used_at=null, disabled=false,
+              reset_pending=true, flag_pending=true, flag_batch=null, removed_at=null, purge_batch=null
+        where id = any($1) and zone_id=$2 and expired`, [ids, req.body.zone]).catch(() => ({ rowCount: 0 }));
+    renewed = r.rowCount;
+  }
+  res.json({ changed: rowCount + renewed, renewed });
 });
 
 // Export comptable CSV (s'ouvre dans Excel)
