@@ -484,8 +484,31 @@ function adGo(ad) {
   else if (ad.lk === 'url') window.open(ad.l, '_blank');
 }
 var CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir plus' };
+// tire une pub au hasard selon sa priorité
+function adPick(list) {
+  var tot = list.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * tot;
+  for (var k = 0; k < list.length; k++) { r -= list[k].w || 1; if (r <= 0) return list[k]; }
+  return list[0];
+}
+// Pub plein écran : « Passer » après le délai, ou fermeture automatique si le gérant l'a choisi ; done() appelé à la fermeture
+function adFull(a, done) {
+  var ov = document.createElement('div'); ov.className = 'ad-full';
+  ov.innerHTML = '<div class="box"><span class="ad-tag">Publicité</span><button type="button" class="ad-skip" disabled></button><img alt=""><div class="in"><b></b><p></p></div></div>';
+  ov.querySelector('img').src = a.img; ov.querySelector('b').textContent = a.t; ov.querySelector('p').textContent = a.txt || '';
+  if (CTA[a.lk]) { var cb = document.createElement('button'); cb.type = 'button'; cb.className = 'btn btn-go cta'; cb.textContent = CTA[a.lk]; cb.onclick = function () { adGo(a); }; ov.querySelector('.in').appendChild(cb); }
+  var sk = ov.querySelector('.ad-skip'), left = Math.max(3, a.s || 5), closed = false;
+  function close() { if (closed) return; closed = true; ov.remove(); if (done) done(); }
+  (function tick() {
+    if (closed) return;
+    if (left <= 0) { if (a.ac) return close(); sk.disabled = false; sk.textContent = 'Fermer ✕'; return; }
+    sk.textContent = (a.ac ? 'Se ferme dans ' : 'Passer dans ') + left + ' s'; left--; setTimeout(tick, 1000);
+  })();
+  sk.onclick = function () { if (!sk.disabled) close(); };
+  document.body.appendChild(ov); adPing(a, 'v');
+}
 (function () {
-  var ban = ADS.filter(function (a) { return a.p === 'banner'; });
+  // avant la connexion on ne sait pas encore qui est le client : seules les pubs « tout le monde » s'affichent ici
+  var ban = ADS.filter(function (a) { return a.p === 'banner' && a.a === 'all'; });
   if (ban.length) {
     var box = document.createElement('div'); box.className = 'ad-ban';
     var i = 0, seen = {};
@@ -503,25 +526,21 @@ var CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir
     if (ban.length > 1) setInterval(function () { i = (i + 1) % ban.length; draw(); }, 6000);
     var w = document.querySelector('main.wrap'); w.insertBefore(box, w.firstChild);
   }
-  // Plein écran : au plus une fois toutes les 10 minutes sur un même téléphone, jamais par-dessus un message d'erreur
-  var full = ADS.filter(function (a) { return a.p === 'interstitial'; });
+  // Plein écran à l'ouverture : au plus une fois toutes les 10 minutes par téléphone, jamais par-dessus un message d'erreur
+  var full = ADS.filter(function (a) { return a.p === 'interstitial' && a.a === 'all'; });
   var last = 0; try { last = +localStorage.getItem('pub_vue') || 0; } catch (e) {}
   if (full.length && !byId('err') && Date.now() - last > 10 * 60000) {
-    var tot = full.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * tot, a = full[0];
-    for (var k = 0; k < full.length; k++) { r -= full[k].w || 1; if (r <= 0) { a = full[k]; break; } }
     try { localStorage.setItem('pub_vue', String(Date.now())); } catch (e) {}
-    var ov = document.createElement('div'); ov.className = 'ad-full';
-    ov.innerHTML = '<div class="box"><span class="ad-tag">Publicité</span><button type="button" class="ad-skip" disabled></button><img alt=""><div class="in"><b></b><p></p></div></div>';
-    ov.querySelector('img').src = a.img; ov.querySelector('b').textContent = a.t; ov.querySelector('p').textContent = a.txt || '';
-    if (CTA[a.lk]) { var cb = document.createElement('button'); cb.type = 'button'; cb.className = 'btn btn-go cta'; cb.textContent = CTA[a.lk]; cb.onclick = function () { adGo(a); }; ov.querySelector('.in').appendChild(cb); }
-    var sk = ov.querySelector('.ad-skip'), left = Math.max(3, a.s || 5);
-    (function tick() {
-      if (left <= 0) { sk.disabled = false; sk.textContent = 'Fermer ✕'; return; }
-      sk.textContent = 'Passer dans ' + left + ' s'; left--; setTimeout(tick, 1000);
-    })();
-    sk.onclick = function () { if (!sk.disabled) ov.remove(); };
-    document.body.appendChild(ov); adPing(a, 'v');
+    adFull(adPick(full));
   }
+  // Essai gratuit : la pub prévue pour l'essai s'affiche quand le client touche le bouton, puis il est connecté
+  var trialAds = ADS.filter(function (a) { return a.a === 'trial'; });
+  var tb = byId('btn-trial');
+  if (trialAds.length && tb) tb.addEventListener('click', function (e) {
+    e.preventDefault();
+    var href = tb.getAttribute('href');
+    adFull(adPick(trialAds), function () { location.href = href; });
+  });
 })();
 
 if (CFG.trial > 0) {   // essai gratuit activé pour cette zone

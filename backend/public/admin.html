@@ -452,14 +452,20 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </div>
       <div class="card" id="adCard"><h3>📢 Publicités sur le portail</h3>
         <p class="note" style="margin-top:0">Vends des espaces aux commerçants du quartier. <b>Bannière</b> : en haut du portail (elles défilent) et sur la page
-          « connecté ». <b>Plein écran</b> : s'affiche à l'ouverture du portail, avec « Passer » après quelques secondes (au plus une fois toutes les 10 min
-          par téléphone). <span id="adMax"></span> Le routeur télécharge le portail mis à jour en quelques secondes.</p>
+          « connecté ». <b>Plein écran</b> : avec « Passer » ou fermeture automatique après quelques secondes (au plus une fois toutes les 10 min par téléphone).
+          <b>Moment</b> : avant la connexion (portail), après (page « connecté »), ou les deux. <b>Public</b> : une pub « essai gratuit » s'affiche quand le
+          client touche « 🎁 Essai gratuit », puis sur sa page « connecté ». <span id="adMax"></span> Le routeur télécharge le portail mis à jour en quelques secondes.</p>
         <div class="scroll"><table id="adTbl"></table></div>
         <h4 id="adFormT" style="margin:18px 0 6px">＋ Nouvelle publicité</h4>
         <form id="adForm" class="form">
           <label>Titre<input id="adTitle" maxlength="60" required placeholder="Ex : Boutique Awa — téléphones"></label>
           <label>Annonceur (pour toi)<input id="adWho" maxlength="60" placeholder="Ex : Awa, 07 00 00 00 00"></label>
-          <label>Emplacement<select id="adPlace"><option value="banner">Bannière (haut du portail + page connecté)</option><option value="interstitial">Plein écran à l'ouverture</option></select></label>
+          <label>Emplacement<select id="adPlace"><option value="banner">Bannière (haut du portail + page connecté)</option><option value="interstitial">Plein écran</option></select></label>
+          <label>Moment<select id="adWhen"><option value="before">Avant la connexion (portail)</option><option value="after">Après la connexion (page « connecté »)</option>
+            <option value="both">Les deux</option></select></label>
+          <label>Public<select id="adWho2"><option value="all">Tout le monde</option><option value="trial">Clients de l'essai gratuit</option>
+            <option value="paid">Clients payants (code ou compte)</option></select></label>
+          <label style="display:flex;gap:8px;align-items:center;margin-top:24px"><input type="checkbox" id="adAuto" style="width:auto"> Plein écran : se ferme tout seul à la fin du délai</label>
           <label>Image (photo ou affiche)<input id="adImg" type="file" accept="image/*"><img id="adPrev" alt="" hidden style="max-width:220px;max-height:120px;border-radius:10px;margin-top:6px"></label>
           <label>Texte sous l'image (facultatif)<input id="adText" maxlength="120" placeholder="Ex : -20 % sur tous les téléphones ce mois-ci"></label>
           <label>Quand le client touche la pub<select id="adKind"><option value="none">Rien</option><option value="tel">Appeler un numéro</option>
@@ -1247,7 +1253,8 @@ async function loadAds() {
   $('adTbl').innerHTML = ADS.length ? `<tr><th>Publicité</th><th>Emplacement</th><th>Période</th><th class="n">Vues auj.</th><th class="n">Vues 30 j</th><th class="n">Clics 30 j</th><th class="n">Taux</th><th>État</th><th></th></tr>` +
     ADS.map((a) => `<tr><td style="display:flex;gap:10px;align-items:center"><img src="${a.image}" alt="" style="width:64px;height:40px;object-fit:cover;border-radius:6px">
         <div><b>${esc(a.title)}</b><div class="muted" style="font-size:12px">${esc(a.advertiser || '')} ${LINKS[a.link_kind] !== '—' ? '· ' + LINKS[a.link_kind] : ''}</div></div></td>
-      <td>${a.placement === 'interstitial' ? 'Plein écran (' + a.seconds + ' s)' : 'Bannière'}</td>
+      <td>${a.placement === 'interstitial' ? 'Plein écran (' + a.seconds + ' s' + (a.auto_close ? ', ferme seul' : '') + ')' : 'Bannière'}
+        <div class="muted" style="font-size:12px">${{ before: 'avant connexion', after: 'après connexion', both: 'avant + après' }[a.moment] || ''} · ${{ all: 'tout le monde', trial: 'essai gratuit', paid: 'clients payants' }[a.audience] || ''}</div></td>
       <td class="muted" style="font-size:12px">${a.starts_at ? 'du ' + dt(a.starts_at) : 'dès maintenant'}<br>${a.ends_at ? 'au ' + dt(a.ends_at) : 'sans fin'}</td>
       <td class="n">${a.views_today}</td><td class="n">${a.views_30}</td><td class="n">${a.clicks_30}</td>
       <td class="n">${a.views_30 ? (a.clicks_30 / a.views_30 * 100).toFixed(1).replace('.', ',') + ' %' : '—'}</td>
@@ -1280,7 +1287,7 @@ $('adCancel').onclick = adReset;
 $('adForm').onsubmit = async (e) => {
   e.preventDefault();
   const body = { zone: ZID, zoneId: ZID, title: $('adTitle').value, advertiser: $('adWho').value, placement: $('adPlace').value, text: $('adText').value,
-    link_kind: $('adKind').value, link: $('adLink').value, seconds: parseInt($('adSec').value, 10) || 5, weight: parseInt($('adW').value, 10) || 1,
+    link_kind: $('adKind').value, link: $('adLink').value, moment: $('adWhen').value, audience: $('adWho2').value, auto_close: $('adAuto').checked, seconds: parseInt($('adSec').value, 10) || 5, weight: parseInt($('adW').value, 10) || 1,
     starts_at: $('adFrom').value ? new Date($('adFrom').value).toISOString() : null, ends_at: $('adTo').value ? new Date($('adTo').value).toISOString() : null };
   if (AD_IMG) body.image = AD_IMG;
   else if (!AD_EDIT) return alert('Choisis une image pour la publicité.');
@@ -1301,7 +1308,7 @@ $('adTbl').addEventListener('click', async (e) => {
       AD_EDIT = a.id; AD_IMG = '';
       $('adTitle').value = a.title; $('adWho').value = a.advertiser || ''; $('adPlace').value = a.placement; $('adText').value = a.text || '';
       $('adKind').value = a.link_kind; $('adLink').value = a.link || ''; $('adLinkL').hidden = a.link_kind === 'none';
-      $('adSec').value = a.seconds; $('adW').value = a.weight; $('adFrom').value = toLocal(a.starts_at); $('adTo').value = toLocal(a.ends_at);
+      $('adSec').value = a.seconds; $('adW').value = a.weight; $('adWhen').value = a.moment || 'before'; $('adWho2').value = a.audience || 'all'; $('adAuto').checked = !!a.auto_close; $('adFrom').value = toLocal(a.starts_at); $('adTo').value = toLocal(a.ends_at);
       $('adPrev').src = a.image; $('adPrev').hidden = false;
       $('adFormT').textContent = '✏️ Modifier « ' + a.title + ' »'; $('adSave').textContent = 'Enregistrer'; $('adCancel').hidden = false;
       $('adForm').scrollIntoView({ behavior: 'smooth' }); return;

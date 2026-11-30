@@ -134,6 +134,12 @@ const migrated = (async () => {
        title text not null, advertiser text, image text not null, text text, link_kind text not null default 'none', link text,
        placement text not null default 'banner', seconds integer not null default 5, weight integer not null default 1,
        starts_at timestamptz, ends_at timestamptz, active boolean not null default true, created_at timestamptz not null default now())`,
+    // fermeture automatique ; moment : before (portail) / after (page connecté) / both ; public : all / trial / paid
+    'alter table ads add column if not exists auto_close boolean not null default false',
+    'alter table ads add column if not exists moment text',
+    "alter table ads add column if not exists audience text not null default 'all'",
+    // pubs déjà créées : la bannière était montrée avant ET après, le plein écran seulement avant
+    "update ads set moment = case when placement='banner' then 'both' else 'before' end where moment is null",
     `create table if not exists ad_stats (
        ad_id integer not null references ads(id) on delete cascade, day date not null default current_date,
        views integer not null default 0, clicks integer not null default 0, primary key (ad_id, day))`,
@@ -582,7 +588,7 @@ async function checkRouter(req, res) {
 // ---------------------------------------------------------------- PUBLICITÉS
 const MAX_LIVE_ADS = 5;   // au-delà, le portail devient trop lourd pour le routeur et les téléphones
 async function withAds(z) {
-  const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight from ads
+  const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight, auto_close, coalesce(moment,'before') as moment, audience from ads
      where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
      order by id limit ${MAX_LIVE_ADS}`, [z.id]).catch(() => ({ rows: [] }));
   return { ...z, ads: rows };
@@ -2198,6 +2204,9 @@ function adFields(b, creating) {
   if (b.seconds !== undefined) { const n = Number(b.seconds); if (!Number.isInteger(n) || n < 3 || n > 15) throw new Error('Durée de la pub plein écran : 3 à 15 secondes'); o.seconds = n; }
   if (b.weight !== undefined) { const n = Number(b.weight); if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error('Priorité : 1 à 10'); o.weight = n; }
   if (b.active !== undefined) o.active = Boolean(b.active);
+  if (b.auto_close !== undefined) o.auto_close = Boolean(b.auto_close);
+  if (creating || b.moment !== undefined) { const m = b.moment || (b.placement === 'interstitial' ? 'before' : 'both'); if (!['before', 'after', 'both'].includes(m)) throw new Error('Moment inconnu'); o.moment = m; }
+  if (b.audience !== undefined) { if (!['all', 'trial', 'paid'].includes(b.audience)) throw new Error('Public inconnu'); o.audience = b.audience; }
   for (const k of ['starts_at', 'ends_at']) if (b[k] !== undefined) {
     if (!b[k]) o[k] = null;
     else { const d = new Date(b[k]); if (isNaN(d)) throw new Error('Date invalide'); o[k] = d; }
@@ -2215,6 +2224,7 @@ function adFields(b, creating) {
 }
 app.get('/api/admin/ads', async (req, res) => {
   const { rows } = await db.query(`select a.id, a.title, a.advertiser, a.image, a.text, a.link_kind, a.link, a.placement, a.seconds, a.weight,
+       a.auto_close, coalesce(a.moment,'before') as moment, a.audience,
        a.starts_at, a.ends_at, a.active, a.created_at,
        coalesce(sum(s.views) filter (where s.day > current_date - 30),0)::int as views_30, coalesce(sum(s.clicks) filter (where s.day > current_date - 30),0)::int as clicks_30,
        coalesce(sum(s.views),0)::int as views, coalesce(sum(s.clicks),0)::int as clicks,

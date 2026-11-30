@@ -48,16 +48,45 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
   } catch (er) {}
 })();</script>
  <div id="ads"></div>
- <script>(function () {   // publicité de la zone (bannière), liens actifs : le client est connecté
-  var ADS = /*__ADS__*/[], SITE = '__ADSITE__'; if (!ADS.length) return;
-  var a = ADS[Math.floor(Math.random() * ADS.length)], box = document.getElementById('ads');
-  box.style.cssText = 'margin-top:14px;border-radius:14px;overflow:hidden;border:1px solid #e3e9e6;position:relative;cursor:pointer;background:#fff';
-  box.innerHTML = '<span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,.55);color:#fff;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px">Publicité</span><img alt="" style="display:block;width:100%;max-height:200px;object-fit:cover"><div style="padding:10px 12px;font-weight:700;font-size:14px"></div>';
-  box.querySelector('img').src = a.img; box.querySelector('div').textContent = a.txt || a.t;
-  var ping = function (k) { try { new Image().src = SITE + '/api/ad/ev?id=' + a.id + '&k=' + k + '&r=' + Math.random(); } catch (e) {} };
-  ping('v');
-  box.onclick = function () { if (a.lk === 'none') return; ping('c');
-    location.href = a.lk === 'tel' ? 'tel:+' + a.l : a.lk === 'whatsapp' ? 'https://wa.me/' + a.l : a.l; };
+ <script>(function () {   // publicités « après connexion » de la zone (liens actifs : le client a internet)
+  var ALL = /*__ADS__*/[], SITE = '__ADSITE__';
+  var trial = /^T-/i.test('$(username)');   // connecté avec l'essai gratuit ?
+  var ADS = ALL.filter(function (a) { return a.a === 'all' || (a.a === 'trial' && trial) || (a.a === 'paid' && !trial); });
+  if (!ADS.length) return;
+  var ping = function (a, k) { try { new Image().src = SITE + '/api/ad/ev?id=' + a.id + '&k=' + k + '&r=' + Math.random(); } catch (e) {} };
+  var go = function (a) { if (a.lk === 'none') return; ping(a, 'c'); location.href = a.lk === 'tel' ? 'tel:+' + a.l : a.lk === 'whatsapp' ? 'https://wa.me/' + a.l : a.l; };
+  var pick = function (l) { var t = l.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * t;
+    for (var i = 0; i < l.length; i++) { r -= l[i].w || 1; if (r <= 0) return l[i]; } return l[0]; };
+  var ban = ADS.filter(function (a) { return a.p === 'banner'; });
+  if (ban.length) {
+    var a = pick(ban), box = document.getElementById('ads');
+    box.style.cssText = 'margin-top:14px;border-radius:14px;overflow:hidden;border:1px solid #e3e9e6;position:relative;cursor:pointer;background:#fff';
+    box.innerHTML = '<span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,.55);color:#fff;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px">Publicité</span><img alt="" style="display:block;width:100%;max-height:200px;object-fit:cover"><div style="padding:10px 12px;font-weight:700;font-size:14px"></div>';
+    box.querySelector('img').src = a.img; box.querySelector('div').textContent = a.txt || a.t;
+    ping(a, 'v'); box.onclick = function () { go(a); };
+  }
+  // plein écran : au plus une fois toutes les 10 minutes (la page se recharge toute seule chaque minute)
+  var full = ADS.filter(function (a) { return a.p === 'interstitial'; }), last = 0;
+  try { last = +localStorage.getItem('pub_vue_c') || 0; } catch (e) {}
+  if (!full.length || Date.now() - last < 10 * 60000) return;
+  try { localStorage.setItem('pub_vue_c', String(Date.now())); } catch (e) {}
+  var b = pick(full), ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:100;background:rgba(4,12,10,.92);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.innerHTML = '<div style="width:100%;max-width:420px;background:#fff;border-radius:20px;overflow:hidden;position:relative">' +
+    '<span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,.55);color:#fff;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px">Publicité</span>' +
+    '<button type="button" style="position:absolute;top:10px;right:10px;width:auto;margin:0;border:0;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;font-weight:700;font-size:13px;padding:7px 12px" disabled></button>' +
+    '<img alt="" style="display:block;width:100%;max-height:60vh;object-fit:contain;background:#000"><div style="padding:14px 16px;color:#1d2421"><b style="font-size:17px"></b><p style="margin:6px 0 0;font-size:14px"></p></div></div>';
+  ov.querySelector('img').src = b.img; ov.querySelector('b').textContent = b.t; ov.querySelector('p').textContent = b.txt || '';
+  if (b.lk !== 'none') { ov.querySelector('img').style.cursor = 'pointer'; ov.querySelector('img').onclick = function () { go(b); }; }
+  var sk = ov.querySelector('button'), left = Math.max(3, b.s || 5), done = false;
+  var close = function () { if (!done) { done = true; ov.remove(); } };
+  (function tick() {
+    if (done) return;
+    if (left <= 0) { if (b.ac) return close(); sk.disabled = false; sk.textContent = 'Fermer ✕'; return; }
+    sk.textContent = (b.ac ? 'Se ferme dans ' : 'Passer dans ') + left + ' s'; left--; setTimeout(tick, 1000);
+  })();
+  sk.onclick = function () { if (!sk.disabled) close(); };
+  document.body.appendChild(ov); ping(b, 'v');
  })();</script>
  <p class="note">Le temps restant se met à jour tout seul. Votre accès se termine aussi à la fin du délai d'utilisation de votre forfait.</p>
 </div></body></html>
