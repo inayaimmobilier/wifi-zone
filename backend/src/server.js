@@ -43,6 +43,9 @@ const migrated = (async () => {
     'alter table zones add column if not exists sync_interval_s integer not null default 30',
     // Veille rapide : le routeur demande toutes les N secondes s'il y a du nouveau (0 = désactivée)
     'alter table zones add column if not exists watch_s integer not null default 5',
+    // Essai gratuit (minutes par appareil et par jour, 0 = désactivé) et son débit (kbit/s)
+    'alter table zones add column if not exists trial_min integer not null default 0',
+    'alter table zones add column if not exists trial_rate_k integer not null default 1000',
     // Telegram propre à chaque zone (jeton du bot + Id de la discussion qui reçoit les alertes)
     'alter table zones add column if not exists telegram_token text',
     'alter table zones add column if not exists telegram_chat_id text',
@@ -193,6 +196,8 @@ const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M
 const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
 const SYNC_INTERVALS = [30, 60, 120, 300];      // fréquences de synchro proposées (secondes)
 const WATCH_INTERVALS = [0, 3, 5, 10];          // veille rapide : 0 = désactivée
+const TRIAL_MINUTES = [0, 5, 10, 15, 30];       // essai gratuit proposé (0 = désactivé)
+const trialOf = (z) => (TRIAL_MINUTES.includes(z.trial_min) ? z.trial_min : 0);
 const watchOf = (z) => (WATCH_INTERVALS.includes(z.watch_s) ? z.watch_s : 5);
 // Délai avant que le routeur applique une demande : veille rapide si active, sinon la synchro normale
 const reactS = (z) => watchOf(z) || (SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30);
@@ -563,7 +568,15 @@ app.get('/api/router/sync', async (req, res) => {
     }
     // Le portail accepte la connexion automatique par adresse MAC (en plus du code)
     // Liste écrite en clair (jamais reconstruite à partir de l'ancienne valeur) : le code reste toujours accepté.
-    pre.push(':do { :foreach h in=[/ip hotspot profile find] do={ :local lb [:tostr [/ip hotspot profile get $h login-by]]; :if (([:typeof [:find $lb "http-chap"]] != "nil") || ([:typeof [:find $lb "http-pap"]] = "nil") || ([:typeof [:find $lb "mac-cookie"]] = "nil")) do={ /ip hotspot profile set $h login-by=http-pap,cookie,mac-cookie } } } on-error={ :log warning "sync-tickets : connexion automatique non activee" }');
+    // Essai gratuit : fonction native du hotspot (X minutes par appareil, remises à zéro chaque jour), profil à débit réduit
+    const trial = trialOf(z), trialRate = Math.max(128, Math.min(100000, Number(z.trial_rate_k) || 1000));
+    if (trial) pre.push(`:if ([:len [/ip hotspot user profile find name="wz-essai"]]=0) do={ /ip hotspot user profile add name="wz-essai" keepalive-timeout=2m status-autorefresh=1m shared-users=1 }`,
+      `:do { :local p [/ip hotspot user profile find name="wz-essai"]; :if ([/ip hotspot user profile get $p rate-limit] != "${rate(trialRate)}/${rate(trialRate)}") do={ /ip hotspot user profile set $p rate-limit="${rate(trialRate)}/${rate(trialRate)}" } } on-error={}`);
+    const loginBy = 'http-pap,cookie,mac-cookie' + (trial ? ',trial' : '');
+    pre.push(':do { :foreach h in=[/ip hotspot profile find] do={ :local lb [:tostr [/ip hotspot profile get $h login-by]]; :if (([:typeof [:find $lb "http-chap"]] != "nil") || ([:typeof [:find $lb "http-pap"]] = "nil") || ([:typeof [:find $lb "mac-cookie"]] = "nil")' +
+      ` || ([:typeof [:find $lb "trial"]] ${trial ? '=' : '!='} "nil")) do={ /ip hotspot profile set $h login-by=${loginBy} } } } on-error={ :log warning "sync-tickets : connexion automatique non activee" }`);
+    if (trial) pre.push(`:do { :foreach h in=[/ip hotspot profile find] do={ :if (([/ip hotspot profile get $h trial-uptime-limit] != [:totime "${trial}m"]) || ([/ip hotspot profile get $h trial-user-profile] != "wz-essai")) do={ ` +
+      `/ip hotspot profile set $h trial-uptime-limit=${trial}m trial-uptime-reset=1d trial-user-profile=wz-essai; :log info "sync-tickets : essai gratuit ${trial} min" } } } on-error={ :log warning "sync-tickets : essai gratuit non active" }`);
     if (z.total_up_k > 0 && z.total_down_k > 0)
       // Réécrit seulement si la valeur a changé (le routeur la renvoie en bits/s : 10M -> 10000000)
       pre.push(`:do { :local q [/queue simple find name="TOTAL-VILLAGE"]; :local m [:tostr [/queue simple get $q max-limit]]; ` +
@@ -1324,7 +1337,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
@@ -1353,6 +1366,16 @@ function zoneFields(body, partial) {
     const n = Number(b.sync_interval_s);
     if (!SYNC_INTERVALS.includes(n)) throw new Error('Fréquence de synchro : 30 s, 1 min, 2 min ou 5 min');
     out.sync_interval_s = n;
+  }
+  if (b.trial_min !== undefined) {
+    const n = Number(b.trial_min);
+    if (!TRIAL_MINUTES.includes(n)) throw new Error('Essai gratuit : 5, 10, 15 ou 30 minutes, ou désactivé');
+    out.trial_min = n;
+  }
+  if (b.trial_rate_k !== undefined) {
+    const n = Number(b.trial_rate_k);
+    if (!Number.isInteger(n) || n < 128 || n > 100000) throw new Error("Débit de l'essai : 0,128 à 100 Mbit/s");
+    out.trial_rate_k = n;
   }
   if (b.watch_s !== undefined) {
     const n = Number(b.watch_s);

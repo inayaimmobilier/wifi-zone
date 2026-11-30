@@ -485,6 +485,10 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Débit total ↑ envoi (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
           <label>Fréquence de synchro du routeur<select id="fSync"><option value="30">Toutes les 30 secondes (recommandé)</option>
             <option value="60">Toutes les minutes</option><option value="120">Toutes les 2 minutes</option><option value="300">Toutes les 5 minutes</option></select></label>
+          <label>Essai gratuit (par téléphone et par jour)<select id="fTrial"><option value="0">Désactivé</option>
+            <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select>
+            <span class="muted" style="font-size:12px;font-weight:400">Un bouton « 🎁 Essai gratuit » apparaît sur le portail : le client surfe sans code, une fois par jour, puis doit acheter.</span></label>
+          <label>Débit de l'essai (Mbit/s)<input id="fTrialRate" type="number" min="0.128" max="100" step="0.5" placeholder="Ex : 1"></label>
           <label>Réaction instantanée (veille rapide)<select id="fWatch"><option value="3">Toutes les 3 secondes</option>
             <option value="5">Toutes les 5 secondes (recommandé)</option><option value="10">Toutes les 10 secondes</option>
             <option value="0">Désactivée (attendre la synchro)</option></select>
@@ -764,7 +768,7 @@ function renderLive() {
   $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
   const list = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
   $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
-    list.map((c) => `<tr><td><span class="code">${esc(c.user)}</span></td><td>${esc(c.label || '—')}</td>
+    list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">🎁 Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}</td>
       <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
       <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td>
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client">⏏</button>
@@ -1505,6 +1509,7 @@ function fillForm(z) {
   $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
   $('fSync').value = String(z.sync_interval_s || 30);
   $('fWatch').value = String(z.watch_s ?? 5);
+  $('fTrial').value = String(z.trial_min || 0); $('fTrialRate').value = z.trial_rate_k ? z.trial_rate_k / 1000 : 1;
 }
 function renderSettings() {
   if (creating) return;
@@ -1566,7 +1571,8 @@ $('setForm').onsubmit = async (e) => {
   e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
   const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
   const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
-                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10), watch_s: parseInt($('fWatch').value, 10) };
+                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10), watch_s: parseInt($('fWatch').value, 10),
+                 trial_min: parseInt($('fTrial').value, 10), trial_rate_k: Math.round(parseFloat($('fTrialRate').value || '1') * 1000) };
   try {
     if (body.total_down_k && body.total_up_k && body.total_up_k > body.total_down_k &&
         !confirm('Le débit d\'envoi (↑) est plus grand que le téléchargement (↓). C\'est presque toujours l\'inverse. Enregistrer quand même ?')) throw new Error('Rien n\'a été enregistré.');

@@ -72,6 +72,7 @@ function portalPage(site, zone) {
     site, zone: zone.id, name: zone.name, locality: zone.locality || '',
     phone: zone.support_phone || '', dial: zone.dial_code || '225',
     tagline: p.tagline || '', notice: p.notice || '', best: p.best || '', logo: p.logo || '',
+    trial: [5, 10, 15, 30].includes(zone.trial_min) ? zone.trial_min : 0,   // essai gratuit (minutes)
   };
   // JSON sûr dans une balise <script> et sans « $( » (syntaxe réservée du hotspot MikroTik)
   const json = JSON.stringify(cfg).replace(/</g, '\\u003c').replace(/\$/g, '\\u0024');
