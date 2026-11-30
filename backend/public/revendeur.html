@@ -26,7 +26,17 @@ h1{font-size:22px;margin:0;color:var(--c1)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 .mini{background:rgba(255,255,255,.14);border-radius:12px;padding:10px}
 .mini b{display:block;font-size:18px}
-.tabs{display:grid;grid-template-columns:1fr 1fr 1fr;background:var(--line);border-radius:14px;padding:4px;margin-top:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;background:var(--line);border-radius:14px;padding:4px;margin-top:14px}
+.tabs button{flex:1 1 30%}
+.kp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.kp div{background:var(--bg);border-radius:12px;padding:10px;text-align:center;font-size:12px;color:var(--muted)}
+.kp b{display:block;font-size:17px;color:var(--txt)}
+.bars{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:12px}
+.bars div{flex:1;background:var(--c1);border-radius:4px 4px 0 0;min-height:2px}
+.st{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:800}
+.st.ok{background:var(--okbg);color:var(--ok)}.st.bad{background:var(--badbg);color:var(--bad)}.st.on{background:var(--c1s);color:var(--c1)}.st.mu{background:var(--line);color:var(--muted)}
+.mini-btn{width:auto;padding:6px 10px;font-size:13px;margin-top:6px}
+.chips{display:flex;gap:6px;margin-bottom:10px}.chips button{width:auto;padding:7px 12px;font-size:13px}
 .tabs button{background:transparent;color:var(--muted);font-size:14px;padding:11px 4px}
 .tabs button.on{background:var(--card);color:var(--c1)}
 .offers{display:grid;gap:8px}
@@ -65,7 +75,9 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
     <div class="s" id="comm"></div>
     <div class="row"><div class="mini">Ventes aujourd'hui<b id="tdn">—</b></div><div class="mini">Gagné aujourd'hui<b id="tde">—</b></div></div>
   </div>
-  <div class="tabs"><button type="button" class="on" data-t="sell">🎟️ Vendre</button><button type="button" data-t="rech">👤 Recharger</button><button type="button" data-t="hist">📜 Historique</button></div>
+  <div class="tabs" id="tabs"><button type="button" data-t="sell" data-p="sell">🎟️ Vendre</button><button type="button" data-t="rech" data-p="rech">👤 Comptes</button>
+    <button type="button" data-t="codes" data-p="codes">🎫 Mes codes</button><button type="button" data-t="stats" data-p="stats">📊 Stats</button>
+    <button type="button" data-t="hist">📜 Solde</button></div>
 
   <div id="t-sell" class="card">
     <div class="offers" id="offers"></div>
@@ -76,11 +88,32 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
   </div>
 
   <div id="t-rech" class="card" hidden>
+    <div id="rechBox">
     <label for="ra" style="margin-top:0">Identifiant du compte client</label>
     <input id="ra" autocapitalize="none" autocorrect="off" placeholder="Ex : 0707840431">
     <label for="rp">Forfait à ajouter</label><select id="rp"></select>
     <button style="margin-top:14px" id="rGo">Recharger le compte</button>
     <div id="rErr"></div>
+    </div>
+    <div id="newAcc" hidden style="margin-top:18px;border-top:1px dashed var(--line);padding-top:8px">
+      <b>➕ Nouveau compte client</b>
+      <label for="na">Nom du client</label><input id="na" placeholder="Ex : Koffi Yao">
+      <label for="np">Numéro (servira d'identifiant)</label><input id="np" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
+      <button style="margin-top:12px" id="nGo" class="ghost">Créer le compte</button>
+      <div id="nRes"></div>
+    </div>
+  </div>
+
+  <div id="t-codes" class="card" hidden>
+    <div class="chips" id="cDays"><button type="button" data-d="1" class="ghost">Aujourd'hui</button><button type="button" data-d="7" class="ghost">7 jours</button><button type="button" data-d="30">30 jours</button></div>
+    <div class="hist" id="codesList"></div>
+  </div>
+
+  <div id="t-stats" class="card" hidden>
+    <div class="kp" id="kp"></div>
+    <div class="muted" style="font-size:13px;margin-top:14px">Ventes des 14 derniers jours</div>
+    <div class="bars" id="bars"></div>
+    <div class="hist" id="byP" style="margin-top:10px"></div>
   </div>
 
   <div id="t-hist" class="card hist" hidden></div>
@@ -132,16 +165,88 @@ async function load() {
   chosen = null; $('sGo').disabled = true; $('sGo').textContent = 'Choisis un forfait';
   if (keep) document.querySelector(`.offer[data-id="${keep}"]:not([disabled])`)?.click();
   $('rp').innerHTML = ME.offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)} (tu paies ${F(o.cost)})</option>`).join('');
-  $('t-hist').innerHTML = ME.recent.length ? ME.recent.map((h) => `<div><span>${new Date(h.completed_at).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })}
+  const P = ME.perms || {};
+  const show = { sell: P.sell, rech: P.recharge || P.create_accounts, codes: P.codes, stats: P.stats };
+  document.querySelectorAll('#tabs [data-p]').forEach((b) => { b.hidden = !show[b.dataset.p]; });
+  $('rechBox').hidden = !P.recharge; $('newAcc').hidden = !P.create_accounts;
+  if (P.daily_limit) $('comm').textContent += ` · plafond du jour : ${F(ME.today.gross)} / ${F(P.daily_limit)}`;
+  if (P.overdraft) $('comm').textContent += ` · découvert autorisé : ${F(P.overdraft)}`;
+  const cur = document.querySelector('#tabs button.on');
+  if (!cur || cur.hidden) document.querySelector('#tabs button:not([hidden])').click();
+  if (false) $('t-hist').innerHTML = ME.recent.length ? ME.recent.map((h) => `<div><span>${new Date(h.completed_at).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })}
       <br><b>${esc(h.label)}</b> ${h.code ? '· <span style="font-family:monospace">' + esc(h.code) + '</span>' : h.account ? '· compte ' + esc(h.account) : ''}</span>
       <span style="text-align:right">${F(h.amount)}<br><span class="muted">+${F(h.commission)}</span></span></div>`).join('')
     : '<p class="muted" style="margin:0">Aucune vente pour l\'instant.</p>';
 }
-document.querySelector('.tabs').onclick = (e) => {
+$('tabs').onclick = (e) => {
   const b = e.target.closest('[data-t]'); if (!b) return;
-  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  ['sell', 'rech', 'hist'].forEach((t) => { $('t-' + t).hidden = t !== b.dataset.t; });
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  ['sell', 'rech', 'codes', 'stats', 'hist'].forEach((t) => { $('t-' + t).hidden = t !== b.dataset.t; });
   $('res').innerHTML = '';
+  if (b.dataset.t === 'codes') loadCodes(); if (b.dataset.t === 'stats') loadStats(); if (b.dataset.t === 'hist') loadMoves();
+};
+// ---- Mes codes vendus
+let DAYS = 30;
+const dtf = (d) => d ? new Date(d).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+function stateOf(c) {
+  if (c.disabled) return '<span class="st bad">Suspendu</span>';
+  if (c.expired || (c.expires_at && new Date(c.expires_at) < new Date())) return '<span class="st mu">Terminé</span>';
+  if (c.online) return '<span class="st on">🟢 Connecté</span>';
+  if (c.first_used_at) return '<span class="st ok">En cours</span>';
+  return '<span class="st ok">Pas encore utilisé</span>';
+}
+async function loadCodes() {
+  try {
+    const d = await api('/codes?days=' + DAYS);
+    $('codesList').innerHTML = d.rows.length ? d.rows.map((c) => `<div><span><b style="font-family:monospace;font-size:16px">${esc(c.code)}</b> ${stateOf(c)}<br>
+        <span class="muted">${esc(c.label)} · vendu ${dtf(c.sold_at)}${c.phone ? ' · ' + esc(c.phone) : ''}${c.expires_at && !c.expired ? '<br>fin : ' + dtf(c.expires_at) : ''}</span>
+        ${d.can_suspend && !c.expired ? `<br><button type="button" class="ghost mini-btn" data-code="${esc(c.code)}" data-dis="${c.disabled ? 0 : 1}">${c.disabled ? '✅ Réactiver' : '⛔ Suspendre'}</button>` : ''}</span>
+        <span style="text-align:right">${F(c.amount)}<br><span class="muted">+${F(c.commission)}</span></span></div>`).join('')
+      : '<p class="muted" style="margin:0">Aucun code vendu sur cette période.</p>';
+  } catch (x) { if (x.message !== '401') $('codesList').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+}
+$('cDays').onclick = (e) => { const b = e.target.closest('[data-d]'); if (!b) return; DAYS = +b.dataset.d;
+  document.querySelectorAll('#cDays button').forEach((x) => x.classList.toggle('ghost', x !== b)); loadCodes(); };
+$('codesList').onclick = async (e) => {
+  const b = e.target.closest('[data-code]'); if (!b) return;
+  const dis = b.dataset.dis === '1';
+  if (!confirm(dis ? `Suspendre le code ${b.dataset.code} ? Le client sera coupé.` : `Réactiver le code ${b.dataset.code} ?`)) return;
+  try { await api('/codes/disable', { code: b.dataset.code, disabled: dis }); loadCodes(); } catch (x) { if (x.message !== '401') alert(x.message); }
+};
+// ---- Statistiques
+async function loadStats() {
+  try {
+    const d = await api('/stats');
+    const k = (t, v) => `<div>${t}<b>${v.n} vente${v.n > 1 ? 's' : ''}</b>${F(v.gross)}<br><span style="color:var(--ok)">+${F(v.earned)}</span></div>`;
+    $('kp').innerHTML = k("Aujourd'hui", d.today) + k('7 jours', d.week) + k('30 jours', d.month);
+    const mx = Math.max(1, ...d.byDay.map((x) => x.gross));
+    $('bars').innerHTML = d.byDay.map((x) => `<div title="${x.day} : ${F(x.gross)} (${x.n})" style="height:${Math.round(x.gross / mx * 100)}%"></div>`).join('');
+    $('byP').innerHTML = d.byPricing.map((p) => `<div><span><b>${esc(p.label)}</b><br><span class="muted">${p.n} vente${p.n > 1 ? 's' : ''} (30 j)</span></span>
+        <span style="text-align:right">${F(p.gross)}<br><span class="muted">+${F(p.earned)}</span></span></div>`).join('');
+  } catch (x) { if (x.message !== '401') $('kp').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+}
+// ---- Mouvements du solde
+const KIND = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte' };
+async function loadMoves() {
+  try {
+    const m = await api('/moves');
+    $('t-hist').innerHTML = m.length ? m.map((x) => `<div><span>${dtf(x.created_at)}<br><b>${KIND[x.kind] || esc(x.kind)}</b> ${x.note ? '· ' + esc(x.note) : ''}</span>
+        <span style="text-align:right;color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}<br><span class="muted">solde ${F(x.balance_after)}</span></span></div>`).join('')
+      : '<p class="muted" style="margin:0">Aucun mouvement pour l\'instant.</p>';
+  } catch (x) { if (x.message !== '401') $('t-hist').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+}
+// ---- Nouveau compte client
+$('nGo').onclick = async () => {
+  $('nRes').innerHTML = ''; $('nGo').disabled = true;
+  try {
+    const r = await api('/accounts', { name: $('na').value, phone: $('np').value });
+    $('na').value = ''; $('np').value = '';
+    $('nRes').innerHTML = `<div class="res"><div class="muted">Compte créé — à donner au client</div><div class="code" style="font-size:22px">${esc(r.login)}</div>
+      <div>Mot de passe : <b style="font-family:monospace;font-size:20px">${esc(r.password)}</b></div>
+      <div class="muted" style="margin-top:6px">Recharge-le maintenant avec un forfait ci-dessus.</div></div>`;
+    $('ra').value = r.login;
+  } catch (x) { if (x.message !== '401') $('nRes').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  $('nGo').disabled = false;
 };
 $('offers').onclick = (e) => {
   const b = e.target.closest('.offer'); if (!b || b.disabled) return;

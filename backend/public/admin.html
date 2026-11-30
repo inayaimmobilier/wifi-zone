@@ -258,6 +258,24 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           il encaisse le prix complet auprès du client et garde la différence.</p>
       </div>
       <div class="card"><div class="scroll"><table id="rsTbl"></table></div></div>
+      <div class="card" id="rsPerm" hidden><h3 id="rsPermT">🔐 Droits du revendeur</h3>
+        <div class="form" style="grid-template-columns:1fr">
+          <label>Niveau d'accès<select id="pLevel">
+            <option value="vendeur">🎟️ Vendeur simple — vend des codes, rien d'autre</option>
+            <option value="revendeur">🏪 Revendeur — vend, recharge, voit ses ventes et ses codes</option>
+            <option value="partenaire">⭐ Partenaire — tout, y compris créer des comptes et suspendre ses codes</option>
+            <option value="perso">⚙️ Personnalisé</option></select></label>
+        </div>
+        <div id="pBoxes" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-top:10px"></div>
+        <h4 style="margin:16px 0 6px">Forfaits qu'il peut vendre</h4>
+        <div id="pPricings" style="display:flex;flex-wrap:wrap;gap:12px"></div>
+        <div class="form" style="margin-top:12px">
+          <label>Plafond de ventes par jour (F)<input id="pDaily" type="number" min="0" step="500" placeholder="0 = sans plafond"></label>
+          <label>Découvert autorisé (F)<input id="pOver" type="number" min="0" step="500" placeholder="0 = il doit payer d'avance"></label>
+        </div>
+        <p class="note">Le découvert permet de vendre à crédit jusqu'à ce montant (solde négatif) : à réserver aux revendeurs de confiance.</p>
+        <div class="formact"><button type="button" id="pSave">Enregistrer les droits</button><button type="button" class="ghost" id="pClose">Fermer</button></div>
+      </div>
       <div class="card" id="rsHist" hidden><h3 id="rsHistT">Mouvements</h3><div class="scroll"><table id="rsHistTbl"></table></div></div>
     </section>
 
@@ -664,7 +682,7 @@ function selectZone(id) {
   ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl','dvWait','dvTbl']
     .forEach((x) => { $(x).innerHTML = ''; });
   $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
-  $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; RS = [];
+  $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; $('rsPerm').hidden = true; RS = [];
   $('cPricing').innerHTML = ''; $('pPricing').innerHTML = '';
   if (creating) { creating = false; }
   renderContext(); loadPage();
@@ -1225,7 +1243,7 @@ async function loadResellers() {
   RS = rows;
   $('rsTbl').innerHTML = rows.length ? `<tr><th>Revendeur</th><th>Identifiant</th><th class="n">Solde</th><th class="n">Commission</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th><th class="n">Sa commission (30 j)</th><th>Dernière activité</th><th>Créditer</th><th></th></tr>` +
     rows.map((r) => `<tr><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
-      <td><span class="code" style="font-size:14px">${esc(r.login)}</span></td>
+      <td><span class="code" style="font-size:14px">${esc(r.login)}</span><div class="muted" style="font-size:12px">${levelName(r.perms)}</div></td>
       <td class="n"><b style="color:var(--${r.balance < 1000 ? 'bad' : 'txt'})">${F(r.balance)}</b></td>
       <td class="n"><input type="number" min="0" max="50" step="0.5" value="${r.commission_pct}" data-rcom="${r.id}" style="width:64px;text-align:right"> %</td>
       <td class="n">${F(r.today)}</td><td class="n">${F(r.month)}<div class="muted" style="font-size:12px">${r.month_sales} vente(s)</div></td>
@@ -1233,7 +1251,8 @@ async function loadResellers() {
       <td style="white-space:nowrap"><input type="number" step="500" placeholder="Montant" data-ramt="${r.id}" style="width:100px"> <button class="small" type="button" data-rcredit="${r.id}">＋</button></td>
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-ract="${r.id}" data-v="${r.active ? 0 : 1}">${r.active ? 'Suspendre' : 'Réactiver'}</button>
         <button class="small ghost" type="button" data-rpw="${r.id}" title="Nouveau mot de passe">🔑</button>
-        <button class="small ghost" type="button" data-rhist="${r.id}" title="Mouvements du solde">📜</button></td></tr>`).join('')
+        <button class="small ghost" type="button" data-rhist="${r.id}" title="Mouvements du solde">📜</button>
+        <button class="small ghost" type="button" data-rperm="${r.id}" title="Droits et restrictions">🔐 Droits</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun revendeur dans cette zone.</td></tr>';
 }
 $('rsForm').onsubmit = async (e) => {
@@ -1264,7 +1283,7 @@ $('rsTbl').addEventListener('change', async (e) => {
 });
 $('rsTbl').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  const id = b.dataset.rcredit || b.dataset.ract || b.dataset.rpw || b.dataset.rhist; if (!id) return;
+  const id = b.dataset.rcredit || b.dataset.ract || b.dataset.rpw || b.dataset.rhist || b.dataset.rperm; if (!id) return;
   const r = RS.find((x) => String(x.id) === id); if (!r) return;
   try {
     if (b.dataset.rcredit) {
@@ -1283,6 +1302,7 @@ $('rsTbl').addEventListener('click', async (e) => {
       if (pw === null) return;
       const x = await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
       alert(`Nouveau mot de passe de ${r.name} : ${x.password}\nIl est déconnecté de ses autres appareils.`);
+    } else if (b.dataset.rperm) { await openPerms(r); return;
     } else if (b.dataset.rhist) {
       const h = await api(`/resellers/${id}/moves?zone=${encodeURIComponent(ZID)}`);
       $('rsHist').hidden = false; $('rsHistT').textContent = `Mouvements du solde — ${r.name}`;
@@ -1295,6 +1315,55 @@ $('rsTbl').addEventListener('click', async (e) => {
     loadResellers();
   } catch (err) { oops(err); }
 });
+
+// ---------- droits des revendeurs
+const PERM_LABELS = { sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes clients', create_accounts: '➕ Créer des comptes clients',
+  stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes vendus et leur état', suspend: '⛔ Suspendre / réactiver ses codes',
+  phones: '📞 Voir les numéros des clients' };
+const LEVELS = {
+  vendeur: { sell: true, recharge: false, create_accounts: false, stats: false, codes: false, suspend: false, phones: false },
+  revendeur: { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true },
+  partenaire: { sell: true, recharge: true, create_accounts: true, stats: true, codes: true, suspend: true, phones: true },
+};
+function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
+function levelName(p) {
+  if (!p) return '';
+  const n = { vendeur: '🎟️ Vendeur simple', revendeur: '🏪 Revendeur', partenaire: '⭐ Partenaire', perso: '⚙️ Personnalisé' }[levelOf(p)];
+  return n + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '') + (p.pricings ? ' · ' + p.pricings.length + ' forfait(s)' : '');
+}
+let PERM_RS = null;
+function drawBoxes(p) {
+  $('pBoxes').innerHTML = Object.entries(PERM_LABELS).map(([k, l]) =>
+    `<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-perm="${k}" ${p[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
+}
+async function openPerms(r) {
+  PERM_RS = r;
+  const st = await api('/stats?zone=' + encodeURIComponent(ZID) + '&days=30');   // forfaits de CETTE zone
+  const p = r.perms || {};
+  $('rsPermT').textContent = '🔐 Droits de ' + r.name;
+  $('pLevel').value = levelOf(p); drawBoxes(p);
+  $('pPricings').innerHTML = (st.stock || []).filter((x) => x.active).map((x) =>
+    `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pp="${x.id}" ${!p.pricings || p.pricings.includes(x.id) ? 'checked' : ''} style="width:auto"> ${esc(x.label)} <span class="muted">(${F(x.price)})</span></label>`).join('');
+  $('pDaily').value = p.daily_limit || ''; $('pOver').value = p.overdraft || '';
+  $('rsPerm').hidden = false; $('rsPerm').scrollIntoView({ behavior: 'smooth' });
+}
+$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; if (L) drawBoxes(L); };
+$('pBoxes').addEventListener('change', () => {
+  const p = {}; document.querySelectorAll('[data-perm]').forEach((c) => { p[c.dataset.perm] = c.checked; });
+  $('pLevel').value = levelOf(p);
+});
+$('pClose').onclick = () => { $('rsPerm').hidden = true; };
+$('pSave').onclick = async () => {
+  if (!PERM_RS) return;
+  const perms = {}; document.querySelectorAll('[data-perm]').forEach((c) => { perms[c.dataset.perm] = c.checked; });
+  const all = [...document.querySelectorAll('[data-pp]')], on = all.filter((c) => c.checked).map((c) => +c.dataset.pp);
+  if (!on.length && perms.sell) return alert('Coche au moins un forfait, ou retire le droit « Vendre des codes ».');
+  perms.pricings = on.length === all.length ? null : on;
+  perms.daily_limit = parseInt($('pDaily').value || '0', 10) || 0; perms.overdraft = parseInt($('pOver').value || '0', 10) || 0;
+  try { await api(`/resellers/${PERM_RS.id}`, { method: 'PATCH', body: JSON.stringify({ zone: ZID, perms }) });
+    $('rsPerm').hidden = true; alert(`Droits de ${PERM_RS.name} enregistrés. Ils s'appliquent tout de suite.`); loadResellers(); }
+  catch (err) { oops(err); }
+};
 
 // ---------------------------------------------------------------- ventes
 function renderSales() {
