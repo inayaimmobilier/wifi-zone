@@ -294,7 +294,43 @@ try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('a
     e.appendChild(d);
   }
   if (!acc) { var c = byId('code'); c.className += ' shake'; }
+  // Code / compte déjà connecté sur un autre appareil (changement de point d'accès, de téléphone…) :
+  // on propose de le reprendre ICI. L'ancienne session est coupée par le routeur, puis on se reconnecte tout seul.
+  if (raw.indexOf('session') >= 0 && SITE && ZONE) {
+    var bx = document.createElement('div');
+    bx.style.cssText = 'margin-top:10px';
+    bx.innerHTML = '<button type="button" class="btn btn-go" id="take-btn" style="margin:0">📲 Utiliser ' + (acc ? 'mon compte' : 'mon code') + ' sur cet appareil</button>' +
+      '<div id="take-msg" style="font-size:13px;font-weight:600;margin-top:8px;opacity:.9"></div>';
+    e.appendChild(bx);
+    byId('take-btn').onclick = function () { reprendre(acc); };
+  }
 })();
+function reprendre(acc) {
+  var msg = byId('take-msg'), btn = byId('take-btn');
+  var body = acc ? { zone: ZONE, login: byId('acc-user').value.trim().toLowerCase(), password: byId('acc-pass').value }
+                 : { zone: ZONE, code: codeEl.value.trim().toUpperCase() };
+  if (acc && !body.password) { msg.textContent = 'Entre ton mot de passe ci-dessous, puis touche à nouveau le bouton.'; byId('acc-pass').focus(); return; }
+  if (!acc && body.code.length < 4) { msg.textContent = 'Entre ton code ci-dessous, puis touche à nouveau le bouton.'; codeEl.focus(); return; }
+  btn.disabled = true; msg.textContent = 'Un instant…';
+  var x = new XMLHttpRequest();
+  x.open('POST', SITE + '/api/takeover'); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 15000;
+  x.onload = function () {
+    var d = {}; try { d = JSON.parse(x.responseText); } catch (er) {}
+    if (x.status !== 200) { btn.disabled = false; msg.textContent = '⚠️ ' + (d.error || 'Réessaie dans un instant.'); return; }
+    var s = d.wait_s || 40;
+    (function tick() {
+      if (s <= 0) {   // l'ancien appareil est libéré : on se reconnecte ici
+        msg.textContent = 'Connexion…';
+        if (acc) { connexionCompte(); document.loginacc.submit(); } else if (seConnecter()) document.login.submit();
+        return;
+      }
+      msg.textContent = '⏳ Libération de l\'autre appareil… connexion automatique dans ' + s + ' s';
+      s--; setTimeout(tick, 1000);
+    })();
+  };
+  x.onerror = x.ontimeout = function () { btn.disabled = false; msg.textContent = '⚠️ Réseau occupé, réessaie dans un instant.'; };
+  x.send(JSON.stringify(body));
+}
 
 /* Saisie du code : majuscules, sans espaces ni tirets */
 var codeEl = byId('code');

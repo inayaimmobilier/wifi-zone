@@ -328,6 +328,37 @@ app.get('/api/zones/:id', async (req, res) => {
   } catch (e) { res.status(400).json({ error: 'Zone invalide' }); }
 });
 
+// « Ce code est déjà utilisé sur un autre appareil » : le client peut le reprendre sur l'appareil qu'il a en main.
+// On ne garde qu'un appareil à la fois : l'ancienne session est coupée par le routeur à sa prochaine synchro.
+// Code : le code lui-même est le secret. Compte : identifiant + mot de passe obligatoires.
+app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  try {
+    const { zone, code, login, password } = req.body || {};
+    const { rows: [z] } = await db.query('select id, sync_interval_s from zones where id=$1', [zone]).catch(() => ({ rows: [] }));
+    if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+    let user = null;
+    if (code) {
+      const c = String(code).trim().toUpperCase();
+      const { rows: [t] } = await db.query(`select t.code, t.disabled, t.expired from tickets t where t.zone_id=$1 and t.code=$2`, [z.id, c]);
+      if (!t) return res.status(404).json({ error: 'Code inconnu' });
+      if (t.disabled) return res.status(403).json({ error: 'Ce code est suspendu : contacte le service client.' });
+      if (t.expired) return res.status(403).json({ error: 'Ce code a fini son délai d\'utilisation.' });
+      user = t.code;
+    } else if (login) {
+      const { rows: [a] } = await db.query('select login, password, disabled, expired from accounts where zone_id=$1 and login=$2',
+        [z.id, String(login).trim().toLowerCase()]);
+      if (!a || !safeEq(String(password || ''), a.password)) return res.status(403).json({ error: 'Identifiant ou mot de passe incorrect' });
+      if (a.disabled || a.expired) return res.status(403).json({ error: 'Ce compte est suspendu ou son délai est dépassé.' });
+      user = a.login;
+    } else return res.status(400).json({ error: 'Code manquant' });
+    const { rows: [dup] } = await db.query("select 1 from router_commands where zone_id=$1 and kind='kick_user' and arg=$2 and status in ('pending','sent')", [z.id, user]);
+    if (!dup) await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_user',$2,'demandé par le client')", [z.id, user]);
+    res.json({ ok: true, wait_s: (SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30) + 8 });
+  } catch (e) { console.error('takeover', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+app.options('/api/takeover', (_, res) => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST' }).sendStatus(204));
+
 // Démarrer un paiement
 app.post('/api/pay', payLimiter, async (req, res) => {
   try {
@@ -633,6 +664,10 @@ app.get('/api/router/sync', async (req, res) => {
       const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${c.id}" mode=https check-certificate=yes output=none`;
       if (c.kind === 'kick' && MAC_RE.test(c.arg || ''))
         cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; :delay 1s; ${unhook(c.arg)}; ${ack}; :log info "sync-tickets : client ${c.arg} deconnecte" } on-error={}`);
+      else if (c.kind === 'kick_user' && /^[A-Za-z0-9._-]{3,20}$/.test(c.arg || ''))
+        // le client veut utiliser son code / compte sur un AUTRE appareil : on libère l'ancienne session
+        cmdLines.push(`:do { :foreach a in=[/ip hotspot active find user="${c.arg}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; ` +
+          `/ip hotspot cookie remove [find user="${c.arg}"]; ${ack}; :log info "sync-tickets : ${c.arg} libere pour un autre appareil" } on-error={}`);
       else if (c.kind === 'kick_all')
         cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
           RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
@@ -1481,7 +1516,7 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
-const CMD_LABEL = { kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur' };
+const CMD_LABEL = { kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows }, { rows: [st] }] = await Promise.all([

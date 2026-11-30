@@ -380,7 +380,9 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
             masque <code>255.255.252.0</code>, passerelle et DNS <code>10.10.0.1</code>. Ces adresses passent sans code sur le portail.</li>
           <li><b>Serveur DHCP désactivé</b> : c'est le routeur principal qui donne les adresses aux clients et affiche le portail.</li>
           <li><b>Wi-Fi</b> : nom <b>exactement</b> identique à celui du routeur principal (ex. <code>WAVE WIFI</code>, mêmes majuscules et espaces),
-            <b>sans mot de passe</b> (réseau ouvert : c'est le portail qui protège). Si l'appareil a du 5 GHz, même nom aussi.</li>
+            <b>sans mot de passe</b> (réseau ouvert : c'est le portail qui protège). <b>⚠️ Si l'appareil a du 5 GHz, mets-lui AUSSI le nom WAVE WIFI</b>
+            (ou désactive le 5 GHz) : un réseau qui garde son nom d'usine (ex. « TP-LINK_4110_5G ») est un autre réseau pour les téléphones,
+            ils y changent d'adresse et le client doit retaper son code au lieu de passer d'un point d'accès à l'autre sans coupure.</li>
           <li><b>Canaux 2,4 GHz</b> : alterne <b>1, 6, 11</b> d'un point d'accès au voisin (jamais « auto » ni le même canal côte à côte), largeur <b>20 MHz</b>.
             5 GHz : alterne 36, 44, 149, 157.</li>
           <li><b>Isolation des clients</b> (« AP isolation », « isolation sans fil ») : activée. Désactive le WPS. Change le mot de passe d'administration.</li>
@@ -1506,7 +1508,7 @@ function renderSettings() {
   ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
 }
 // ---------- commandes à distance
-const CMDS = { kick:'⏏ Déconnecter', kick_all:'⏏ Tout le monde déconnecté', reboot:'🔄 Redémarrage' };
+const CMDS = { kick:'⏏ Déconnecter', kick_all:'⏏ Tout le monde déconnecté', reboot:'🔄 Redémarrage', kick_user:'📲 Code repris sur un autre appareil' };
 const CST = { pending:['pending','⏳ en attente de la synchro'], sent:['pending','📨 envoyée au routeur'], done:['ok','✅ exécutée'], failed:['bad','❌ pas de réponse'] };
 async function loadCommands() {
   const zid = ZID;
