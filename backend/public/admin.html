@@ -303,13 +303,17 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <label>Type d'appareil<select id="aCat"></select></label>
           <label>Durée<span style="display:flex;gap:6px"><input id="aDur" type="number" min="1" max="365" value="1" required style="width:80px">
             <select id="aUnit"><option value="h">heure(s)</option><option value="d" selected>jour(s)</option></select></span></label>
+          <label>Volume de données<select id="aData"><option value="">Illimité (seulement le temps)</option>
+            <option value="500">500 Mo</option><option value="1024">1 Go</option><option value="2048">2 Go</option><option value="3072">3 Go</option>
+            <option value="5120">5 Go</option><option value="10240">10 Go</option><option value="20480">20 Go</option><option value="51200">50 Go</option></select></label>
           <label>Délai d'utilisation (heures)<input id="aVal" type="number" min="0.25" step="0.25" placeholder="Vide = durée du forfait"></label>
           <label>Prix (F CFA)<input id="aPrice" type="number" min="100" step="50" required value="500"></label>
           <label>Débit ↓ par client (Mbit/s)<input id="aDown" type="number" min="0.1" step="0.5" required value="4"></label>
           <label>Débit ↑ par client (Mbit/s)<input id="aUp" type="number" min="0.1" step="0.5" required value="1"></label>
           <label>Appareils en même temps<input id="aDev" type="number" min="1" max="20" required value="1"></label>
-          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">La durée ne pourra plus changer ensuite :
-            pour une autre durée, crée un autre forfait.</span></div>
+          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">La durée et le volume ne pourront plus changer ensuite :
+            pour d'autres valeurs, crée un autre forfait. Avec un volume, le code s'arrête dès que le temps OU les données sont épuisés
+            (ex. « 1 Go – 7 jours » : durée 7 jours, volume 1 Go).</span></div>
         </form>
       </div>
     </section>
@@ -1370,12 +1374,12 @@ function renderPlans() {
   const catSel = (id, v) => `<select data-f="category" data-id="${id}">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const num = (id, f, v, w, step, min) => `<input type="number" data-f="${f}" data-id="${id}" value="${v}" step="${step}" min="${min}" style="width:${w}px;text-align:right">`;
   const mb = (k) => k ? +(k / 1000).toFixed(2) : '';
-  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th class="n" title="Compté à partir de la 1re connexion">Délai d'utilisation (h)</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
+  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th>Volume</th><th class="n" title="Compté à partir de la 1re connexion">Délai d'utilisation (h)</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
     d.stock.map((s) => {
       const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
       return `<tr><td><input data-f="label" data-id="${s.id}" value="${esc(s.label)}" maxlength="30" style="width:130px;font-weight:700"><div class="muted" style="font-size:11px">profil ${esc(s.profile)}</div></td>
-        <td>${catSel(s.id, s.category)}</td><td>${esc(dur(s.uptime))}</td>
+        <td>${catSel(s.id, s.category)}</td><td>${esc(dur(s.uptime))}</td><td>${s.data_mb ? (s.data_mb >= 1024 ? String(+(s.data_mb / 1024).toFixed(1)).replace('.', ',') + ' Go' : s.data_mb + ' Mo') : '<span class="muted">illimité</span>'}</td>
         <td class="n">${num(s.id, 'validity', s.validity_s ? +(s.validity_s / 3600).toFixed(2) : '', 70, 1, 0.25)}<div class="muted" style="font-size:11px">${delai(s.validity_s)}</div></td>
         <td class="n">${num(s.id, 'price', s.price, 80, 50, 100)}</td>
         <td class="n">${num(s.id, 'down', mb(s.rate_down_k), 64, 0.5, 0.1)}</td>
@@ -1393,7 +1397,8 @@ $('addForm').onsubmit = async (e) => {
     await api('/pricing', { method:'POST', body: JSON.stringify({ zoneId: ZID, label: $('aLabel').value,
       category: $('aCat').value, duration: parseInt($('aDur').value, 10), unit: $('aUnit').value, price: parseInt($('aPrice').value, 10),
       rate_down_k: Math.round(parseFloat($('aDown').value) * 1000), rate_up_k: Math.round(parseFloat($('aUp').value) * 1000),
-      shared_users: parseInt($('aDev').value, 10), validity_h: $('aVal').value || undefined }) });
+      shared_users: parseInt($('aDev').value, 10), validity_h: $('aVal').value || undefined,
+      data_mb: $('aData').value ? parseInt($('aData').value, 10) : undefined }) });
     $('aLabel').value = ''; alert('Forfait créé. Le routeur de cette zone reçoit son profil et ses codes à la prochaine synchro.');
     loadPage();
   } catch (err) { oops(err); }

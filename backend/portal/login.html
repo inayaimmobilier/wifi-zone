@@ -275,6 +275,8 @@ function connexionCompte() {
   return true;
 }
 
+/* Volume de données : 500 -> « 500 Mo », 1024 -> « 1 Go », 1536 -> « 1,5 Go » */
+function vol(mb) { return mb >= 1024 ? String(+(mb / 1024).toFixed(1)).replace('.', ',') + ' Go' : mb + ' Mo'; }
 /* Messages d'erreur du routeur traduits */
 var MODE = 'code'; try { MODE = localStorage.getItem('dernier_mode') || 'code'; } catch (e) {}
 try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('acc-user').value = lastAcc; } catch (e) {}
@@ -286,6 +288,7 @@ try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('a
   if (raw.indexOf('invalid') >= 0 || raw.indexOf('password') >= 0) msg = acc
     ? "Identifiant ou mot de passe incorrect. Vérifie-les ou appelle le service client."
     : "Code incorrect. Vérifie-le : les codes ne contiennent jamais de O, de I, de L, de 0 ni de 1.";
+  else if (raw.indexOf('traffic') >= 0 || raw.indexOf('byte') >= 0) msg = "Ce code a consommé tout son volume de données. Achète un nouveau forfait.";
   else if (raw.indexOf('uptime') >= 0 || raw.indexOf('limit') >= 0) msg = acc
     ? "Ton crédit de temps est épuisé : touche « Recharger mon compte »."
     : "Ce code a fini son temps. Achète un nouveau forfait.";
@@ -487,10 +490,13 @@ function render(list) {
     a.querySelector('.lbl').textContent = (cats.length > 1 && c ? c[0] + ' ' : '') + o.label;
     a.querySelector('.px').innerHTML = fcfa(o.price) + ' <small>F</small>';
     a.querySelector('.per').textContent = perDay(o);
+    var sp = [];
+    if (o.data_mb) sp.push('📶 ' + vol(o.data_mb));
     if (o.rate_down_k) {
       var n = o.shared_users || 1;
-      a.querySelector('.spec').textContent = '⚡ ' + String(o.rate_down_k / 1000).replace('.', ',') + ' Mb/s · ' + n + ' appareil' + (n > 1 ? 's' : '');
+      sp.push('⚡ ' + String(o.rate_down_k / 1000).replace('.', ',') + ' Mb/s · ' + n + ' appareil' + (n > 1 ? 's' : ''));
     }
+    a.querySelector('.spec').textContent = sp.join(' · ');
     a.querySelector('.cta').textContent = o.available ? 'Acheter' : 'Épuisé';
     box.appendChild(a);
   });

@@ -97,6 +97,8 @@ const migrated = (async () => {
     // Délai d'utilisation : compté à partir de la 1re connexion. Par défaut = durée du forfait (1 heure -> 1 heure).
     // Modifiable par forfait, par lot / par code (tickets.validity_s) ou par compte (validity_override_s).
     'alter table pricings add column if not exists validity_s integer',
+    // Volume de données du forfait (Mo, vide = illimité) : le code est coupé quand il est consommé
+    'alter table pricings add column if not exists data_mb integer',
     `update pricings set validity_s = nullif(regexp_replace(uptime,'\\D','','g'),'')::int
         * case right(uptime,1) when 'h' then 3600 when 'd' then 86400 when 'w' then 604800 else 3600 end
       where validity_s is null`,
@@ -331,7 +333,7 @@ app.get('/api/zones/:id', async (req, res) => {
       'select id,name,locality,ssid,country,dial_code,support_phone from zones where id=$1', [req.params.id]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
-      select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,
+      select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,p.data_mb,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
       from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [z.id]);
     res.json({ zone: z, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined })) });
@@ -497,7 +499,7 @@ app.get('/api/router/sync', async (req, res) => {
         from pricings p
        where t.pricing_id=p.id and t.zone_id=$1 and t.status = any($2)
          and t.id in (select id from tickets where zone_id=$1 and status = any($2) order by id limit 300)
-      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled`, [z.id, statuses, batch]);
+      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb`, [z.id, statuses, batch]);
     // Codes suspendus / réactivés depuis le tableau de bord, pas encore appliqués par le routeur
     const { rows: flags } = await client.query(`
       update tickets set flag_batch=$2
@@ -552,7 +554,7 @@ app.get('/api/router/sync', async (req, res) => {
     const lines = ['# sync ' + new Date().toISOString(), ...pre];
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
-        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
+        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime}${t.data_mb > 0 ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
     }
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
@@ -1198,7 +1200,7 @@ app.use('/api/reseller/logout', reseller);
 app.get('/api/reseller/me', async (req, res) => {
   const r = req.rs;
   const [{ rows: offers }, { rows: [day] }, { rows: recent }] = await Promise.all([
-    db.query(`select p.id, p.label, p.price, p.uptime, p.category,
+    db.query(`select p.id, p.label, p.price, p.uptime, p.category, p.data_mb,
                 (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
                 from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [r.zone_id]),
     db.query(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross, coalesce(sum(commission),0)::int as earned
@@ -1436,7 +1438,7 @@ app.get('/api/admin/stats', async (req, res) => {
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),
       q(`select p.id, p.label, p.price, p.profile, p.active, p.category, p.uptime,
-                p.rate_up_k, p.rate_down_k, p.shared_users, p.validity_s,
+                p.rate_up_k, p.rate_down_k, p.shared_users, p.validity_s, p.data_mb,
                 count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free,
                 count(t.id) filter (where t.status in ('pending_router','pushing') and t.channel='online')::int as waiting,
                 count(t.id) filter (where t.status='sold')::int as sold,
@@ -2021,6 +2023,8 @@ function pricingFields(b, creating) {
   if (b.shared_users !== undefined || creating) out.shared_users = int(b.shared_users, 1, 20, 'Appareils : 1 à 20');
   if (b.sort !== undefined) out.sort = int(b.sort, 0, 999, 'Ordre invalide');
   if (b.validity_h !== undefined && b.validity_h !== null && b.validity_h !== '') out.validity_s = validityS(b.validity_h);
+  // Volume (Mo) : fixé à la création, comme la durée (les codes déjà sur le routeur le portent)
+  if (creating && b.data_mb !== undefined && b.data_mb !== null && b.data_mb !== '') out.data_mb = int(b.data_mb, 50, 1000000, 'Volume : 50 Mo à 1 000 Go');
   return out;
 }
 // Délai d'utilisation saisi en heures (0,25 h minimum, 2 ans maximum)
@@ -2054,10 +2058,10 @@ app.post('/api/admin/pricing', async (req, res) => {
     if (!z) throw new Error('Zone inconnue');
     const { rows: [{ m }] } = await db.query('select coalesce(max(sort),0)+1 as m from pricings where zone_id=$1', [z.id]);
     const { rows: [p] } = await db.query(
-      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s)
-       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb)
+       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
       [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users,
-       f.validity_s || durSec(`${n}${unit}`)]);   // par défaut : délai = durée du forfait
+       f.validity_s || durSec(`${n}${unit}`), f.data_mb || null]);   // par défaut : délai = durée du forfait
     await db.query("update pricings set profile='F' || id where id=$1", [p.id]);   // profil MikroTik : F12, F13...
     res.json({ id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }

@@ -21,6 +21,7 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
  <table>
   <tr><td>Code / identifiant</td><td>$(username)</td></tr>
   <tr class="big"><td>Temps restant</td><td>$(if session-time-left)$(session-time-left)$(else)—$(endif)</td></tr>
+  <tr class="big" id="rbrow" style="display:none"><td>Données restantes</td><td id="rb" data-b="$(remain-bytes-total)"></td></tr>
   <tr><td>Connecté depuis</td><td>$(uptime)</td></tr>
   <tr><td>Données reçues</td><td>$(bytes-out-nice)</td></tr>
   <tr><td>Données envoyées</td><td>$(bytes-in-nice)</td></tr>
@@ -29,5 +30,11 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
  <form action="$(link-logout)" name="logout"><input type="hidden" name="erase-cookie" value="on"><button type="submit">Me déconnecter</button></form>
  <p class="note" style="background:#fff7e8;color:#5a3d00;border-radius:12px;padding:12px;font-weight:600">💡 Quand votre temps sera fini, internet s'arrêtera :
    <b>coupez puis rallumez le Wi-Fi</b> de votre téléphone, la page Wi-Fi reviendra pour racheter ou entrer un nouveau code.</p>
+ <script>(function () {   // volume restant (forfaits en Go) : affiché seulement si le code a une limite
+  var e = document.getElementById('rb'), v = e.getAttribute('data-b'), b = parseInt(v, 10);
+  if (!(b >= 0) || String(b) !== v) return;
+  e.textContent = b >= 1073741824 ? String(+(b / 1073741824).toFixed(2)).replace('.', ',') + ' Go' : Math.round(b / 1048576) + ' Mo';
+  document.getElementById('rbrow').style.display = '';
+})();</script>
  <p class="note">Le temps restant se met à jour tout seul. Votre accès se termine aussi à la fin du délai d'utilisation de votre forfait.</p>
 </div></body></html>

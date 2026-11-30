@@ -60,7 +60,8 @@ function renderOffers() {
     name.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + (accMode() ? 'Recharge ' : '') + o.label + (ok ? '' : ' (épuisé)');
     if (o.rate_down_k) {
       const det = document.createElement('small'); det.style.cssText = 'display:block;font-weight:400;opacity:.75;font-size:13px';
-      det.textContent = 'Jusqu\'à ' + (o.rate_down_k / 1000).toLocaleString('fr-FR') + ' Mb/s · ' + (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1) > 1 ? 's' : '');
+      det.textContent = (o.data_mb && !accMode() ? (o.data_mb >= 1024 ? (+(o.data_mb / 1024).toFixed(1)).toLocaleString('fr-FR') + ' Go' : o.data_mb + ' Mo') + ' · ' : '') +
+        'Jusqu\'à ' + (o.rate_down_k / 1000).toLocaleString('fr-FR') + ' Mb/s · ' + (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1) > 1 ? 's' : '');
       name.appendChild(det);
     }
     const price = document.createElement('b'); price.textContent = fcfa(o.price);
