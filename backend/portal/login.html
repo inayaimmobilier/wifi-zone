@@ -290,6 +290,17 @@ var MODE = 'code'; try { MODE = localStorage.getItem('dernier_mode') || 'code'; 
 try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('acc-user').value = lastAcc; } catch (e) {}
 (function () {
   var e = byId('err'); if (!e) return;
+  // Erreur après le bouton « Essai gratuit » (le routeur renvoie l'identifiant interne T-adresse-MAC) :
+  // message clair, champ du code vidé, bouton d'essai masqué
+  if (/^T-/i.test(byId('code').value || '')) {
+    byId('code').value = '';
+    byId('errtxt').textContent = "Tu as déjà utilisé ton essai gratuit. Il n'est possible qu'une seule fois par jour et par téléphone. Achète un forfait pour continuer à surfer.";
+    var bb = document.createElement('div');
+    bb.innerHTML = '<button type="button" class="btn btn-go" onclick="tab(\'buy\')">🛒 Voir les forfaits</button>';
+    e.appendChild(bb);
+    byId('trial-box').style.display = 'none';
+    return;
+  }
   var acc = MODE === 'acc';
   if (acc) { byId('err-acc').appendChild(e); tab('acc'); }   // l'erreur concerne la connexion par compte
   var raw = (e.getAttribute('data-raw') || '').toLowerCase(), msg = '';
