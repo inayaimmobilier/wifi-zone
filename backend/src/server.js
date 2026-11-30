@@ -128,6 +128,19 @@ const migrated = (async () => {
        created_at timestamptz not null default now())`,
     // Droits de chaque revendeur (réglés par le gérant) ; comptes clients créés par un revendeur
     "alter table resellers add column if not exists perms jsonb not null default '{}'::jsonb",
+    // Publicités d'une zone (image embarquée dans le portail du routeur) et leurs statistiques par jour
+    `create table if not exists ads (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
+       title text not null, advertiser text, image text not null, text text, link_kind text not null default 'none', link text,
+       placement text not null default 'banner', seconds integer not null default 5, weight integer not null default 1,
+       starts_at timestamptz, ends_at timestamptz, active boolean not null default true, created_at timestamptz not null default now())`,
+    `create table if not exists ad_stats (
+       ad_id integer not null references ads(id) on delete cascade, day date not null default current_date,
+       views integer not null default 0, clicks integer not null default 0, primary key (ad_id, day))`,
+    // Sessions du gérant (application WiFi Pro, tableau de bord) : jeton stocké chiffré (sha256), révocable
+    `create table if not exists admin_sessions (
+       token_hash text primary key, device text, created_at timestamptz not null default now(),
+       last_seen_at timestamptz not null default now(), expires_at timestamptz not null)`,
     // Détaillant (niveau 2) rattaché à son grossiste (niveau 1) ; part du grossiste sur chaque vente de ses détaillants
     'alter table resellers add column if not exists parent_id integer references resellers(id) on delete set null',
     'alter table payments add column if not exists parent_commission integer not null default 0',
@@ -366,6 +379,11 @@ app.get('/api/cinetpay/notify', (_, res) => res.status(200).send('ok')); // test
 // Le logo du portail peut peser jusqu'à ~90 Ko : limite plus large pour ces seules adresses
 app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
 app.use(express.json({ limit: '20kb' }));
+app.use('/app', (req, res, next) => {
+  res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-cache' });
+  next();
+});
 app.use(express.static(path.join(__dirname, '..', 'public')));
 // Accueil : envoie vers la page d'achat (directement s'il n'y a qu'une zone)
 app.get('/', async (_, res) => {
@@ -420,6 +438,15 @@ app.get('/api/remaining', async (req, res) => {
 });
 
 const takeoverZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 60, keyGenerator: (req) => 'z:' + String(req.body?.zone || '') });
+const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+app.get('/api/ad/ev', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
+  const id = parseInt(req.query.id, 10), k = req.query.k === 'c' ? 'clicks' : 'views';
+  if (Number.isInteger(id) && id > 0)
+    await db.query(`insert into ad_stats(ad_id, day, ${k}) select id, current_date, 1 from ads where id=$1
+       on conflict (ad_id, day) do update set ${k} = ad_stats.${k} + 1`, [id]).catch(() => {});
+  res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }).send(GIF);
+});
+
 app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), takeoverZoneLimit, async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
@@ -549,6 +576,15 @@ async function checkRouter(req, res) {
   const { rows: [z] } = await db.query('select * from zones where id=$1', [zone]).catch(() => ({ rows: [] }));
   if (!z || !safeEq(token || '', z.router_token)) { res.status(403).send('# acces refuse\n'); return null; }
   return z;
+}
+
+// ---------------------------------------------------------------- PUBLICITÉS
+const MAX_LIVE_ADS = 5;   // au-delà, le portail devient trop lourd pour le routeur et les téléphones
+async function withAds(z) {
+  const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight from ads
+     where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
+     order by id limit ${MAX_LIVE_ADS}`, [z.id]).catch(() => ({ rows: [] }));
+  return { ...z, ads: rows };
 }
 
 // Le routeur récupère ici un script .rsc qui crée les nouveaux tickets.
@@ -717,7 +753,7 @@ app.get('/api/router/sync', async (req, res) => {
     }
     // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
     // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
-    const ph = portalHash(z);
+    const ph = portalHash(await withAds(z));
     if (ph !== z.portal_hash) {
       const f = (name) => `/tool fetch url="${PUBLIC_URL}/api/router/file?zone=${z.id}&token=${z.router_token}&name=${name}" mode=https check-certificate=yes dst-path="hotspot/${name}" output=file`;
       lines.push(`:do { ${f('login.html')}; ${f('alogin.html')}; ${f('status.html')}; ` +
@@ -1041,7 +1077,7 @@ app.get('/api/router/cfg-ack', async (req, res) => {
 // Pages du hotspot de la zone, téléchargées par le routeur lui-même
 app.get('/api/router/file', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
-  const f = hotspotFiles(PUBLIC_URL, z)[req.query.name];
+  const f = hotspotFiles(PUBLIC_URL, await withAds(z))[req.query.name];
   if (!f) return res.status(404).send('# fichier inconnu\n');
   res.type('text/html; charset=utf-8').send(f);
 });
@@ -1664,16 +1700,58 @@ const FEE = Number(process.env.COMMISSION_PERCENT || 3) / 100;  // commission Ci
 const OFFLINE = ['PAPIER', 'ESPECES', 'MOMO_DIRECT', 'REVENDEUR'];
 const OFFLINE_SQL = OFFLINE.map((m) => `'${m}'`).join(',');
 const adminLimiter = rateLimit({ windowMs: 15 * 60_000, max: 300 });
-function admin(req, res, next) {
+async function admin(req, res, next) {
   const pw = process.env.ADMIN_PASSWORD;
   const given = (req.get('Authorization') || '').replace(/^Bearer /, '');
   if (!pw || pw.length < 10) return res.status(503).json({ error: 'ADMIN_PASSWORD absent ou trop court (10 caractères min.)' });
   const key = 'adm:' + req.ip;
   if (lockedOut(key)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
-  if (!safeEq(given, pw)) { failed(key); return res.status(401).json({ error: 'Mot de passe incorrect' }); }
-  next();
+  if (safeEq(given, pw)) return next();
+  // jeton de session (application WiFi Pro) : 48 caractères hexadécimaux
+  if (/^[0-9a-f]{48}$/.test(given)) {
+    const { rows: [sess] } = await db.query(
+      "update admin_sessions set last_seen_at=now() where token_hash=$1 and expires_at > now() returning token_hash", [sha(given)]).catch(() => ({ rows: [] }));
+    if (sess) { req.adminToken = sess.token_hash; return next(); }
+    return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  }
+  failed(key); return res.status(401).json({ error: 'Mot de passe incorrect' });
 }
+// Connexion unique de l'application : « admin » + mot de passe du gérant, ou identifiant d'un vendeur
+app.post('/api/auth/login', rateLimit({ windowMs: 15 * 60_000, max: 30 }), async (req, res) => {
+  const login = String(req.body?.login || '').trim().toLowerCase(), password = String(req.body?.password || '');
+  const device = String(req.body?.device || '').slice(0, 80) || null;
+  if (login === 'admin' || login === 'gerant') {
+    const pw = process.env.ADMIN_PASSWORD, key = 'adm:' + req.ip;
+    if (!pw || pw.length < 10) return res.status(503).json({ error: 'Mot de passe du gérant non configuré' });
+    if (lockedOut(key)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
+    if (!safeEq(password, pw)) { failed(key); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' }); }
+    const token = crypto.randomBytes(24).toString('hex');
+    await db.query("insert into admin_sessions(token_hash,device,expires_at) values($1,$2,now()+interval '30 days')", [sha(token), device]);
+    await db.query('delete from admin_sessions where expires_at < now()').catch(() => {});
+    return res.json({ role: 'admin', token });
+  }
+  if (lockedOut('rs:' + login)) return res.status(429).json({ error: 'Trop d\'essais : compte bloqué 30 minutes. Contacte le gérant si besoin.' });
+  const { rows: [r] } = await db.query('select * from resellers where login=$1', [login]).catch(() => ({ rows: [] }));
+  if (!r || !checkPw(password, r.pass_hash)) { failed('rs:' + login); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' }); }
+  if (!r.active) return res.status(403).json({ error: 'Compte suspendu : contacte le gérant' });
+  const token = crypto.randomBytes(24).toString('hex');
+  await db.query("insert into reseller_sessions(token_hash,reseller_id,expires_at) values($1,$2,now()+interval '30 days')", [sha(token), r.id]);
+  res.json({ role: 'reseller', token });
+});
 app.use('/api/admin', adminLimiter, admin);
+// Déconnexion de cet appareil / de tous les appareils du gérant
+app.post('/api/admin/logout', async (req, res) => {
+  if (req.adminToken) await db.query('delete from admin_sessions where token_hash=$1', [req.adminToken]).catch(() => {});
+  res.json({ ok: true });
+});
+app.get('/api/admin/sessions', async (_, res) => {
+  const { rows } = await db.query("select device, created_at, last_seen_at from admin_sessions where expires_at > now() order by last_seen_at desc limit 20");
+  res.json(rows);
+});
+app.post('/api/admin/sessions/revoke', async (req, res) => {
+  const { rowCount } = await db.query('delete from admin_sessions where token_hash <> coalesce($1, \'\')', [req.adminToken || null]);
+  res.json({ revoked: rowCount });
+});
 // Toute modification réussie dans le tableau de bord réveille le routeur concerné (ou tous si la zone n'est pas connue)
 const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 app.use('/api/admin', (req, res, next) => {
@@ -2103,12 +2181,75 @@ app.put('/api/admin/zones/:id/branches', async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// ---------------------------------------------------------------- PUBLICITÉS (gérant)
+const AD_IMG = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+function adFields(b, creating) {
+  const o = {};
+  if (creating || b.title !== undefined) { o.title = String(b.title || '').trim().slice(0, 60); if (o.title.length < 2) throw new Error('Titre : 2 caractères minimum'); }
+  if (b.advertiser !== undefined) o.advertiser = String(b.advertiser || '').trim().slice(0, 60) || null;
+  if (creating || b.image !== undefined) {
+    if (!AD_IMG.test(b.image || '')) throw new Error('Image manquante ou invalide (PNG, JPEG ou WebP)');
+    if (b.image.length > 200_000) throw new Error('Image trop lourde : 150 Ko maximum après réduction');
+    o.image = b.image;
+  }
+  if (b.text !== undefined) o.text = String(b.text || '').trim().slice(0, 120) || null;
+  if (creating || b.placement !== undefined) { if (!['banner', 'interstitial'].includes(b.placement || 'banner')) throw new Error('Emplacement inconnu'); o.placement = b.placement || 'banner'; }
+  if (b.seconds !== undefined) { const n = Number(b.seconds); if (!Number.isInteger(n) || n < 3 || n > 15) throw new Error('Durée de la pub plein écran : 3 à 15 secondes'); o.seconds = n; }
+  if (b.weight !== undefined) { const n = Number(b.weight); if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error('Priorité : 1 à 10'); o.weight = n; }
+  if (b.active !== undefined) o.active = Boolean(b.active);
+  for (const k of ['starts_at', 'ends_at']) if (b[k] !== undefined) {
+    if (!b[k]) o[k] = null;
+    else { const d = new Date(b[k]); if (isNaN(d)) throw new Error('Date invalide'); o[k] = d; }
+  }
+  if (creating || b.link_kind !== undefined || b.link !== undefined) {
+    const kind = b.link_kind || 'none', v = String(b.link || '').trim();
+    if (kind === 'none') { o.link_kind = 'none'; o.link = null; }
+    else if (kind === 'tel' || kind === 'whatsapp') { const d = v.replace(/\D/g, ''); if (d.length < 8 || d.length > 15) throw new Error('Numéro de l\'annonceur invalide'); o.link_kind = kind; o.link = d; }
+    else if (kind === 'url') { if (!/^https?:\/\/[^\s"'<>]{4,300}$/.test(v)) throw new Error('Lien : commence par https://'); o.link_kind = 'url'; o.link = v; }
+    else throw new Error('Type de lien inconnu');
+  }
+  return o;
+}
+app.get('/api/admin/ads', async (req, res) => {
+  const { rows } = await db.query(`select a.id, a.title, a.advertiser, a.image, a.text, a.link_kind, a.link, a.placement, a.seconds, a.weight,
+       a.starts_at, a.ends_at, a.active, a.created_at,
+       coalesce(sum(s.views) filter (where s.day > current_date - 30),0)::int as views_30, coalesce(sum(s.clicks) filter (where s.day > current_date - 30),0)::int as clicks_30,
+       coalesce(sum(s.views),0)::int as views, coalesce(sum(s.clicks),0)::int as clicks,
+       coalesce(sum(s.views) filter (where s.day = current_date),0)::int as views_today,
+       (a.active and (a.starts_at is null or a.starts_at <= now()) and (a.ends_at is null or a.ends_at > now())) as live
+     from ads a left join ad_stats s on s.ad_id=a.id where a.zone_id=$1 group by a.id order by a.active desc, a.id desc`, [req.query.zone]).catch(() => ({ rows: [] }));
+  res.json({ list: rows, max_live: MAX_LIVE_ADS });
+});
+app.post('/api/admin/ads', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const f = adFields(b, true), keys = Object.keys(f);
+    const { rows: [a] } = await db.query(`insert into ads(zone_id,${keys.join(',')}) values($1,${keys.map((_, i) => '$' + (i + 2)).join(',')}) returning id`, [z.id, ...keys.map((k) => f[k])]);
+    res.json({ id: a.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/admin/ads/:id', async (req, res) => {
+  try {
+    const f = adFields(req.body || {}, false), keys = Object.keys(f);
+    if (!keys.length) return res.json({ ok: true });
+    const { rowCount } = await db.query(`update ads set ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')} where id=$1 and zone_id=$2`,
+      [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);
+    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Publicité inconnue' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/ads/:id', async (req, res) => {
+  const { rowCount } = await db.query('delete from ads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Publicité inconnue' });
+});
+
 // ---------------------------------------------------------------- ÉDITEUR DU PORTAIL
 app.get('/api/admin/zones/:id/portal', async (req, res) => {
   const z = await zoneOr404(req, res); if (!z) return;
   const { rows: offers } = await db.query('select label from pricings where zone_id=$1 and active order by sort, price', [z.id]);
   res.json({ portal: z.portal || {}, offers: offers.map((o) => o.label),
-    deployed: z.portal_hash === portalHash(z), deployed_at: z.portal_at, last_sync_at: z.last_sync_at });
+    deployed: z.portal_hash === portalHash(await withAds(z)), deployed_at: z.portal_at, last_sync_at: z.last_sync_at });
 });
 app.put('/api/admin/zones/:id/portal', async (req, res) => {
   try {
@@ -2136,7 +2277,8 @@ app.post('/api/admin/zones/:id/portal/preview', async (req, res) => {
   const draft = d && { color: HEX.test(d.color || '') ? d.color : undefined, accent: HEX.test(d.accent || '') ? d.accent : undefined,
     tagline: String(d.tagline || '').slice(0, 60), notice: String(d.notice || '').slice(0, 160), best: String(d.best || '').slice(0, 30),
     logo: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(d.logo || '') ? d.logo : undefined };
-  const page = portalPage(PUBLIC_URL, draft ? { ...z, portal: draft } : z)
+  const za = await withAds(z);
+  const page = portalPage(PUBLIC_URL, draft ? { ...za, portal: draft } : za)
     .replace(/\$\(if error\)[\s\S]*?\$\(endif\)/g, '')
     .replace(/\$\(link-login-only\)/g, '#').replace(/\$\([a-z-]+\)/g, '');
   res.type('text/html; charset=utf-8').send(page);

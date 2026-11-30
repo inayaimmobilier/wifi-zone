@@ -1,0 +1,823 @@
+/* WiFi Pro — application de gestion pour le gérant et les vendeurs (grossistes, détaillants).
+   Même serveur que le site : aucune clé ni mot de passe n'est stocké dans l'application, seulement un jeton
+   de session révocable. Verrouillage par code PIN, déconnexion automatique quand la session expire. */
+'use strict';
+(function () {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const F = (n) => (Number(n) || 0).toLocaleString('fr-FR') + ' F';
+  const N = (n) => (Number(n) || 0).toLocaleString('fr-FR');
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} },
+  };
+  const dt = (d) => d ? new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const ago = (d) => { if (!d) return 'jamais'; const s = Math.round((Date.now() - new Date(d)) / 1000);
+    return s < 60 ? 'à l\'instant' : s < 3600 ? `il y a ${Math.round(s / 60)} min` : s < 86400 ? `il y a ${Math.round(s / 3600)} h` : `il y a ${Math.round(s / 86400)} j`; };
+  const dur = (s) => { s = Math.max(0, Math.round(Number(s) || 0)); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? `${d} j ${h} h` : h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`; };
+  const bytes = (b) => { b = Number(b) || 0; return b >= 1073741824 ? (b / 1073741824).toFixed(2).replace('.', ',') + ' Go' : b >= 1048576 ? Math.round(b / 1048576) + ' Mo' : Math.round(b / 1024) + ' ko'; };
+
+  // ---------- icônes (traits simples, 24x24)
+  const P = {
+    home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+    live: 'M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v.01M2 12a10 10 0 0 1 20 0',
+    ticket: 'M3 8a2 2 0 0 0 0 4v4a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-4a2 2 0 0 1 0-4V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1zM14 4v13',
+    chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+    more: 'M4 6h16M4 12h16M4 18h16',
+    user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+    users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-5-6.7',
+    store: 'M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9h18M9 20v-6h6v6',
+    box: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
+    shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+    lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
+    router: 'M3 14h18v6H3zM7 17h.01M11 17h.01M8 14l-2-6M16 14l2-6M12 14V4',
+    bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
+    power: 'M12 3v9M6.5 7a8 8 0 1 0 11 0',
+    plug: 'M7 3v5M17 3v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v3',
+    save: 'M5 3h11l3 3v15H5zM8 3v6h8V3M8 21v-7h8v7',
+    refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+    plus: 'M12 5v14M5 12h14',
+    cash: 'M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9v.01M18 15v.01',
+    chev: 'M9 6l6 6-6 6',
+    globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+    out: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3',
+    eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    wallet: 'M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 7l12-4v4M17 14h.01',
+    tag: 'M3 12V3h9l9 9-9 9zM7.5 7.5h.01',
+    phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
+    wifi: 'M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01',
+    ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
+  };
+  const I = (n, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+
+  // ---------- état
+  const S = {
+    role: store.get('wp_role'), token: store.get('wp_role') === 'admin' ? store.get('wp_admin') : store.get('wp_rs'),
+    zone: store.get('wp_zone'), zones: [], view: null, sub: null, me: null, timer: null,
+  };
+  const root = $('#root');
+
+  // ---------- réseau
+  async function api(path, opts = {}) {
+    const base = S.role === 'admin' ? '/api/admin' : '/api/reseller';
+    const url = path.startsWith('/api/') ? path : base + path;
+    let r;
+    try {
+      r = await fetch(url, { method: opts.method || (opts.body ? 'POST' : 'GET'), cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
+        body: opts.body ? JSON.stringify(opts.body) : undefined });
+    } catch (e) { throw new Error('Pas de connexion internet. Vérifie le réseau puis réessaie.'); }
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 401 && !url.endsWith('/login')) { logout('Ta session a expiré : reconnecte-toi.'); throw new Error('401'); }
+    if (!r.ok) throw new Error(d.error || 'Erreur ' + r.status);
+    return d;
+  }
+  const zq = () => 'zone=' + encodeURIComponent(S.zone || '');
+
+  // ---------- retours visuels
+  let toastT;
+  function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, 2600); }
+  const oops = (e) => { if (e && e.message !== '401') toast(e.message || 'Erreur', true); };
+  function sheet(html, mount) {
+    const layer = $('#sheet-layer');
+    layer.innerHTML = `<div class="back"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+    const close = () => { layer.innerHTML = ''; };
+    $('.back', layer).onclick = close;
+    if (mount) mount($('.sheet', layer), close);
+    return close;
+  }
+  function confirmSheet(title, text, okLabel, danger) {
+    return new Promise((res) => {
+      sheet(`<h2>${esc(title)}</h2><div class="sub">${esc(text)}</div><div class="stack">
+        <button class="btn ${danger ? 'danger' : ''}" data-ok>${esc(okLabel || 'Confirmer')}</button><button class="btn ghost" data-no>Annuler</button></div>`,
+        (el, close) => { $('[data-ok]', el).onclick = () => { close(); res(true); }; $('[data-no]', el).onclick = () => { close(); res(false); }; });
+    });
+  }
+  function promptSheet(title, label, opts = {}) {
+    return new Promise((res) => {
+      sheet(`<h2>${esc(title)}</h2>${opts.sub ? `<div class="sub">${esc(opts.sub)}</div>` : ''}<label class="f">${esc(label)}</label>
+        <input class="in" data-v type="${opts.type || 'text'}" inputmode="${opts.inputmode || 'text'}" value="${esc(opts.value || '')}" placeholder="${esc(opts.placeholder || '')}">
+        <div class="stack"><button class="btn" data-ok>${esc(opts.ok || 'Valider')}</button><button class="btn ghost" data-no>Annuler</button></div>`,
+        (el, close) => { const i = $('[data-v]', el); setTimeout(() => i.focus(), 150);
+          $('[data-ok]', el).onclick = () => { close(); res(i.value); }; $('[data-no]', el).onclick = () => { close(); res(null); }; });
+    });
+  }
+  const loading = () => '<div class="skel"></div><div class="skel"></div><div class="skel" style="height:140px"></div>';
+  const emptyBox = (icon, text) => `<div class="empty">${I(icon, 1.6)}${esc(text)}</div>`;
+  const shareWA = (text, phone) => { const tel = String(phone || '').replace(/\D/g, ''); location.href = `https://wa.me/${tel}?text=${encodeURIComponent(text)}`; };
+  const copy = (t) => (navigator.clipboard ? navigator.clipboard.writeText(t).then(() => toast('Copié ✓')) : toast('Copie impossible sur cet appareil', true));
+
+  // ====================================================================== CONNEXION
+  function showLogin(msg) {
+    clearInterval(S.timer);
+    root.innerHTML = `<div class="auth">
+      <div class="brandline"><div class="logo-big">${I('wifi', 2.4)}</div><h1>WiFi <b>Pro</b></h1><p>Gestion des zones Wi-Fi, des ventes et des revendeurs</p></div>
+      <form class="card" id="lf" autocomplete="on">
+        <label class="f" for="lu">Identifiant</label>
+        <input class="in" id="lu" autocapitalize="none" autocorrect="off" autocomplete="username" placeholder="« admin » pour le gérant, ou ton identifiant vendeur" required>
+        <label class="f" for="lp">Mot de passe</label>
+        <div class="pw-wrap"><input class="in" id="lp" type="password" autocomplete="current-password" required><button type="button" id="eye" aria-label="Afficher le mot de passe">${I('eye')}</button></div>
+        <button class="btn" style="margin-top:18px" id="lb">Se connecter</button>
+        <div id="lerr">${msg ? `<div class="err">${esc(msg)}</div>` : ''}</div>
+      </form>
+      <div class="secure-note">${I('shield')} Connexion chiffrée · session révocable à distance</div></div>`;
+    $('#eye').onclick = () => { const p = $('#lp'); p.type = p.type === 'password' ? 'text' : 'password'; };
+    $('#lf').onsubmit = async (e) => {
+      e.preventDefault(); $('#lb').disabled = true; $('#lerr').innerHTML = '';
+      try {
+        const r = await api('/api/auth/login', { body: { login: $('#lu').value, password: $('#lp').value, device: (navigator.userAgent.match(/\(([^)]+)\)/) || [])[1] || 'Appareil' } });
+        S.role = r.role; S.token = r.token; store.set('wp_role', r.role);
+        store.set(r.role === 'admin' ? 'wp_admin' : 'wp_rs', r.token);
+        $('#lp').value = '';
+        start();
+        return;
+      } catch (x) { $('#lerr').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+      if ($('#lb')) $('#lb').disabled = false;
+    };
+  }
+  async function logout(msg, remote) {
+    if (remote) { try { await api(S.role === 'admin' ? '/logout' : '/logout', { body: {} }); } catch (e) {} }
+    store.set('wp_admin', null); store.set('wp_rs', null); store.set('wp_role', null); store.set('rtok', null);
+    S.role = null; S.token = null; S.me = null; showLogin(msg);
+  }
+
+  // ====================================================================== VERROUILLAGE PIN
+  const PIN_KEY = 'wp_pin';
+  async function hashPin(pin, salt) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pin));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let hiddenAt = 0, locked = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (store.get(PIN_KEY) && S.token && hiddenAt && Date.now() - hiddenAt > 2 * 60_000) lockScreen();
+  });
+  function pinPad(title, sub, onDone) {
+    const el = document.createElement('div'); el.className = 'lock';
+    let v = '';
+    el.innerHTML = `<div class="logo-big">${I('lock', 2.2)}</div><h2>${esc(title)}</h2><p>${esc(sub)}</p><div class="pins">${'<i></i>'.repeat(4)}</div>
+      <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-n="${n}">${n}</button>`).join('')}<button class="t" data-x>Effacer</button><button data-n="0">0</button><button class="t" data-q></button></div>`;
+    const draw = () => $$('.pins i', el).forEach((d, i) => d.classList.toggle('f', i < v.length));
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.x !== undefined) v = v.slice(0, -1);
+      else if (b.dataset.n !== undefined && v.length < 4) v += b.dataset.n;
+      else if (b.dataset.q !== undefined && b.textContent) { el.remove(); onDone(null); return; }
+      draw();
+      if (v.length === 4) { const ok = await onDone(v); if (ok === false) { const p = $('.pins', el); p.classList.add('shake'); setTimeout(() => p.classList.remove('shake'), 400); v = ''; draw(); } else el.remove(); }
+    });
+    document.body.appendChild(el);
+    return el;
+  }
+  function lockScreen() {
+    if (locked) return; locked = true;
+    let tries = 0;
+    const el = pinPad('WiFi Pro verrouillé', 'Entre ton code PIN', async (pin) => {
+      const [salt, h] = String(store.get(PIN_KEY)).split(':');
+      if (await hashPin(pin, salt) === h) { locked = false; return true; }
+      if (++tries >= 5) { locked = false; store.set(PIN_KEY, null); el.remove(); logout('Trop d\'essais de code PIN : reconnecte-toi avec ton mot de passe.', true); return true; }
+      return false;
+    });
+    const q = $('[data-q]', el); q.textContent = 'Déconnexion';
+    q.onclick = (e) => { e.stopPropagation(); locked = false; el.remove(); store.set(PIN_KEY, null); logout('', true); };
+  }
+  function setPin() {
+    pinPad('Nouveau code PIN', 'Choisis 4 chiffres', async (p1) => {
+      if (p1 === null) return true;
+      setTimeout(() => pinPad('Confirme le code PIN', 'Retape les 4 chiffres', async (p2) => {
+        if (p2 === null) return true;
+        if (p2 !== p1) { toast('Les deux codes ne correspondent pas', true); return true; }
+        const salt = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        store.set(PIN_KEY, salt + ':' + await hashPin(p1, salt)); toast('Code PIN activé ✓'); render(); return true;
+      }), 50);
+      return true;
+    });
+  }
+
+  // ====================================================================== COQUILLE
+  const NAV = {
+    admin: [['home', 'Accueil', 'home'], ['live', 'En direct', 'live'], ['codes', 'Codes', 'ticket'], ['sales', 'Ventes', 'chart'], ['more', 'Plus', 'more']],
+    reseller: [['sell', 'Vendre', 'cash'], ['rcodes', 'Mes codes', 'ticket'], ['rstats', 'Stats', 'chart'], ['raccounts', 'Comptes', 'users'], ['more', 'Plus', 'more']],
+  };
+  function shell() {
+    const nav = NAV[S.role].filter(([k]) => S.role === 'admin' || allowedR(k));
+    root.innerHTML = `<div class="app"><header class="topbar"><div class="row1">
+        <div class="title"><small id="tb-sub"></small><b id="tb-title">WiFi Pro</b></div>
+        <button class="iconbtn" id="tb-ref" aria-label="Actualiser">${I('refresh')}</button></div>
+        <select class="zonepick" id="zp" hidden aria-label="Zone Wi-Fi"></select></header>
+      <main id="view"></main>
+      <nav class="nav" style="grid-template-columns:repeat(${nav.length},1fr)">${nav.map(([k, l, ic]) => `<button data-v="${k}"><span class="ico">${I(ic)}</span>${l}</button>`).join('')}</nav></div>`;
+    $('.nav').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); };
+    $('#tb-ref').onclick = () => render(true);
+    $('#zp').onchange = () => { S.zone = $('#zp').value; store.set('wp_zone', S.zone); render(); };
+  }
+  function allowedR(k) {
+    const p = S.me?.perms || {};
+    return !!{ sell: p.sell, rcodes: p.codes, rstats: p.stats, raccounts: p.recharge || p.create_accounts, more: true }[k];
+  }
+  function go(v, sub) { S.view = v; S.sub = sub || null; store.set('wp_view', v); render(); window.scrollTo(0, 0); }
+  function setTitle(title, sub) { $('#tb-title').textContent = title; $('#tb-sub').textContent = sub || ''; }
+  async function render(spin) {
+    if (!S.token) return showLogin();
+    $$('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
+    const v = $('#view'); if (!v) return;
+    const ref = $('#tb-ref'); if (spin) ref.classList.add('spin');
+    const fn = VIEWS[S.sub || S.view] || VIEWS[S.role === 'admin' ? 'home' : 'sell'];
+    if (!v.innerHTML || !spin) v.innerHTML = loading();
+    try { await fn(v); } catch (e) { if (e.message !== '401') v.innerHTML = `<div class="card">${emptyBox('ban', e.message)}<button class="btn ghost" id="retry">Réessayer</button></div>`, $('#retry') && ($('#retry').onclick = () => render()); }
+    ref.classList.remove('spin');
+  }
+  const back = (label = 'Retour') => `<button class="btn ghost sm" data-back style="margin-bottom:12px">‹ ${esc(label)}</button>`;
+  function bindBack(v) { const b = $('[data-back]', v); if (b) b.onclick = () => go('more'); }
+
+  async function loadZones() {
+    S.zones = await api('/zones');
+    if (!S.zones.some((z) => z.id === S.zone)) S.zone = S.zones[0]?.id || null;
+    store.set('wp_zone', S.zone);
+    const zp = $('#zp');
+    zp.hidden = S.zones.length < 1;
+    zp.innerHTML = S.zones.map((z) => `<option value="${esc(z.id)}" ${z.id === S.zone ? 'selected' : ''}>📶 ${esc(z.name)}${z.locality ? ' · ' + esc(z.locality) : ''}</option>`).join('');
+  }
+  const zoneObj = () => S.zones.find((z) => z.id === S.zone) || {};
+
+  // ====================================================================== GÉRANT : ACCUEIL
+  const VIEWS = {};
+  VIEWS.home = async (v) => {
+    await loadZones();
+    if (!S.zone) { v.innerHTML = `<div class="card">${emptyBox('wifi', 'Aucune zone : crée ta première zone depuis le tableau de bord complet (Plus › Tableau de bord complet).')}</div>`; return; }
+    const z = zoneObj();
+    setTitle(z.name || 'Accueil', 'Tableau de bord');
+    const [st, live] = await Promise.all([api(`/stats?${zq()}&days=30`), api(`/live?${zq()}`)]);
+    const k = st.kpi || {}, s = live.status, online = s && s.age != null && s.age < 180;
+    const wan = !z.wan2_port ? '' : z.wan === '2' ? ' · 📶 sur la 4G de secours' : z.wan === '1' ? ' · 🛰️ Starlink' : '';
+    const openAlerts = (live.alerts || []).filter((a) => !a.resolved_at);
+    v.innerHTML = `
+      <div class="card status"><span class="dot ${online ? 'ok' : 'bad'}"></span><div class="t"><b>${online ? 'Routeur en ligne' : 'Routeur hors ligne'}</b>
+        <span>${s ? `${esc(s.board || 'MikroTik')} · synchro ${ago(z.last_sync_at)}${wan}` : 'Jamais connecté'}</span></div>
+        <span class="badge b-br">${N(s?.active)} connecté${(s?.active || 0) > 1 ? 's' : ''}</span></div>
+      <div class="kpis">
+        <div class="kpi hero"><small>Ventes aujourd'hui</small><b>${F(k.today_gross)}</b><span>${N(k.today_tickets)} vente${k.today_tickets > 1 ? 's' : ''}</span></div>
+        <div class="kpi"><small>7 jours</small><b>${F(k.week_gross)}</b></div>
+        <div class="kpi"><small>30 jours</small><b>${F(k.month_gross)}</b><span>net ${F(k.month_net)}</span></div>
+        <div class="kpi"><small>Pic du jour</small><b>${N(live.peak_today)}</b><span>clients en même temps</span></div>
+        <div class="kpi"><small>Codes sur le routeur</small><b>${N(s?.users)}</b></div>
+      </div>
+      <div class="sec-title">Actions rapides</div>
+      <div class="actions">
+        <button class="qa" data-qa="sell"><span class="ic">${I('cash')}</span>Vendre</button>
+        <button class="qa or" data-qa="kick_all"><span class="ic">${I('plug')}</span>Tout couper</button>
+        <button class="qa" data-qa="backup"><span class="ic">${I('save')}</span>Sauvegarde</button>
+        <button class="qa red" data-qa="reboot"><span class="ic">${I('power')}</span>Redémarrer</button>
+      </div>
+      ${openAlerts.length ? `<div class="sec-title">Alertes en cours</div><div class="list">${openAlerts.map((a) => `<div class="item"><div class="av" style="background:var(--${a.level === 'bad' ? 'bad' : 'warn'}-bg);color:var(--${a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
+        <div class="tx"><b>${esc(a.message)}</b><span>${dt(a.created_at)}</span></div></div>`).join('')}</div>` : ''}
+      <div class="sec-title">Stock de codes en ligne</div>
+      <div class="list">${(st.stock || []).filter((p) => p.active).map((p) => { const pc = Math.min(100, Math.round(p.free / (st.stock_target || 60) * 100));
+        return `<div class="item" style="cursor:default"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)}</b><div class="prog"><div style="width:${pc}%;background:${p.free < 10 ? 'var(--bad)' : 'var(--brand2)'}"></div></div></div>
+          <div class="rt"><b>${N(p.free)}</b><span class="note">${F(p.price)}</span></div></div>`; }).join('') || emptyBox('tag', 'Aucun forfait')}</div>`;
+    v.onclick = async (e) => {
+      const b = e.target.closest('[data-qa]'); if (!b) return;
+      const q = b.dataset.qa;
+      if (q === 'sell') return sellSheet(st.stock || []);
+      const txt = { kick_all: ['Déconnecter tout le monde ?', 'Les clients gardent leur temps restant et devront retaper leur code.', 'Tout déconnecter'],
+        backup: ['Sauvegarder le routeur ?', 'Crée la sauvegarde wz-auto dans les fichiers du routeur.', 'Sauvegarder'],
+        reboot: ['Redémarrer le routeur ?', 'Tout le monde est coupé 1 à 2 minutes.', 'Redémarrer'] }[q];
+      if (!await confirmSheet(txt[0], txt[1], txt[2], q !== 'backup')) return;
+      try { await api('/commands', { body: { zoneId: S.zone, kind: q } }); toast('Commande envoyée au routeur ✓'); } catch (x) { oops(x); }
+    };
+  };
+
+  // vente directe (espèces / Mobile Money reçu) par le gérant
+  function sellSheet(stock) {
+    const offers = stock.filter((p) => p.active);
+    let chosen = null;
+    sheet(`<h2>Vendre un code</h2><div class="sub">Le client te paie en espèces ou par Mobile Money : un code lui est attribué.</div>
+      <div class="offers">${offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? N(o.free) + ' en stock' : 'épuisé'}</small></button>`).join('')}</div>
+      <label class="f">Paiement</label><select class="in" id="sm"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📱 Mobile Money reçu</option></select>
+      <label class="f">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
+      <div class="stack"><button class="btn" id="sg" disabled>Choisis un forfait</button></div><div id="sr"></div>`, (el) => {
+      $('.offers', el).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
+        $$('.offer', el).forEach((x) => x.classList.toggle('sel', x === b)); chosen = offers.find((o) => String(o.id) === b.dataset.o);
+        $('#sg', el).disabled = false; $('#sg', el).textContent = `Vendre « ${chosen.label} » — ${F(chosen.price)}`; };
+      $('#sg', el).onclick = async () => {
+        $('#sg', el).disabled = true;
+        try {
+          const r = await api('/sell', { body: { zoneId: S.zone, pricingId: chosen.id, method: $('#sm', el).value, phone: $('#sp', el).value } });
+          const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Merci !`;
+          $('#sr', el).innerHTML = `<div class="card" style="margin-top:14px;text-align:center;background:var(--ok-bg)"><div class="note">Code à donner au client</div>
+            <div class="bigcode code">${esc(r.code)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}</div>
+            <div class="grid2" style="margin-top:12px"><button class="btn soft" id="c1">${I('copy')} Copier</button><button class="btn wa" id="w1">WhatsApp</button></div></div>`;
+          $('#c1', el).onclick = () => copy(msg); $('#w1', el).onclick = () => shareWA(msg, $('#sp', el).value ? (zoneObj().dial_code || '225') + $('#sp', el).value.replace(/\D/g, '').replace(/^0?/, '0') : '');
+        } catch (x) { oops(x); $('#sg', el).disabled = false; }
+      };
+    });
+  }
+
+  // ====================================================================== GÉRANT : EN DIRECT
+  VIEWS.live = async (v) => {
+    if (!S.zones.length) await loadZones();
+    setTitle('En direct', zoneObj().name);
+    const d = await api(`/live?${zq()}`);
+    const list = (d.sessions || []).slice().sort((a, b) => (b.dl || 0) - (a.dl || 0));
+    const mx = Math.max(1, ...(d.hours || []).map((h) => h.max));
+    v.innerHTML = `<div class="kpis"><div class="kpi"><small>Connectés</small><b>${N(list.length)}</b></div><div class="kpi"><small>Pic du jour</small><b>${N(d.peak_today)}</b></div></div>
+      <div class="card"><h3>Clients sur 24 h</h3><div class="bars">${(d.hours || []).map((h) => `<div title="${h.h} h : ${h.max}" style="height:${Math.round(h.max / mx * 100)}%"></div>`).join('')}</div>
+        <div class="bars-l"><span>${esc(d.hours?.[0]?.h || '')} h</span><span>maintenant</span></div></div>
+      <div class="sec-title">Clients connectés</div>
+      <div class="list">${list.length ? list.map((c, i) => { const trial = /^T-/.test(c.user || '');
+        return `<div class="item" data-i="${i}"><div class="av">${trial ? '🎁' : I('user')}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`}</b>
+          <span>${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
+        : emptyBox('live', 'Personne n\'est connecté pour l\'instant.')}</div>`;
+    $('.list:last-of-type', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const c = list[+it.dataset.i];
+      sheet(`<h2>${/^T-/.test(c.user) ? 'Essai gratuit' : esc(c.user)}</h2><div class="sub">${esc(c.label || '')}</div>
+        <div class="kv"><span>Appareil</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
+          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left ? dur(c.left) : '—'}</b></div>
+        <div class="stack"><button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
+        $('[data-k]', el).onclick = async () => { try { await api('/commands', { body: { zoneId: S.zone, kind: 'kick', mac: c.mac } }); close(); toast('Déconnexion envoyée ✓'); } catch (x) { oops(x); } };
+        $('[data-b]', el).onclick = async () => {
+          close();
+          const h = await promptSheet('Bloquer l\'appareil', 'Durée en heures (vide = toujours)', { inputmode: 'decimal', ok: 'Bloquer', sub: c.mac });
+          if (h === null) return;
+          try { await api('/devices', { body: { zoneId: S.zone, mac: c.mac, name: 'Bloqué (' + (c.user || '').slice(0, 12) + ')', kind: 'block', hours: h || undefined } }); toast('Appareil bloqué ✓'); } catch (x) { oops(x); }
+        };
+      });
+    };
+  };
+
+  // ====================================================================== GÉRANT : CODES
+  let codeFilter = 'all', codeQ = '', codeRows = [];
+  const CF = [['all', 'Tous', 'total'], ['available', 'Disponibles', 'available'], ['sold', 'Vendus', 'sold'], ['used', 'Utilisés', 'used'], ['expired', 'Expirés', 'expired'], ['paper', 'Papier', 'paper'], ['disabled', 'Suspendus', 'disabled']];
+  function codeState(r) {
+    if (r.disabled) return '<span class="badge b-bad">Suspendu</span>';
+    if (r.expired) return '<span class="badge b-mu">Expiré</span>';
+    if (r.online) return '<span class="badge b-br">🟢 Connecté</span>';
+    if (r.first_used_at) return '<span class="badge b-ok">En cours</span>';
+    if (r.status === 'sold') return '<span class="badge b-warn">Vendu</span>';
+    return '<span class="badge b-ok">Disponible</span>';
+  }
+  VIEWS.codes = async (v, more) => {
+    if (!S.zones.length) await loadZones();
+    setTitle('Codes & tickets', zoneObj().name);
+    const d = await api(`/tickets?${zq()}&filter=${codeFilter}&q=${encodeURIComponent(codeQ)}&limit=60&offset=${more ? codeRows.length : 0}`);
+    codeRows = more ? codeRows.concat(d.rows) : d.rows;
+    const c = d.count || {};
+    v.innerHTML = `<div class="searchbar"><input class="in" id="cq" placeholder="Code, lot ou numéro du client" value="${esc(codeQ)}" inputmode="search"></div>
+      <div class="chips">${CF.map(([k, l, n]) => `<button class="chip ${codeFilter === k ? 'on' : ''}" data-f="${k}">${l}<span class="n">${N(c[n])}</span></button>`).join('')}</div>
+      <div class="list" id="cl">${codeRows.length ? codeRows.map((r, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(r.code)}</b>
+        <span>${esc(r.label)} · ${r.sold_at ? 'vendu ' + dt(r.sold_at) : r.channel === 'paper' ? 'papier ' + esc(r.lot || '') : 'en stock'}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div>
+        <div class="rt">${codeState(r)}</div></div>`).join('') : emptyBox('ticket', 'Aucun code ne correspond.')}</div>
+      ${codeRows.length < (c.matching || 0) ? '<button class="btn ghost sm more-btn" id="cm">Afficher plus</button>' : ''}`;
+    let t; $('#cq', v).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { codeQ = e.target.value.trim(); VIEWS.codes(v); }, 400); };
+    $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { codeFilter = b.dataset.f; VIEWS.codes(v); } };
+    if ($('#cm', v)) $('#cm', v).onclick = () => VIEWS.codes(v, true);
+    $('#cl', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) codeSheet(codeRows[+it.dataset.i], v); };
+  };
+  function codeSheet(r, v) {
+    const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
+    sheet(`<h2 class="code" style="font-size:26px">${esc(r.code)}</h2><div class="sub">${esc(r.label)} · ${F(r.price)} ${codeState(r)}</div>
+      <div class="kv"><span>Origine</span><b>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'Vente en ligne'}</b><span>Vendu</span><b>${dt(r.sold_at)}</b>
+        <span>1re connexion</span><b>${dt(r.first_used_at)}</b><span>Fin</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>
+        <span>Client</span><b>${esc(r.phone || '—')}</b></div>
+      <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+        ${r.disabled || r.expired ? `<button class="btn" data-on>✅ Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>⛔ Suspendre</button>'}
+        <button class="btn ghost" data-d>⏱ Changer le délai d'utilisation</button></div>`, (el, close) => {
+      $('[data-c]', el).onclick = () => copy(msg);
+      $('[data-w]', el).onclick = () => shareWA(msg, r.phone);
+      const tog = async (dis) => { try { const x = await api('/tickets/disable', { body: { zone: S.zone, ids: [r.id], disabled: dis } }); close(); toast(dis ? 'Code suspendu ✓' : x.renewed ? 'Code remis à neuf ✓' : 'Code réactivé ✓'); VIEWS.codes(v); } catch (x) { oops(x); } };
+      if ($('[data-on]', el)) $('[data-on]', el).onclick = () => tog(false);
+      if ($('[data-off]', el)) $('[data-off]', el).onclick = () => tog(true);
+      $('[data-d]', el).onclick = async () => {
+        close(); const h = await promptSheet('Délai d\'utilisation', 'En heures, compté depuis la 1re connexion (vide = celui du forfait)', { inputmode: 'decimal' });
+        if (h === null) return;
+        try { await api('/tickets/validity', { body: { zone: S.zone, ids: [r.id], validity_h: h || null } }); toast('Délai modifié ✓'); VIEWS.codes(v); } catch (x) { oops(x); }
+      };
+    });
+  }
+
+  // ====================================================================== GÉRANT : VENTES
+  let salesDays = 7;
+  VIEWS.sales = async (v) => {
+    if (!S.zones.length) await loadZones();
+    setTitle('Ventes', zoneObj().name);
+    const st = await api(`/stats?${zq()}&days=${salesDays}`);
+    const total = (st.daily || []).reduce((a, d) => ({ g: a.g + d.gross, n: a.n + d.net, t: a.t + d.tickets }), { g: 0, n: 0, t: 0 });
+    const mx = Math.max(1, ...(st.daily || []).map((d) => d.gross));
+    const CH = { revendeur: '🏪 Revendeurs', compte: '👤 Comptes', papier: '🎫 Papier', direct: '💵 Vente directe', en_ligne: '📱 En ligne' };
+    v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']].map(([d, l]) => `<button class="chip ${salesDays === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
+      <div class="kpis"><div class="kpi hero"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
+      <div class="card"><h3>Ventes par jour</h3><div class="bars">${(st.daily || []).slice(-30).map((d) => `<div title="${d.day} : ${F(d.gross)}" style="height:${Math.round(d.gross / mx * 100)}%"></div>`).join('')}</div></div>
+      <button class="btn" id="sell" style="margin-bottom:12px">${I('cash')} Vendre un code</button>
+      <div class="sec-title">Par canal</div><div class="list">${(st.byChannel || []).map((c) => `<div class="item" style="cursor:default"><div class="tx"><b>${CH[c.channel] || esc(c.channel)}</b><span>${N(c.tickets)} vente(s)</span></div><div class="rt"><b>${F(c.gross)}</b></div></div>`).join('') || emptyBox('chart', 'Aucune vente sur la période')}</div>
+      <div class="sec-title">Par forfait</div><div class="list">${(st.byPricing || []).map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.tickets)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b></div></div>`).join('') || emptyBox('tag', '—')}</div>
+      <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
+        <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? '🏪 ' + p.reseller : p.account ? '👤 ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
+        <div class="rt"><b>${F(p.amount)}</b><span class="badge ${p.status === 'success' ? 'b-ok' : p.status === 'pending' ? 'b-warn' : 'b-bad'}">${p.status === 'success' ? 'payé' : esc(p.status)}</span></div></div>`).join('') || emptyBox('cash', '—')}</div>`;
+    $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { salesDays = +b.dataset.d; VIEWS.sales(v); } };
+    $('#sell', v).onclick = () => sellSheet(st.stock || []);
+  };
+
+  // ====================================================================== PLUS (menu)
+  VIEWS.more = async (v) => {
+    const pin = !!store.get(PIN_KEY);
+    if (S.role === 'admin') {
+      setTitle('Plus', zoneObj().name);
+      const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
+      v.innerHTML = `<div class="sec-title">Gestion</div><div class="list">
+          ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
+          ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}
+          ${it('plans', 'tag', 'Forfaits & prix', 'Prix, mise en vente')}
+          ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}</div>
+        <div class="sec-title">Réseau</div><div class="list">
+          ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
+          ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
+          ${it('full', 'globe', 'Tableau de bord complet', 'Portail, équipements, réglages avancés')}</div>
+        <div class="sec-title">Sécurité</div><div class="list">
+          ${it('security', 'lock', 'Sécurité', (pin ? 'Code PIN actif' : 'Code PIN non activé') + ' · appareils connectés')}
+          <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
+        <p class="note" style="text-align:center;margin-top:18px">WiFi Pro · gérant</p>`;
+    } else {
+      const p = S.me?.perms || {};
+      setTitle('Plus', S.me?.name);
+      const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
+      v.innerHTML = `<div class="list">
+          ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
+          ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
+          ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
+          <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
+        <p class="note" style="text-align:center;margin-top:18px">WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
+    }
+    v.onclick = async (e) => {
+      const b = e.target.closest('[data-s]'); if (!b) return;
+      const s = b.dataset.s;
+      if (s === 'logout') { if (await confirmSheet('Se déconnecter ?', 'Tu devras retaper ton identifiant et ton mot de passe.', 'Se déconnecter', true)) logout('', true); return; }
+      if (s === 'full') { location.href = '/admin.html#home'; return; }
+      go('more', s);
+    };
+  };
+
+  // ---------- comptes clients (gérant)
+  VIEWS.accounts = async (v) => {
+    setTitle('Comptes clients', zoneObj().name);
+    const [rows, st] = await Promise.all([api(`/accounts?${zq()}`), api(`/stats?${zq()}&days=7`)]);
+    const offers = (st.stock || []).filter((p) => p.active);
+    v.innerHTML = `${back()}<button class="btn" id="na" style="margin-bottom:12px">${I('plus')} Nouveau compte</button>
+      <div class="list">${rows.length ? rows.map((a, i) => `<div class="item" data-i="${i}"><div class="av">${esc((a.name || a.login)[0].toUpperCase())}</div>
+        <div class="tx"><b>${esc(a.name || a.login)} ${a.online ? '<span class="badge b-br">🟢</span>' : ''}${a.disabled ? '<span class="badge b-bad">suspendu</span>' : ''}</b>
+        <span>${esc(a.login)} · ${esc(a.plan || 'aucun forfait')}</span></div><div class="rt"><b>${dur(a.remaining_s)}</b><span class="note">restant</span></div></div>`).join('') : emptyBox('users', 'Aucun compte client.')}</div>`;
+    bindBack(v);
+    $('#na', v).onclick = () => sheet(`<h2>Nouveau compte client</h2><div class="sub">Le client se connecte avec son identifiant et son mot de passe ; son temps est conservé.</div>
+      <label class="f">Nom du client</label><input class="in" id="an" placeholder="Ex : Koffi Yao">
+      <label class="f">Téléphone (devient l'identifiant)</label><input class="in" id="ap" type="tel" inputmode="tel">
+      <label class="f">Premier forfait (facultatif)</label><select class="in" id="ao"><option value="">— aucun —</option>${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
+      <label class="f">Paiement</label><select class="in" id="am"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📱 Mobile Money reçu</option></select>
+      <div class="stack"><button class="btn" id="ag">Créer le compte</button></div><div id="ar"></div>`, (el) => {
+      $('#ag', el).onclick = async () => {
+        $('#ag', el).disabled = true;
+        try {
+          const r = await api('/accounts', { body: { zoneId: S.zone, name: $('#an', el).value, phone: $('#ap', el).value, pricingId: $('#ao', el).value || undefined, method: $('#am', el).value } });
+          $('#ar', el).innerHTML = `<div class="card" style="margin-top:12px;background:var(--ok-bg);text-align:center"><div class="note">Compte créé — à donner au client</div>
+            <div class="bigcode code" style="font-size:24px">${esc(r.login)}</div><div>Mot de passe : <b class="code" style="font-size:20px">${esc(r.password)}</b></div></div>`;
+          VIEWS.accounts(v);
+        } catch (x) { oops(x); $('#ag', el).disabled = false; }
+      };
+    });
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const a = rows[+it.dataset.i];
+      sheet(`<h2>${esc(a.name || a.login)}</h2><div class="sub">${esc(a.login)} · ${esc(a.phone || '')}</div>
+        <div class="kv"><span>Temps restant</span><b>${dur(a.remaining_s)}</b><span>Forfait</span><b>${esc(a.plan || '—')}</b><span>Total dépensé</span><b>${F(a.spent)}</b><span>Vu</span><b>${ago(a.last_seen_at)}</b></div>
+        <label class="f">Recharger avec</label><select class="in" id="ro">${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
+        <select class="in" id="rm" style="margin-top:8px"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📱 Mobile Money reçu</option></select>
+        <div class="stack"><button class="btn" data-r>Recharger le compte</button>
+          <button class="btn ghost" data-p>🔑 Nouveau mot de passe</button>
+          <button class="btn ${a.disabled ? 'soft' : 'danger'}" data-d>${a.disabled ? '✅ Réactiver' : '⛔ Suspendre'}</button></div>`, (el, close) => {
+        $('[data-r]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}/recharge`, { body: { zone: S.zone, pricingId: $('#ro', el).value, method: $('#rm', el).value } }); close(); toast(`Rechargé : ${r.plan} ✓`); VIEWS.accounts(v); } catch (x) { oops(x); } };
+        $('[data-p]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div><div class="sub" style="text-align:center">Donne-le à ${esc(a.name || a.login)}.</div>`); } catch (x) { oops(x); } };
+        $('[data-d]', el).onclick = async () => { try { await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, disabled: !a.disabled } }); close(); toast('Enregistré ✓'); VIEWS.accounts(v); } catch (x) { oops(x); } };
+      });
+    };
+  };
+
+  // ---------- revendeurs (gérant)
+  VIEWS.resellers = async (v) => {
+    setTitle('Revendeurs', zoneObj().name);
+    const rows = await api(`/resellers?${zq()}`);
+    v.innerHTML = `${back()}<button class="btn" id="nr" style="margin-bottom:12px">${I('plus')} Nouveau revendeur</button>
+      <div class="list">${rows.length ? rows.map((r, i) => `<div class="item" data-i="${i}" ${r.parent_id ? 'style="padding-left:28px"' : ''}><div class="av">${r.parent_id ? '↳' : r.perms?.subs ? I('store') : I('user')}</div>
+        <div class="tx"><b>${esc(r.name)} ${r.active ? '' : '<span class="badge b-bad">suspendu</span>'}</b>
+        <span>${r.parent_id ? 'détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `grossiste · ${r.subs_count} détaillant(s)` : 'revendeur'} · ${r.commission_pct} % · aujourd'hui ${F(r.today)}</span></div>
+        <div class="rt"><b style="color:${r.balance < 1000 ? 'var(--bad)' : 'inherit'}">${F(r.balance)}</b><span class="note">solde</span></div></div>`).join('') : emptyBox('store', 'Aucun revendeur.')}</div>
+      <p class="note">Les droits détaillés (forfaits autorisés, plafond, découvert) se règlent aussi dans Plus › Tableau de bord complet › Revendeurs.</p>`;
+    bindBack(v);
+    $('#nr', v).onclick = () => sheet(`<h2>Nouveau revendeur</h2>
+      <label class="f">Nom</label><input class="in" id="rn" placeholder="Ex : Boutique Awa">
+      <label class="f">Téléphone</label><input class="in" id="rp" type="tel" inputmode="tel">
+      <label class="f">Niveau</label><select class="in" id="rl"><option value="0">🏪 Revendeur direct</option><option value="1">🏬 Grossiste (crée ses détaillants)</option></select>
+      <label class="f">Commission (%)</label><input class="in" id="rc" type="number" inputmode="decimal" value="10">
+      <div class="stack"><button class="btn" id="rg">Créer</button></div><div id="rr"></div>`, (el) => {
+      $('#rg', el).onclick = async () => {
+        $('#rg', el).disabled = true;
+        try {
+          const r = await api('/resellers', { body: { zoneId: S.zone, name: $('#rn', el).value, phone: $('#rp', el).value, commission: $('#rc', el).value, grossiste: $('#rl', el).value === '1' } });
+          const msg = `Ton accès WiFi Pro (${zoneObj().name || ''}) : identifiant ${r.login}, mot de passe ${r.password}`;
+          $('#rr', el).innerHTML = `<div class="card" style="margin-top:12px;background:var(--ok-bg);text-align:center"><div class="note">Donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
+            <div class="bigcode code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
+            <div class="grid2" style="margin-top:10px"><button class="btn soft" id="c">Copier</button><button class="btn wa" id="w">WhatsApp</button></div></div>`;
+          $('#c', el).onclick = () => copy(msg); $('#w', el).onclick = () => shareWA(msg);
+          VIEWS.resellers(v);
+        } catch (x) { oops(x); $('#rg', el).disabled = false; }
+      };
+    });
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const r = rows[+it.dataset.i];
+      sheet(`<h2>${esc(r.name)}</h2><div class="sub">${esc(r.login)} · ${r.commission_pct} %</div>
+        <div class="kv"><span>Solde</span><b>${F(r.balance)}</b><span>Aujourd'hui</span><b>${F(r.today)}</b><span>30 jours</span><b>${F(r.month)} (${N(r.month_sales)})</b>
+          <span>Sa commission 30 j</span><b>${F(r.month_commission)}</b>${r.perms?.subs ? `<span>Sa part sur détaillants</span><b>${F(r.month_share)}</b>` : ''}<span>Vu</span><b>${ago(r.last_seen_at)}</b></div>
+        <label class="f">Créditer son solde (montant reçu, négatif = retrait)</label><input class="in" id="ca" type="number" inputmode="numeric" placeholder="Ex : 10000">
+        <div class="stack"><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>🔑 Nouveau mot de passe</button>
+          <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? '⛔ Suspendre' : '✅ Réactiver'}</button></div>`, (el, close) => {
+        $('[data-c]', el).onclick = async () => { const amt = parseInt($('#ca', el).value, 10); if (!amt) return toast('Entre un montant', true);
+          try { const x = await api(`/resellers/${r.id}/credit`, { body: { zone: S.zone, amount: amt, note: amt > 0 ? 'espèces reçues' : 'retrait' } }); close(); toast('Nouveau solde : ' + F(x.balance)); VIEWS.resellers(v); } catch (x) { oops(x); } };
+        $('[data-p]', el).onclick = async () => { try { const x = await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(x.password)}</div><div class="sub" style="text-align:center">${esc(r.name)} est déconnecté de ses autres appareils.</div>`); } catch (x) { oops(x); } };
+        $('[data-a]', el).onclick = async () => { try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, active: !r.active } }); close(); toast('Enregistré ✓'); VIEWS.resellers(v); } catch (x) { oops(x); } };
+      });
+    };
+  };
+
+  // ---------- forfaits (gérant)
+  VIEWS.plans = async (v) => {
+    setTitle('Forfaits & prix', zoneObj().name);
+    const st = await api(`/stats?${zq()}&days=7`);
+    v.innerHTML = `${back()}<div class="list">${(st.stock || []).map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
+      <span>${esc(p.uptime)}${p.data_mb ? ' · ' + (p.data_mb >= 1024 ? (p.data_mb / 1024).toString().replace('.', ',') + ' Go' : p.data_mb + ' Mo') : ''} · ${N(p.free)} en stock · ${N(p.sold)} vendus</span></div><div class="rt"><b>${F(p.price)}</b></div></div>`).join('')}</div>
+      <p class="note">Pour créer un forfait (durée, volume, débit), utilise Plus › Tableau de bord complet › Forfaits.</p>`;
+    bindBack(v);
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const p = st.stock[+it.dataset.i];
+      sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
+        <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
+        <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'danger' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button></div>`, (el, close) => {
+        $('[data-s]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { price: parseInt($('#pp', el).value, 10) } }); close(); toast('Prix enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
+        $('[data-a]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { active: !p.active } }); close(); toast('Enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
+      });
+    };
+  };
+
+  // ---------- accès libres / bloqués (gérant)
+  VIEWS.devices = async (v) => {
+    setTitle('Accès libres', zoneObj().name);
+    const d = await api(`/devices?${zq()}`);
+    v.innerHTML = `${back()}<button class="btn" id="nd" style="margin-bottom:12px">${I('plus')} Ajouter un appareil</button>
+      <div class="list">${d.list.length ? d.list.map((x, i) => `<div class="item" data-i="${i}"><div class="av" style="${x.kind === 'block' ? 'background:var(--bad-bg);color:var(--bad)' : ''}">${I(x.kind === 'block' ? 'ban' : 'shield')}</div>
+        <div class="tx"><b>${esc(x.name)}</b><span>${esc(x.mac)} · ${x.kind === 'block' ? 'bloqué' : 'accès libre'} · ${x.expires_at ? (x.expired ? 'terminé' : 'jusqu\'au ' + dt(x.expires_at)) : 'toujours'}</span></div></div>`).join('') : emptyBox('shield', 'Aucun appareil.')}</div>
+      ${d.waiting?.length ? `<div class="sec-title">Vus sur le Wi-Fi sans code</div><div class="list">${d.waiting.map((h, i) => `<div class="item" data-w="${i}"><div class="av">${I('wifi')}</div><div class="tx"><b>${esc(h.name || 'Appareil')}</b><span>${esc(h.mac)} · ${esc(h.ip)}</span></div><span class="badge b-br">Autoriser</span></div>`).join('')}</div>` : ''}`;
+    bindBack(v);
+    const add = (pre = {}) => sheet(`<h2>Ajouter un appareil</h2>
+      <label class="f">Nom</label><input class="in" id="dn" value="${esc(pre.name || '')}" placeholder="Ex : Caméra boutique">
+      <label class="f">Adresse MAC</label><input class="in" id="dm" value="${esc(pre.mac || '')}" placeholder="AA:BB:CC:11:22:33" autocapitalize="characters">
+      <label class="f">Type</label><select class="in" id="dk"><option value="bypass">✅ Accès libre (sans code)</option><option value="block">⛔ Bloqué</option></select>
+      <label class="f">Durée en heures (vide = toujours)</label><input class="in" id="dh" inputmode="decimal">
+      <div class="stack"><button class="btn" id="dg">Enregistrer</button></div>`, (el, close) => {
+      $('#dg', el).onclick = async () => { try { await api('/devices', { body: { zoneId: S.zone, name: $('#dn', el).value, mac: $('#dm', el).value, kind: $('#dk', el).value, hours: $('#dh', el).value || undefined } }); close(); toast('Enregistré ✓'); VIEWS.devices(v); } catch (x) { oops(x); } };
+    });
+    $('#nd', v).onclick = () => add();
+    v.querySelectorAll('.list').forEach((l) => { l.onclick = async (e) => {
+      const w = e.target.closest('[data-w]'); if (w) return add(d.waiting[+w.dataset.w]);
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const x = d.list[+it.dataset.i];
+      if (await confirmSheet('Retirer ' + x.name + ' ?', x.kind === 'block' ? 'L\'appareil pourra de nouveau se connecter.' : 'Il devra passer par le portail avec un code.', 'Retirer', true)) {
+        try { await api(`/devices/${x.id}?${zq()}`, { method: 'DELETE' }); toast('Retiré ✓'); VIEWS.devices(v); } catch (e2) { oops(e2); }
+      }
+    }; });
+  };
+
+  // ---------- routeur (gérant)
+  VIEWS.router = async (v) => {
+    await loadZones();
+    const z = zoneObj();
+    setTitle('Routeur', z.name);
+    const [live, cmd] = await Promise.all([api(`/live?${zq()}`), api(`/commands?${zq()}`)]);
+    const s = live.status || {};
+    const ST = { pending: ['b-warn', 'en attente'], sent: ['b-warn', 'envoyée'], done: ['b-ok', 'exécutée'], failed: ['b-bad', 'sans réponse'] };
+    const K = { kick: '⏏ Déconnexion', kick_all: '⏏ Tout le monde', reboot: '🔄 Redémarrage', kick_user: '📲 Code repris', backup: '💾 Sauvegarde' };
+    v.innerHTML = `${back()}<div class="card"><div class="kv">
+        <span>Modèle</span><b>${esc(s.board || '—')}</b><span>RouterOS</span><b>${esc(s.version || '—')}</b><span>N° de série</span><b>${esc(s.serial || '—')}</b>
+        <span>Dernière synchro</span><b>${ago(z.last_sync_at)}</b><span>Internet</span><b>${!z.wan2_port ? '🛰️ Starlink' : z.wan === '2' ? '📶 4G de secours' : '🛰️ Starlink · secours 4G prêt'}</b>
+        <span>Heure</span><b>${cmd.ntp ? (/synchronized/i.test(cmd.ntp) ? '🟢 automatique' : '🟠 ' + esc(cmd.ntp)) : '—'}</b>
+        <span>Dernière sauvegarde</span><b>${esc(cmd.backup_at || '—')}</b><span>Codes sur le routeur</span><b>${N(s.users)}</b></div></div>
+      <div class="actions" style="margin-bottom:12px">
+        <button class="qa or" data-k="kick_all"><span class="ic">${I('plug')}</span>Tout couper</button>
+        <button class="qa" data-k="backup"><span class="ic">${I('save')}</span>Sauvegarde</button>
+        <button class="qa red" data-k="reboot" ${cmd.can_reboot ? '' : 'disabled'}><span class="ic">${I('power')}</span>Redémarrer</button>
+        <button class="qa" data-k="full"><span class="ic">${I('globe')}</span>Réglages</button></div>
+      <div class="sec-title">Dernières commandes</div><div class="list">${(cmd.list || []).map((c) => `<div class="item" style="cursor:default"><div class="tx"><b>${K[c.kind] || esc(c.kind)}</b><span>${dt(c.created_at)} ${c.arg ? '· ' + esc(c.arg) : ''}</span></div><span class="badge ${(ST[c.status] || [])[0]}">${(ST[c.status] || [])[1] || esc(c.status)}</span></div>`).join('') || emptyBox('router', 'Aucune commande.')}</div>`;
+    bindBack(v);
+    $('.actions', v).onclick = async (e) => {
+      const b = e.target.closest('[data-k]'); if (!b || b.disabled) return;
+      if (b.dataset.k === 'full') { location.href = '/admin.html#settings'; return; }
+      if (!await confirmSheet('Confirmer ?', { kick_all: 'Tous les clients seront déconnectés.', backup: 'Sauvegarde du routeur maintenant.', reboot: 'Coupure de 1 à 2 minutes.' }[b.dataset.k], 'Confirmer', b.dataset.k !== 'backup')) return;
+      try { await api('/commands', { body: { zoneId: S.zone, kind: b.dataset.k } }); toast('Commande envoyée ✓'); VIEWS.router(v); } catch (x) { oops(x); }
+    };
+  };
+
+  VIEWS.alerts = async (v) => {
+    setTitle('Alertes', zoneObj().name);
+    const live = await api(`/live?${zq()}`);
+    v.innerHTML = `${back()}<div class="list">${(live.alerts || []).map((a) => `<div class="item" style="cursor:default"><div class="av" style="background:var(--${a.resolved_at ? 'line' : a.level === 'bad' ? 'bad-bg' : 'warn-bg'});color:var(--${a.resolved_at ? 'muted' : a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
+      <div class="tx" style="white-space:normal"><b style="white-space:normal">${esc(a.message)}</b><span>${dt(a.created_at)}${a.resolved_at ? ' · réglée ' + dt(a.resolved_at) : ' · en cours'}</span></div></div>`).join('') || emptyBox('bell', 'Aucune alerte.')}</div>`;
+    bindBack(v);
+  };
+
+  // ---------- sécurité (tous)
+  VIEWS.security = async (v) => {
+    setTitle('Sécurité');
+    const pin = !!store.get(PIN_KEY);
+    let sess = [];
+    if (S.role === 'admin') sess = await api('/sessions').catch(() => []);
+    v.innerHTML = `${back()}<div class="card"><h3>${I('lock')} Code PIN</h3><p class="note">Demandé quand tu reviens dans l'application après 2 minutes. 5 erreurs = déconnexion.</p>
+        <button class="btn ${pin ? 'danger' : ''}" id="pin">${pin ? 'Désactiver le code PIN' : 'Activer un code PIN'}</button></div>
+      ${S.role === 'admin' ? `<div class="card"><h3>${I('phone')} Appareils connectés au compte gérant</h3><div class="list" style="box-shadow:none">${sess.map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(x.device || 'Appareil')}</b><span>connecté ${dt(x.created_at)} · actif ${ago(x.last_seen_at)}</span></div></div>`).join('') || emptyBox('phone', '—')}</div>
+        <button class="btn danger" id="rev">Déconnecter tous les autres appareils</button>
+        <p class="note">À faire si un téléphone est perdu ou volé. Pour changer le mot de passe du gérant : variable ADMIN_PASSWORD sur Railway.</p></div>` : ''}
+      <div class="card"><h3>${I('shield')} Protection</h3><p class="note">Connexion chiffrée (HTTPS). Aucun mot de passe n'est gardé dans l'application : seulement une session, révocable à distance.
+        Trop d'erreurs de mot de passe bloquent l'accès 30 minutes.</p></div>`;
+    bindBack(v);
+    $('#pin', v).onclick = () => { if (pin) { store.set(PIN_KEY, null); toast('Code PIN désactivé'); VIEWS.security(v); } else setPin(); };
+    if ($('#rev', v)) $('#rev', v).onclick = async () => { if (!await confirmSheet('Déconnecter les autres appareils ?', 'Ils devront se reconnecter avec le mot de passe.', 'Déconnecter', true)) return;
+      try { const r = await api('/sessions/revoke', { body: {} }); toast(`${r.revoked} appareil(s) déconnecté(s) ✓`); VIEWS.security(v); } catch (x) { oops(x); } };
+  };
+
+  // ====================================================================== VENDEURS
+  async function loadMe() { S.me = await api('/me'); return S.me; }
+  function balanceCard(me) {
+    const p = me.perms || {};
+    return `<div class="kpis"><div class="kpi hero"><small>Mon solde</small><b>${F(me.balance)}</b>
+      <span>commission ${me.commission_pct} %${p.daily_limit ? ` · plafond ${F(me.today.gross)} / ${F(p.daily_limit)}` : ''}${p.overdraft ? ` · découvert ${F(p.overdraft)}` : ''}</span></div>
+      <div class="kpi"><small>Ventes aujourd'hui</small><b>${N(me.today.n)}</b><span>${F(me.today.gross)}</span></div>
+      <div class="kpi"><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned)}</b></div></div>`;
+  }
+  function saleResult(r, phone, me) {
+    const msg = r.code ? `Votre code Wi-Fi ${me.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
+      : `Votre compte Wi-Fi ${r.account} a été rechargé : ${r.label}.`;
+    const tel = String(phone || '').replace(/\D/g, ''), intl = tel ? (tel.startsWith(me.dial || '225') ? tel : (me.dial || '225') + tel) : '';
+    sheet(`<div style="text-align:center"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
+      <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)} · tu gagnes ${F(r.commission)}</div></div>
+      <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div><button class="btn ghost" data-x>Fermer</button></div>`,
+    (el, close) => { $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, intl); $('[data-x]', el).onclick = close; });
+  }
+  VIEWS.sell = async (v) => {
+    const me = await loadMe();
+    setTitle(me.name, '📶 ' + me.zone + (me.level === 2 && me.parent ? ' · détaillant de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
+    let chosen = null;
+    v.innerHTML = `${balanceCard(me)}${me.perms?.sell ? `<div class="sec-title">Choisis le forfait</div>
+      <div class="offers">${me.offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>
+        <small>tu paies ${F(o.cost)} · +${F(o.price - o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small></button>`).join('')}</div>
+      <label class="f">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
+      <button class="btn" id="sg" style="margin-top:14px" disabled>Choisis un forfait</button>` : `<div class="card">${emptyBox('ban', 'Le gérant ne t\'a pas donné le droit de vendre des codes.')}</div>`}`;
+    if (!me.perms?.sell) return;
+    $('.offers', v).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
+      $$('.offer', v).forEach((x) => x.classList.toggle('sel', x === b)); chosen = me.offers.find((o) => String(o.id) === b.dataset.o);
+      $('#sg', v).disabled = false; $('#sg', v).textContent = `Vendre « ${chosen.label} » — ${F(chosen.price)}`; };
+    $('#sg', v).onclick = async () => {
+      if (!await confirmSheet(`Vendre « ${chosen.label} » ?`, `${F(chosen.cost)} seront débités de ton solde. Encaisse ${F(chosen.price)} auprès du client.`, 'Vendre')) return;
+      $('#sg', v).disabled = true;
+      try { const phone = $('#sp', v).value; const r = await api('/sell', { body: { pricingId: chosen.id, phone } }); saleResult(r, phone, me); VIEWS.sell(v); }
+      catch (x) { oops(x); $('#sg', v).disabled = false; }
+    };
+  };
+  let rDays = 30;
+  VIEWS.rcodes = async (v) => {
+    setTitle('Mes codes', S.me?.name);
+    const d = await api('/codes?days=' + rDays);
+    const st = (c) => c.disabled ? '<span class="badge b-bad">Suspendu</span>' : c.expired || (c.expires_at && new Date(c.expires_at) < new Date()) ? '<span class="badge b-mu">Terminé</span>'
+      : c.online ? '<span class="badge b-br">🟢 Connecté</span>' : c.first_used_at ? '<span class="badge b-ok">En cours</span>' : '<span class="badge b-ok">Pas utilisé</span>';
+    v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours']].map(([x, l]) => `<button class="chip ${rDays === x ? 'on' : ''}" data-d="${x}">${l}</button>`).join('')}</div>
+      <div class="list">${d.rows.length ? d.rows.map((c, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(c.code)}</b><span>${esc(c.label)} · ${dt(c.sold_at)}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
+        <div class="rt">${st(c)}<span class="note" style="display:block">+${F(c.commission)}</span></div></div>`).join('') : emptyBox('ticket', 'Aucun code vendu sur cette période.')}</div>`;
+    $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { rDays = +b.dataset.d; VIEWS.rcodes(v); } };
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const c = d.rows[+it.dataset.i];
+      const msg = `Votre code Wi-Fi ${S.me?.zone || ''} : ${c.code} (${c.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
+      sheet(`<h2 class="code" style="font-size:26px">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
+        <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b></div>
+        <div class="stack"><div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+          ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? '✅ Réactiver' : '⛔ Suspendre'}</button>` : ''}</div>`, (el, close) => {
+        $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, c.phone && !c.phone.includes('•') ? c.phone : '');
+        if ($('[data-s]', el)) $('[data-s]', el).onclick = async () => { try { await api('/codes/disable', { body: { code: c.code, disabled: !c.disabled } }); close(); toast('Enregistré ✓'); VIEWS.rcodes(v); } catch (x) { oops(x); } };
+      });
+    };
+  };
+  VIEWS.rstats = async (v) => {
+    setTitle('Mes statistiques', S.me?.name);
+    const d = await api('/stats');
+    const mx = Math.max(1, ...d.byDay.map((x) => x.gross));
+    const k = (t, x) => `<div class="kpi"><small>${t}</small><b>${F(x.gross)}</b><span>${N(x.n)} vente(s) · <b style="display:inline;font-size:12px;color:var(--ok)">+${F(x.earned)}</b></span></div>`;
+    v.innerHTML = `<div class="kpis">${k('Aujourd\'hui', d.today)}${k('7 jours', d.week)}${k('30 jours', d.month)}</div>
+      <div class="card"><h3>14 derniers jours</h3><div class="bars">${d.byDay.map((x) => `<div title="${x.day} : ${F(x.gross)}" style="height:${Math.round(x.gross / mx * 100)}%"></div>`).join('')}</div></div>
+      <div class="sec-title">Par forfait (30 jours)</div><div class="list">${d.byPricing.map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.n)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b><span class="note">+${F(p.earned)}</span></div></div>`).join('') || emptyBox('chart', 'Pas encore de ventes.')}</div>`;
+  };
+  VIEWS.raccounts = async (v) => {
+    const me = S.me || await loadMe(), p = me.perms || {};
+    setTitle('Comptes clients', me.name);
+    v.innerHTML = `${p.recharge ? `<div class="card"><h3>${I('users')} Recharger un compte</h3>
+        <label class="f">Identifiant du compte client</label><input class="in" id="ra" autocapitalize="none" placeholder="Ex : 0707840431">
+        <label class="f">Forfait</label><select class="in" id="ro">${me.offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)} (tu paies ${F(o.cost)})</option>`).join('')}</select>
+        <button class="btn" id="rg" style="margin-top:14px">Recharger</button></div>` : ''}
+      ${p.create_accounts ? `<div class="card"><h3>${I('plus')} Nouveau compte client</h3>
+        <label class="f">Nom du client</label><input class="in" id="na">
+        <label class="f">Téléphone (devient l'identifiant)</label><input class="in" id="np" type="tel" inputmode="tel">
+        <button class="btn soft" id="ng" style="margin-top:14px">Créer le compte</button></div>` : ''}`;
+    if ($('#rg', v)) $('#rg', v).onclick = async () => {
+      const o = me.offers.find((x) => String(x.id) === $('#ro', v).value);
+      if (!$('#ra', v).value.trim()) return toast('Entre l\'identifiant du compte', true);
+      if (!await confirmSheet('Recharger le compte ?', `${$('#ra', v).value.trim()} · ${o.label} — ${F(o.cost)} débités de ton solde.`, 'Recharger')) return;
+      try { const r = await api('/recharge', { body: { login: $('#ra', v).value, pricingId: o.id } }); $('#ra', v).value = ''; saleResult(r, '', me); loadMe(); } catch (x) { oops(x); }
+    };
+    if ($('#ng', v)) $('#ng', v).onclick = async () => {
+      try { const r = await api('/accounts', { body: { name: $('#na', v).value, phone: $('#np', v).value } });
+        sheet(`<h2>Compte créé</h2><div class="sub">À donner au client</div><div class="bigcode code" style="font-size:24px">${esc(r.login)}</div>
+          <div style="text-align:center">Mot de passe : <b class="code" style="font-size:20px">${esc(r.password)}</b></div>`);
+        if ($('#ra', v)) $('#ra', v).value = r.login; $('#na', v).value = ''; $('#np', v).value = '';
+      } catch (x) { oops(x); }
+    };
+  };
+  VIEWS.rmoves = async (v) => {
+    setTitle('Mon solde', S.me?.name);
+    const m = await api('/moves');
+    const K = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte', commission: '🏬 Part sur un détaillant', transfert: '➡️ Transfert', reprise: '⬅️ Reprise' };
+    v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
+      <div class="rt"><b style="color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}</b><span class="note">solde ${F(x.balance_after)}</span></div></div>`).join('') || emptyBox('wallet', 'Aucun mouvement.')}</div>`;
+    bindBack(v);
+  };
+  VIEWS.rsubs = async (v) => {
+    setTitle('Mes détaillants', S.me?.name);
+    const d = await api('/subs');
+    const my = S.me?.perms || {};
+    const PL = { sell: 'Vendre', recharge: 'Recharger', create_accounts: 'Créer des comptes', stats: 'Statistiques', codes: 'Voir ses codes', suspend: 'Suspendre ses codes', phones: 'Voir les numéros' };
+    const boxes = (p) => Object.entries(PL).filter(([k]) => my[k]).map(([k, l]) => `<label style="display:flex;gap:10px;align-items:center;padding:6px 0"><input type="checkbox" data-pk="${k}" ${p[k] ? 'checked' : ''} style="width:20px;height:20px"> ${l}</label>`).join('');
+    v.innerHTML = `${back()}<p class="note">Ta commission : ${d.my_pct} %. Sur chaque vente d'un détaillant, tu gagnes la différence avec sa commission.</p>
+      <button class="btn" id="nd" style="margin-bottom:12px">${I('plus')} Nouveau détaillant</button>
+      <div class="list">${d.rows.length ? d.rows.map((x, i) => `<div class="item" data-i="${i}"><div class="av">${esc(x.name[0].toUpperCase())}</div><div class="tx"><b>${esc(x.name)} ${x.active ? '' : '<span class="badge b-bad">suspendu</span>'}</b>
+        <span>${esc(x.login)} · ${x.commission_pct} % · 30 j ${F(x.month)} · ta part +${F(x.my_share)}</span></div><div class="rt"><b>${F(x.balance)}</b><span class="note">solde</span></div></div>`).join('') : emptyBox('store', 'Aucun détaillant pour l\'instant.')}</div>`;
+    bindBack(v);
+    $('#nd', v).onclick = () => sheet(`<h2>Nouveau détaillant</h2>
+      <label class="f">Nom</label><input class="in" id="dn"><label class="f">Téléphone</label><input class="in" id="dp" type="tel" inputmode="tel">
+      <label class="f">Sa commission (%) — au plus ${d.my_pct} %</label><input class="in" id="dc" type="number" inputmode="decimal" value="${Math.min(10, d.my_pct)}">
+      <label class="f">Ce qu'il peut faire</label><div>${boxes({ sell: true, recharge: true, stats: true, codes: true, phones: true })}</div>
+      <div class="stack"><button class="btn" id="dg">Créer</button></div><div id="dr"></div>`, (el) => {
+      $('#dg', el).onclick = async () => {
+        const perms = {}; $$('[data-pk]', el).forEach((c) => { perms[c.dataset.pk] = c.checked; });
+        try { const r = await api('/subs', { body: { name: $('#dn', el).value, phone: $('#dp', el).value, commission: $('#dc', el).value, perms } });
+          const msg = `Ton accès WiFi Pro : identifiant ${r.login}, mot de passe ${r.password}`;
+          $('#dr', el).innerHTML = `<div class="card" style="margin-top:12px;background:var(--ok-bg);text-align:center"><div class="bigcode code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
+            <div class="grid2" style="margin-top:10px"><button class="btn soft" id="c">Copier</button><button class="btn wa" id="w">WhatsApp</button></div></div>`;
+          $('#c', el).onclick = () => copy(msg); $('#w', el).onclick = () => shareWA(msg); VIEWS.rsubs(v);
+        } catch (x) { oops(x); }
+      };
+    });
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const x = d.rows[+it.dataset.i];
+      sheet(`<h2>${esc(x.name)}</h2><div class="sub">${esc(x.login)} · solde ${F(x.balance)} · aujourd'hui ${F(x.today)}</div>
+        <label class="f">Transférer de ton solde (négatif = reprendre)</label><input class="in" id="ta" type="number" inputmode="numeric" placeholder="Ex : 5000">
+        <button class="btn" data-t style="margin-top:10px">${I('wallet')} Transférer</button>
+        <label class="f">Ses droits</label><div>${boxes(x.perms)}</div>
+        <label class="f">Sa commission (%)</label><input class="in" id="tc" type="number" inputmode="decimal" value="${x.commission_pct}">
+        <div class="stack"><button class="btn soft" data-s>Enregistrer droits et commission</button><button class="btn ghost" data-p>🔑 Nouveau mot de passe</button>
+          <button class="btn ${x.active ? 'danger' : 'soft'}" data-a>${x.active ? '⛔ Suspendre' : '✅ Réactiver'}</button></div>`, (el, close) => {
+        $('[data-t]', el).onclick = async () => { const a = parseInt($('#ta', el).value, 10); if (!a) return toast('Entre un montant', true);
+          try { await api(`/subs/${x.id}/credit`, { body: { amount: a } }); close(); toast('Transfert fait ✓'); loadMe(); VIEWS.rsubs(v); } catch (er) { oops(er); } };
+        $('[data-s]', el).onclick = async () => { const perms = {}; $$('[data-pk]', el).forEach((c) => { perms[c.dataset.pk] = c.checked; });
+          try { await api(`/subs/${x.id}`, { body: { perms, commission: $('#tc', el).value } }); close(); toast('Enregistré ✓'); VIEWS.rsubs(v); } catch (er) { oops(er); } };
+        $('[data-p]', el).onclick = async () => { try { const r = await api(`/subs/${x.id}`, { body: { new_password: true } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div>`); } catch (er) { oops(er); } };
+        $('[data-a]', el).onclick = async () => { try { await api(`/subs/${x.id}`, { body: { active: !x.active } }); close(); toast('Enregistré ✓'); VIEWS.rsubs(v); } catch (er) { oops(er); } };
+      });
+    };
+  };
+
+  // ====================================================================== DÉMARRAGE
+  async function start() {
+    if (!S.token) return showLogin();
+    if (S.role === 'reseller') { try { await loadMe(); } catch (e) { if (e.message !== '401') showLogin(e.message); return; } }
+    shell();
+    const saved = store.get('wp_view');
+    S.view = NAV[S.role].some(([k]) => k === saved) && (S.role === 'admin' || allowedR(saved)) ? saved : (S.role === 'admin' ? 'home' : NAV.reseller.find(([k]) => allowedR(k))[0]);
+    if (S.role === 'admin') await loadZones().catch(oops);
+    render();
+    clearInterval(S.timer);
+    S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub) render(true); }, 30_000);
+    if (store.get(PIN_KEY)) lockScreen();
+  }
+  // bouton « retour » d'Android : ferme la feuille ouverte, puis revient au menu
+  window.addEventListener('popstate', () => { if ($('#sheet-layer').innerHTML) { $('#sheet-layer').innerHTML = ''; } else if (S.sub) go('more'); history.pushState(null, ''); });
+  history.pushState(null, '');
+  start();
+})();

@@ -1,0 +1,18 @@
+{
+  "appId": "com.wavewifi.wifipro",
+  "appName": "WiFi Pro",
+  "webDir": "www",
+  "server": {
+    "url": "https://wifi-zone-production.up.railway.app/app/",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": ["wifi-zone-production.up.railway.app"],
+    "errorPath": "erreur.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#0B4D3E"
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">WiFi Pro</string>
+    <string name="title_activity_main">WiFi Pro</string>
+    <string name="package_name">com.wavewifi.wifipro</string>
+    <string name="custom_url_scheme">com.wavewifi.wifipro</string>
+</resources>

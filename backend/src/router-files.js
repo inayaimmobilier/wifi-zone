@@ -66,6 +66,11 @@ function colors(zone) {
   return { color, color2: lighten(color, 0.22), accent, ink: inkOn(accent) };
 }
 
+// Publicités en cours de la zone, telles qu'envoyées au portail
+const adsOf = (zone) => (zone.ads || []).map((a) => ({ id: a.id, t: a.title, img: a.image, txt: a.text || '', lk: a.link_kind, l: a.link || '',
+  p: a.placement, s: a.seconds, w: a.weight }));
+const safeJson = (o) => JSON.stringify(o).replace(/</g, '\\u003c').replace(/\$/g, '\\u0024');
+
 function portalPage(site, zone) {
   const p = zone.portal || {}, c = colors(zone);
   const cfg = {
@@ -73,6 +78,7 @@ function portalPage(site, zone) {
     phone: zone.support_phone || '', dial: zone.dial_code || '225',
     tagline: p.tagline || '', notice: p.notice || '', best: p.best || '', logo: p.logo || '',
     trial: [5, 10, 15, 30].includes(zone.trial_min) ? zone.trial_min : 0,   // essai gratuit (minutes)
+    ads: adsOf(zone),
   };
   // JSON sûr dans une balise <script> et sans « $( » (syntaxe réservée du hotspot MikroTik)
   const json = JSON.stringify(cfg).replace(/</g, '\\u003c').replace(/\$/g, '\\u0024');
@@ -86,7 +92,8 @@ function portalPage(site, zone) {
 function hotspotFiles(site, zone) {
   const c = colors(zone);
   const brand = (html) => html.replace(/#126B57/gi, c.color);
-  return { 'login.html': portalPage(site, zone), 'alogin.html': brand(read('alogin.html')), 'status.html': brand(read('status.html')).replace('__SITE__', site).replace('__ZONE__', zone.id) };
+  return { 'login.html': portalPage(site, zone), 'alogin.html': brand(read('alogin.html')), 'status.html': brand(read('status.html')).replace('__SITE__', site).replace('__ZONE__', zone.id)
+    .replace('/*__ADS__*/[]', () => safeJson(adsOf(zone).filter((a) => a.p === 'banner'))).replace('__ADSITE__', site) };
 }
 
 module.exports = { syncScript, portalPage, hotspotFiles, HEX };

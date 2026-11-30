@@ -47,5 +47,17 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
     x.send();
   } catch (er) {}
 })();</script>
+ <div id="ads"></div>
+ <script>(function () {   // publicité de la zone (bannière), liens actifs : le client est connecté
+  var ADS = /*__ADS__*/[], SITE = '__ADSITE__'; if (!ADS.length) return;
+  var a = ADS[Math.floor(Math.random() * ADS.length)], box = document.getElementById('ads');
+  box.style.cssText = 'margin-top:14px;border-radius:14px;overflow:hidden;border:1px solid #e3e9e6;position:relative;cursor:pointer;background:#fff';
+  box.innerHTML = '<span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,.55);color:#fff;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px">Publicité</span><img alt="" style="display:block;width:100%;max-height:200px;object-fit:cover"><div style="padding:10px 12px;font-weight:700;font-size:14px"></div>';
+  box.querySelector('img').src = a.img; box.querySelector('div').textContent = a.txt || a.t;
+  var ping = function (k) { try { new Image().src = SITE + '/api/ad/ev?id=' + a.id + '&k=' + k + '&r=' + Math.random(); } catch (e) {} };
+  ping('v');
+  box.onclick = function () { if (a.lk === 'none') return; ping('c');
+    location.href = a.lk === 'tel' ? 'tel:+' + a.l : a.lk === 'whatsapp' ? 'https://wa.me/' + a.l : a.l; };
+ })();</script>
  <p class="note">Le temps restant se met à jour tout seul. Votre accès se termine aussi à la fin du délai d'utilisation de votre forfait.</p>
 </div></body></html>

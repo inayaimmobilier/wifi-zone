@@ -133,6 +133,22 @@
   body.has-dock { padding-bottom:84px; }
   .foot { text-align:center; color:var(--muted); font-size:12px; margin-top:6px; line-height:1.6; }
   .foot a { color:var(--brand2); font-weight:700; }
+  /* Publicités */
+  .ad-ban { position:relative; border-radius:16px; overflow:hidden; margin-bottom:14px; background:var(--card); border:1px solid var(--line); cursor:pointer; }
+  .ad-ban img { display:block; width:100%; max-height:190px; object-fit:cover; }
+  .ad-ban .ad-txt { padding:10px 12px; font-weight:700; font-size:14px; line-height:1.35; }
+  .ad-ban .ad-cta { display:inline-block; margin-top:6px; font-size:13px; color:var(--brand2); }
+  .ad-tag { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.55); color:#fff; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:99px; letter-spacing:.3px; }
+  .ad-dots { position:absolute; top:10px; right:10px; display:flex; gap:4px; }
+  .ad-dots i { width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,.5); } .ad-dots i.on { background:#fff; }
+  .ad-full { position:fixed; inset:0; z-index:100; background:rgba(4,12,10,.92); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; }
+  .ad-full .box { width:100%; max-width:420px; background:var(--card); border-radius:20px; overflow:hidden; position:relative; }
+  .ad-full img { display:block; width:100%; max-height:62vh; object-fit:contain; background:#000; }
+  .ad-full .in { padding:14px 16px 16px; }
+  .ad-full .in b { display:block; font-size:17px; } .ad-full .in p { margin:6px 0 0; font-size:14px; opacity:.85; }
+  .ad-full .cta { margin-top:12px; }
+  .ad-skip { position:absolute; top:10px; right:10px; border:0; border-radius:99px; background:rgba(0,0,0,.6); color:#fff; font-weight:700; font-size:13px; padding:7px 12px; }
+  .ad-skip[disabled] { opacity:.75; }
 </style>
 </head>
 <body>
@@ -458,6 +474,56 @@ function setZone(name, locality) {
   byId('ztag').textContent = locality ? tag + ' · ' + locality : tag;
 }
 setZone(CFG.name, CFG.locality);
+/* Publicités : bannière en haut du portail (défile toute seule) et pub plein écran à l'ouverture */
+var ADS = CFG.ads || [];
+function adPing(ad, k) { try { if (SITE) new Image().src = SITE + '/api/ad/ev?id=' + ad.id + '&k=' + k + '&r=' + Math.random().toString(36).slice(2); } catch (e) {} }
+function adGo(ad) {
+  adPing(ad, 'c');
+  if (ad.lk === 'tel') location.href = 'tel:+' + ad.l;
+  else if (ad.lk === 'whatsapp') location.href = 'https://wa.me/' + ad.l;
+  else if (ad.lk === 'url') window.open(ad.l, '_blank');
+}
+var CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir plus' };
+(function () {
+  var ban = ADS.filter(function (a) { return a.p === 'banner'; });
+  if (ban.length) {
+    var box = document.createElement('div'); box.className = 'ad-ban';
+    var i = 0, seen = {};
+    function draw() {
+      var a = ban[i];
+      box.innerHTML = '<span class="ad-tag">Publicité</span>' + (ban.length > 1 ? '<span class="ad-dots">' + ban.map(function (_, j) { return '<i' + (j === i ? ' class="on"' : '') + '></i>'; }).join('') + '</span>' : '') +
+        '<img alt="">' + (a.txt || a.lk !== 'none' ? '<div class="ad-txt"></div>' : '');
+      box.querySelector('img').src = a.img; box.querySelector('img').alt = a.t;
+      var tx = box.querySelector('.ad-txt');
+      if (tx) { tx.textContent = a.txt || a.t; if (CTA[a.lk]) { var c = document.createElement('div'); c.className = 'ad-cta'; c.textContent = CTA[a.lk] + ' ›'; tx.appendChild(c); } }
+      if (!seen[a.id]) { seen[a.id] = 1; adPing(a, 'v'); }
+    }
+    box.onclick = function () { if (ban[i].lk !== 'none') adGo(ban[i]); };
+    draw();
+    if (ban.length > 1) setInterval(function () { i = (i + 1) % ban.length; draw(); }, 6000);
+    var w = document.querySelector('main.wrap'); w.insertBefore(box, w.firstChild);
+  }
+  // Plein écran : au plus une fois toutes les 10 minutes sur un même téléphone, jamais par-dessus un message d'erreur
+  var full = ADS.filter(function (a) { return a.p === 'interstitial'; });
+  var last = 0; try { last = +localStorage.getItem('pub_vue') || 0; } catch (e) {}
+  if (full.length && !byId('err') && Date.now() - last > 10 * 60000) {
+    var tot = full.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * tot, a = full[0];
+    for (var k = 0; k < full.length; k++) { r -= full[k].w || 1; if (r <= 0) { a = full[k]; break; } }
+    try { localStorage.setItem('pub_vue', String(Date.now())); } catch (e) {}
+    var ov = document.createElement('div'); ov.className = 'ad-full';
+    ov.innerHTML = '<div class="box"><span class="ad-tag">Publicité</span><button type="button" class="ad-skip" disabled></button><img alt=""><div class="in"><b></b><p></p></div></div>';
+    ov.querySelector('img').src = a.img; ov.querySelector('b').textContent = a.t; ov.querySelector('p').textContent = a.txt || '';
+    if (CTA[a.lk]) { var cb = document.createElement('button'); cb.type = 'button'; cb.className = 'btn btn-go cta'; cb.textContent = CTA[a.lk]; cb.onclick = function () { adGo(a); }; ov.querySelector('.in').appendChild(cb); }
+    var sk = ov.querySelector('.ad-skip'), left = Math.max(3, a.s || 5);
+    (function tick() {
+      if (left <= 0) { sk.disabled = false; sk.textContent = 'Fermer ✕'; return; }
+      sk.textContent = 'Passer dans ' + left + ' s'; left--; setTimeout(tick, 1000);
+    })();
+    sk.onclick = function () { if (!sk.disabled) ov.remove(); };
+    document.body.appendChild(ov); adPing(a, 'v');
+  }
+})();
+
 if (CFG.trial > 0) {   // essai gratuit activé pour cette zone
   byId('trial-txt').textContent = 'Essai gratuit ' + CFG.trial + ' min';
   byId('trial-note').textContent = 'Une fois par jour et par téléphone, sans code. Ensuite, achète un forfait pour continuer.';

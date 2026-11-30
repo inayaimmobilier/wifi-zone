@@ -450,6 +450,28 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <iframe id="ptFrame" title="Aperçu du portail" style="width:100%;height:720px;border:1px solid var(--line);border-radius:22px;background:#fff"></iframe>
         </div>
       </div>
+      <div class="card" id="adCard"><h3>📢 Publicités sur le portail</h3>
+        <p class="note" style="margin-top:0">Vends des espaces aux commerçants du quartier. <b>Bannière</b> : en haut du portail (elles défilent) et sur la page
+          « connecté ». <b>Plein écran</b> : s'affiche à l'ouverture du portail, avec « Passer » après quelques secondes (au plus une fois toutes les 10 min
+          par téléphone). <span id="adMax"></span> Le routeur télécharge le portail mis à jour en quelques secondes.</p>
+        <div class="scroll"><table id="adTbl"></table></div>
+        <h4 id="adFormT" style="margin:18px 0 6px">＋ Nouvelle publicité</h4>
+        <form id="adForm" class="form">
+          <label>Titre<input id="adTitle" maxlength="60" required placeholder="Ex : Boutique Awa — téléphones"></label>
+          <label>Annonceur (pour toi)<input id="adWho" maxlength="60" placeholder="Ex : Awa, 07 00 00 00 00"></label>
+          <label>Emplacement<select id="adPlace"><option value="banner">Bannière (haut du portail + page connecté)</option><option value="interstitial">Plein écran à l'ouverture</option></select></label>
+          <label>Image (photo ou affiche)<input id="adImg" type="file" accept="image/*"><img id="adPrev" alt="" hidden style="max-width:220px;max-height:120px;border-radius:10px;margin-top:6px"></label>
+          <label>Texte sous l'image (facultatif)<input id="adText" maxlength="120" placeholder="Ex : -20 % sur tous les téléphones ce mois-ci"></label>
+          <label>Quand le client touche la pub<select id="adKind"><option value="none">Rien</option><option value="tel">Appeler un numéro</option>
+            <option value="whatsapp">Ouvrir WhatsApp</option><option value="url">Ouvrir un site (seulement une fois connecté)</option></select></label>
+          <label id="adLinkL" hidden>Numéro ou lien<input id="adLink" maxlength="300" placeholder="Ex : 0707000000 ou https://..."></label>
+          <label>Durée plein écran (secondes)<input id="adSec" type="number" min="3" max="15" value="5"></label>
+          <label>Priorité (1 à 10, plus = plus souvent)<input id="adW" type="number" min="1" max="10" value="1"></label>
+          <label>Début (facultatif)<input id="adFrom" type="datetime-local"></label>
+          <label>Fin (facultatif)<input id="adTo" type="datetime-local"></label>
+          <div class="formact"><button id="adSave">Publier</button><button type="button" class="ghost" id="adCancel" hidden>Annuler</button></div>
+        </form>
+      </div>
     </section>
 
     <!-- ===================== ALERTES ===================== -->
@@ -607,7 +629,7 @@ const askDelay = (what, cur) => {
 };
 const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 
-let PW = ''; try { PW = sessionStorage.getItem('pw') || ''; } catch (e) {}
+let PW = ''; try { PW = sessionStorage.getItem('pw') || localStorage.getItem('wp_admin') || ''; } catch (e) {}
 let timer, ZONES = [], ZID = '', PAGE = 'home', creating = false, STATS = null, LIVE = null;
 
 // ---------------------------------------------------------------- accès
@@ -1190,6 +1212,7 @@ function ptState(d) {
 }
 async function loadPortal(auto) {
   const zid = ZID;
+  loadAds().catch(() => {});
   const d = await api(`/zones/${zid}/portal`);
   if (zid !== ZID) return;
   ptState(d);
@@ -1212,6 +1235,80 @@ async function preview() {
 }
 $('ptForm').addEventListener('input', () => { clearTimeout(ptTimer); ptTimer = setTimeout(preview, 400); });
 $('ptBest').onchange = preview;
+// ---------- publicités
+let ADS = [], AD_IMG = '', AD_EDIT = null;
+const LINKS = { none: '—', tel: '📞 Appel', whatsapp: '💬 WhatsApp', url: '🔗 Site' };
+const toLocal = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+async function loadAds() {
+  const zid = ZID, d = await api('/ads?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  ADS = d.list;
+  $('adMax').textContent = `Jusqu'à ${d.max_live} publicités actives en même temps (le portail doit rester léger).`;
+  $('adTbl').innerHTML = ADS.length ? `<tr><th>Publicité</th><th>Emplacement</th><th>Période</th><th class="n">Vues auj.</th><th class="n">Vues 30 j</th><th class="n">Clics 30 j</th><th class="n">Taux</th><th>État</th><th></th></tr>` +
+    ADS.map((a) => `<tr><td style="display:flex;gap:10px;align-items:center"><img src="${a.image}" alt="" style="width:64px;height:40px;object-fit:cover;border-radius:6px">
+        <div><b>${esc(a.title)}</b><div class="muted" style="font-size:12px">${esc(a.advertiser || '')} ${LINKS[a.link_kind] !== '—' ? '· ' + LINKS[a.link_kind] : ''}</div></div></td>
+      <td>${a.placement === 'interstitial' ? 'Plein écran (' + a.seconds + ' s)' : 'Bannière'}</td>
+      <td class="muted" style="font-size:12px">${a.starts_at ? 'du ' + dt(a.starts_at) : 'dès maintenant'}<br>${a.ends_at ? 'au ' + dt(a.ends_at) : 'sans fin'}</td>
+      <td class="n">${a.views_today}</td><td class="n">${a.views_30}</td><td class="n">${a.clicks_30}</td>
+      <td class="n">${a.views_30 ? (a.clicks_30 / a.views_30 * 100).toFixed(1).replace('.', ',') + ' %' : '—'}</td>
+      <td>${a.live ? '<span style="color:var(--ok);font-weight:700">● en ligne</span>' : a.active ? '<span class="muted">programmée / terminée</span>' : '<span class="muted">en pause</span>'}</td>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-adtog="${a.id}">${a.active ? '⏸ Pause' : '▶ Activer'}</button>
+        <button class="small ghost" type="button" data-adedit="${a.id}">✏️</button><button class="small ghost" type="button" data-addel="${a.id}" style="color:var(--bad)">🗑</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucune publicité pour l\'instant.</td></tr>';
+}
+$('adKind').onchange = () => { $('adLinkL').hidden = $('adKind').value === 'none'; };
+// Image : réduite dans le navigateur (900 px de large, JPEG) pour rester légère sur le routeur et les téléphones
+$('adImg').onchange = () => {
+  const file = $('adImg').files[0]; if (!file) return;
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    let w = Math.min(900, img.width), q = 0.78, data;
+    do {
+      const k = w / img.width, cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      data = cv.toDataURL('image/jpeg', q); w = Math.round(w * 0.8); q = Math.max(0.55, q - 0.08);
+    } while (data.length > 150000 && w > 250);
+    URL.revokeObjectURL(url);
+    if (data.length > 190000) return alert('Image trop lourde même réduite : choisis une image plus simple.');
+    AD_IMG = data; $('adPrev').src = data; $('adPrev').hidden = false;
+  };
+  img.src = url;
+};
+function adReset() { AD_EDIT = null; AD_IMG = ''; $('adForm').reset(); $('adPrev').hidden = true; $('adLinkL').hidden = true; $('adFormT').textContent = '＋ Nouvelle publicité'; $('adSave').textContent = 'Publier'; $('adCancel').hidden = true; }
+$('adCancel').onclick = adReset;
+$('adForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { zone: ZID, zoneId: ZID, title: $('adTitle').value, advertiser: $('adWho').value, placement: $('adPlace').value, text: $('adText').value,
+    link_kind: $('adKind').value, link: $('adLink').value, seconds: parseInt($('adSec').value, 10) || 5, weight: parseInt($('adW').value, 10) || 1,
+    starts_at: $('adFrom').value ? new Date($('adFrom').value).toISOString() : null, ends_at: $('adTo').value ? new Date($('adTo').value).toISOString() : null };
+  if (AD_IMG) body.image = AD_IMG;
+  else if (!AD_EDIT) return alert('Choisis une image pour la publicité.');
+  try {
+    if (AD_EDIT) await api('/ads/' + AD_EDIT, { method: 'PATCH', body: JSON.stringify(body) });
+    else await api('/ads', { method: 'POST', body: JSON.stringify(body) });
+    adReset(); await loadAds(); loadPortal(true);
+  } catch (err) { oops(err); }
+};
+$('adTbl').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.adtog || b.dataset.adedit || b.dataset.addel; if (!id) return;
+  const a = ADS.find((x) => String(x.id) === id); if (!a) return;
+  try {
+    if (b.dataset.adtog) await api('/ads/' + id, { method: 'PATCH', body: JSON.stringify({ zone: ZID, active: !a.active }) });
+    else if (b.dataset.addel) { if (!confirm(`Supprimer la publicité « ${a.title} » et ses statistiques ?`)) return; await api(`/ads/${id}?zone=${encodeURIComponent(ZID)}`, { method: 'DELETE' }); }
+    else {
+      AD_EDIT = a.id; AD_IMG = '';
+      $('adTitle').value = a.title; $('adWho').value = a.advertiser || ''; $('adPlace').value = a.placement; $('adText').value = a.text || '';
+      $('adKind').value = a.link_kind; $('adLink').value = a.link || ''; $('adLinkL').hidden = a.link_kind === 'none';
+      $('adSec').value = a.seconds; $('adW').value = a.weight; $('adFrom').value = toLocal(a.starts_at); $('adTo').value = toLocal(a.ends_at);
+      $('adPrev').src = a.image; $('adPrev').hidden = false;
+      $('adFormT').textContent = '✏️ Modifier « ' + a.title + ' »'; $('adSave').textContent = 'Enregistrer'; $('adCancel').hidden = false;
+      $('adForm').scrollIntoView({ behavior: 'smooth' }); return;
+    }
+    await loadAds(); loadPortal(true);
+  } catch (err) { oops(err); }
+});
 // Logo : réduit dans le navigateur (300 px max) pour rester léger sur le routeur
 $('ptLogoFile').onchange = () => {
   const f = $('ptLogoFile').files[0]; if (!f) return;

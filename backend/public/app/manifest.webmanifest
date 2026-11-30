@@ -1,0 +1,17 @@
+{
+  "name": "WiFi Pro",
+  "short_name": "WiFi Pro",
+  "description": "Gestion des zones Wi-Fi, des ventes et des revendeurs",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B4D3E",
+  "theme_color": "#0B4D3E",
+  "lang": "fr",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
