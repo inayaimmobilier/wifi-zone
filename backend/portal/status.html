@@ -31,10 +31,21 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
  <p class="note" style="background:#fff7e8;color:#5a3d00;border-radius:12px;padding:12px;font-weight:600">💡 Quand votre temps sera fini, internet s'arrêtera :
    <b>coupez puis rallumez le Wi-Fi</b> de votre téléphone, la page Wi-Fi reviendra pour racheter ou entrer un nouveau code.</p>
  <script>(function () {   // volume restant (forfaits en Go) : affiché seulement si le code a une limite
-  var e = document.getElementById('rb'), v = e.getAttribute('data-b'), b = parseInt(v, 10);
-  if (!(b >= 0) || String(b) !== v) return;
-  e.textContent = b >= 1073741824 ? String(+(b / 1073741824).toFixed(2)).replace('.', ',') + ' Go' : Math.round(b / 1048576) + ' Mo';
-  document.getElementById('rbrow').style.display = '';
+  var e = document.getElementById('rb'), row = document.getElementById('rbrow');
+  function show(b) {
+    e.textContent = b >= 1073741824 ? String(+(b / 1073741824).toFixed(2)).replace('.', ',') + ' Go' : Math.round(b / 1048576) + ' Mo';
+    row.style.display = '';
+  }
+  var v = e.getAttribute('data-b'), b = parseInt(v, 10);
+  if (b >= 0 && String(b) === v) { show(b); return; }
+  // le routeur ne donne pas la valeur : on la demande au serveur (dernier relevé du routeur)
+  try {
+    var x = new XMLHttpRequest();
+    x.open('GET', '__SITE__/api/remaining?zone=__ZONE__&user=' + encodeURIComponent('$(username)'));
+    x.timeout = 8000;
+    x.onload = function () { try { var d = JSON.parse(x.responseText); if (d.remaining_b !== null && d.remaining_b >= 0) show(d.remaining_b); } catch (er) {} };
+    x.send();
+  } catch (er) {}
 })();</script>
  <p class="note">Le temps restant se met à jour tout seul. Votre accès se termine aussi à la fin du délai d'utilisation de votre forfait.</p>
 </div></body></html>

@@ -343,6 +343,22 @@ app.get('/api/zones/:id', async (req, res) => {
 // « Ce code est déjà utilisé sur un autre appareil » : le client peut le reprendre sur l'appareil qu'il a en main.
 // On ne garde qu'un appareil à la fois : l'ancienne session est coupée par le routeur à sa prochaine synchro.
 // Code : le code lui-même est le secret. Compte : identifiant + mot de passe obligatoires.
+// Données restantes d'un code (page « connecté » du portail) : d'après le dernier rapport du routeur
+app.get('/api/remaining', async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  const user = String(req.query.user || '');
+  if (!UUID_IN.test(String(req.query.zone || '')) || !/^[A-Za-z0-9._-]{3,20}$/.test(user)) return res.status(400).json({ error: 'Requête invalide' });
+  const { rows: [r] } = await db.query(`
+    select rs.sessions, rs.reported_at,
+      (select p.data_mb from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code=upper($2) limit 1) as data_mb
+      from router_status rs where rs.zone_id=$1`, [req.query.zone, user]).catch(() => ({ rows: [] }));
+  if (!r || !r.data_mb) return res.json({ remaining_b: null });
+  const s = (r.sessions || []).find((x) => String(x.user).toUpperCase() === user.toUpperCase());
+  const used = s ? (s.dl || 0) + (s.ul || 0) : 0;
+  const limit = s && s.lb ? s.lb : r.data_mb * 1048576;   // le routeur donne le volume restant au début de la session
+  res.json({ remaining_b: Math.max(0, limit - used), total_b: r.data_mb * 1048576, at: r.reported_at });
+});
+
 app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
@@ -650,9 +666,9 @@ app.get('/api/router/sync', async (req, res) => {
       // droits du script de synchro (le redémarrage à distance demande le droit « reboot »)
       ' :do { :set d ($d . "\\npol=" . [:tostr [/system script get [find name="sync-tickets"] policy]]) } on-error={};' +
       ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 150) do={ :local tl "";' +
-      ` :do { :set tl ${ag('session-time-left')} } on-error={};` +
+      ` :do { :set tl ${ag('session-time-left')} } on-error={}; :local lb ""; :do { :set lb ${ag('limit-bytes-total')} } on-error={};` +
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
-      ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl) } };` +
+      ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl . ";" . $lb) } };` +
       // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
       ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' +
       // appareils connectés au Wi-Fi mais sans code (pour les « autoriser » d'un clic dans le tableau de bord)
@@ -938,9 +954,10 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
         const [login, up] = v.split(';');
         if (LOGIN_RE.test(login || '') && used.length < 2000) used.push([login, durS(up) || 0]);
       } else if (k === 's') {
-        const [user, ip, mac, up, bin, bout, left] = v.split(';');
+        const [user, ip, mac, up, bin, bout, left, lb] = v.split(';');
         if (sessions.length < 150) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17),
-          up: durS(up), dl: int(bout), ul: int(bin), left: durS(left) });   // bytes-out = ce que le client télécharge
+          up: durS(up), dl: int(bout), ul: int(bin), left: durS(left),   // bytes-out = ce que le client télécharge
+          ...(int(lb) > 0 ? { lb: int(lb) } : {}) });                     // volume permis pour cette session (forfaits en Go)
       } else kv[k] = v;
     }
     const active = int(kv.active) ?? sessions.length;
