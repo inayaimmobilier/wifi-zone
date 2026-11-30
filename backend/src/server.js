@@ -378,6 +378,7 @@ app.get('/api/cinetpay/notify', (_, res) => res.status(200).send('ok')); // test
 
 // Le logo du portail peut peser jusqu'à ~90 Ko : limite plus large pour ces seules adresses
 app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
+app.use(/^\/api\/admin\/ads/, express.json({ limit: '300kb' }));   // image de la publicité (150 Ko après réduction)
 app.use(express.json({ limit: '20kb' }));
 app.use('/app', (req, res, next) => {
   res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -2202,7 +2203,9 @@ function adFields(b, creating) {
     else { const d = new Date(b[k]); if (isNaN(d)) throw new Error('Date invalide'); o[k] = d; }
   }
   if (creating || b.link_kind !== undefined || b.link !== undefined) {
-    const kind = b.link_kind || 'none', v = String(b.link || '').trim();
+    const kind = b.link_kind || 'none';
+    let v = String(b.link || '').trim();
+    if (kind === 'url' && v && !/^[a-z]+:/i.test(v)) v = 'https://' + v;   // « jumia.ci » -> « https://jumia.ci »
     if (kind === 'none') { o.link_kind = 'none'; o.link = null; }
     else if (kind === 'tel' || kind === 'whatsapp') { const d = v.replace(/\D/g, ''); if (d.length < 8 || d.length > 15) throw new Error('Numéro de l\'annonceur invalide'); o.link_kind = kind; o.link = d; }
     else if (kind === 'url') { if (!/^https?:\/\/[^\s"'<>]{4,300}$/.test(v)) throw new Error('Lien : commence par https://'); o.link_kind = 'url'; o.link = v; }
