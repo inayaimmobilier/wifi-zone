@@ -506,8 +506,10 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
         <p class="note">Chaque zone a son propre jeton secret : seul le routeur qui a importé le script de CETTE zone peut y envoyer
           ses données. Si un autre MikroTik utilise ce jeton, une alerte est levée.</p></div>
       <div class="card" id="cmdCard"><h3>🛠️ Commandes à distance</h3>
+        <div class="info" id="careInfo" style="margin-bottom:10px"></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           <button type="button" class="ghost" id="cmdKickAll">⏏ Déconnecter tout le monde</button>
+          <button type="button" class="ghost" id="cmdBackup">💾 Sauvegarder maintenant</button>
           <button type="button" class="ghost" id="cmdReboot" style="color:var(--bad)">🔄 Redémarrer le routeur</button>
         </div>
         <div id="cmdPerm"></div>
@@ -1526,13 +1528,17 @@ function renderSettings() {
   ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
 }
 // ---------- commandes à distance
-const CMDS = { kick:'⏏ Déconnecter', kick_all:'⏏ Tout le monde déconnecté', reboot:'🔄 Redémarrage', kick_user:'📲 Code repris sur un autre appareil' };
+const CMDS = { kick:'⏏ Déconnecter', kick_all:'⏏ Tout le monde déconnecté', reboot:'🔄 Redémarrage', kick_user:'📲 Code repris sur un autre appareil', backup:'💾 Sauvegarde' };
 const CST = { pending:['pending','⏳ en attente de la synchro'], sent:['pending','📨 envoyée au routeur'], done:['ok','✅ exécutée'], failed:['bad','❌ pas de réponse'] };
 async function loadCommands() {
   const zid = ZID;
   const d = await api('/commands?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;
   $('cmdReboot').disabled = !d.can_reboot;
+  $('careInfo').innerHTML = [
+    ['Heure du routeur', d.ntp ? (/synchronized/i.test(d.ntp) ? '🟢 réglée automatiquement (NTP)' : '🟠 NTP : ' + d.ntp) : '— (en attente du rapport)'],
+    ['Dernière sauvegarde', d.backup_at ? '💾 ' + d.backup_at + ' (fichiers wz-auto, chaque nuit à 3 h 30)' : '— (la première est faite à la prochaine synchro)'],
+  ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
   $('cmdPerm').innerHTML = d.can_reboot ? '' : `<div class="alert warn" style="margin-top:10px;font-weight:500">Le redémarrage à distance demande une autorisation à donner <b>une seule fois</b>
     dans le Terminal Winbox de ce routeur :<br><code>/system script set [find name="sync-tickets"] policy=ftp,reboot,read,write,test,policy</code><br>
     <code>/system scheduler set [find name="sync-tickets"] policy=ftp,reboot,read,write,test,policy</code>
@@ -1548,6 +1554,7 @@ async function sendCmd(kind, msg) {
   try { await api('/commands', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind }) }); loadCommands(); } catch (err) { oops(err); }
 }
 $('cmdKickAll').onclick = () => sendCmd('kick_all', 'Déconnecter TOUS les clients de cette zone ?\nIls gardent leur temps restant et devront retaper leur code.');
+$('cmdBackup').onclick = () => sendCmd('backup', 'Faire une sauvegarde du routeur maintenant ?\nElle remplace la sauvegarde automatique de la nuit (fichiers wz-auto dans Files).');
 $('cmdReboot').onclick = () => { const z = ZONES.find((x) => x.id === ZID);
   sendCmd('reboot', `Redémarrer le routeur de « ${z?.name} » ?\nTout le monde est coupé environ 1 à 2 minutes. Commande exécutée à la prochaine synchro.`); };
 $('cmdTbl').addEventListener('click', async (e) => {

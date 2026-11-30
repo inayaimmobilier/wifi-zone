@@ -156,6 +156,9 @@ const migrated = (async () => {
     'alter table router_status add column if not exists policy text',
     "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
     "alter table router_status add column if not exists leases jsonb not null default '[]'::jsonb",
+    // Heure du routeur (NTP) et dernière sauvegarde automatique, d'après son rapport
+    'alter table router_status add column if not exists ntp text',
+    'alter table router_status add column if not exists backup_at text',
     "alter table zones add column if not exists branches jsonb not null default '{}'::jsonb",
     // Adresse MAC d'un équipement : le routeur lui réserve son adresse IP (bail DHCP fixe)
     'alter table equipments add column if not exists mac text',
@@ -196,6 +199,11 @@ const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M
 const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
 const SYNC_INTERVALS = [30, 60, 120, 300];      // fréquences de synchro proposées (secondes)
 const WATCH_INTERVALS = [0, 3, 5, 10];          // veille rapide : 0 = désactivée
+// Fuseau horaire du routeur selon le pays de la zone (heure exacte des journaux, rapports et sauvegardes)
+const TIMEZONES = { CI: 'Africa/Abidjan', BJ: 'Africa/Porto-Novo', TG: 'Africa/Lome', SN: 'Africa/Dakar', ML: 'Africa/Bamako', BF: 'Africa/Ouagadougou' };
+// Sauvegarde automatique, gardée sur le routeur : configuration complète (.backup) + version lisible (.rsc)
+const BACKUP_SRC = ':do { /system backup save name=wz-auto dont-encrypt=yes } on-error={ :log warning "sauvegarde : echec du fichier backup" }; ' +
+  ':do { /export file=wz-auto } on-error={ :log warning "sauvegarde : echec de l export" }; :log info "sauvegarde automatique faite (wz-auto)"';
 const TRIAL_MINUTES = [0, 5, 10, 15, 30];       // essai gratuit proposé (0 = désactivé)
 const trialOf = (z) => (TRIAL_MINUTES.includes(z.trial_min) ? z.trial_min : 0);
 const watchOf = (z) => (WATCH_INTERVALS.includes(z.watch_s) ? z.watch_s : 5);
@@ -684,6 +692,9 @@ app.get('/api/router/sync', async (req, res) => {
       ' . "\\nusers=" . [/ip hotspot user print count-only]); :local n 0;' +
       // droits du script de synchro (le redémarrage à distance demande le droit « reboot »)
       ' :do { :set d ($d . "\\npol=" . [:tostr [/system script get [find name="sync-tickets"] policy]]) } on-error={};' +
+      // heure synchronisée ? date de la dernière sauvegarde automatique ?
+      ' :do { :set d ($d . "\\nntp=" . [:tostr [/system ntp client get status]]) } on-error={};' +
+      ' :do { :local f [/file find name="wz-auto.backup"]; :if ([:len $f]>0) do={ :local t ""; :do { :set t [:tostr [/file get $f last-modified]] } on-error={ :do { :set t [:tostr [/file get $f creation-time]] } on-error={} }; :set d ($d . "\\nbk=" . $t) } } on-error={};' +
       ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 150) do={ :local tl "";' +
       ` :do { :set tl ${ag('session-time-left')} } on-error={}; :local lb ""; :do { :set lb ${ag('limit-bytes-total')} } on-error={};` +
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
@@ -725,9 +736,24 @@ app.get('/api/router/sync', async (req, res) => {
         cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
           RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
           `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
+      else if (c.kind === 'backup')
+        cmdLines.push(`:do { /system script run wz-sauvegarde; ${ack}; :log info "sync-tickets : sauvegarde demandee depuis le tableau de bord" } on-error={ :log warning "sync-tickets : sauvegarde impossible" }`);
       else if (c.kind === 'reboot')
         rebootLines.push(`:do { ${ack}; :log warning "sync-tickets : redemarrage demande depuis le tableau de bord"; :execute script=":delay 5s; /system reboot" } on-error={ :log warning "sync-tickets : redemarrage refuse (droit reboot manquant ?)" }`);
     }
+    // Heure automatique : client NTP + fuseau du pays (le hAP n'a pas de pile : sans NTP, l'heure repart de zéro à chaque coupure)
+    const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
+    lines.push(':do { :if (([/system ntp client get enabled] != true) || ([:len [/system ntp client get servers]] = 0)) do={ ' +
+      '/system ntp client set enabled=yes servers=time.cloudflare.com,pool.ntp.org; :log info "sync-tickets : heure automatique (NTP) activee" } } on-error={ :log warning "sync-tickets : NTP non active" }');
+    lines.push(`:do { :if ([/system clock get time-zone-name] != "${tz}") do={ /system clock set time-zone-autodetect=no time-zone-name=${tz} } } on-error={}`);
+    // Sauvegarde automatique chaque nuit à 3 h 30 (script + planificateur installés une fois, mis à jour s'ils changent)
+    const BK = rscStr(BACKUP_SRC);
+    lines.push(`:do { :local s [/system script find name="wz-sauvegarde"]; :if ([:len $s]=0) do={ :do { /system script add name=wz-sauvegarde policy=ftp,reboot,read,write,test,policy,sensitive source="${BK}" } on-error={ /system script add name=wz-sauvegarde policy=ftp,reboot,read,write,test,policy source="${BK}" } } ` +
+      `else={ :if ([/system script get $s source] != "${BK}") do={ /system script set $s source="${BK}" } } } on-error={ :log warning "sync-tickets : sauvegarde automatique non installee" }`);
+    lines.push(':do { :if ([:len [/system scheduler find name="wz-sauvegarde"]]=0) do={ :do { /system scheduler add name=wz-sauvegarde interval=1d start-time=03:30:00 on-event=wz-sauvegarde policy=ftp,reboot,read,write,test,policy,sensitive } on-error={ /system scheduler add name=wz-sauvegarde interval=1d start-time=03:30:00 on-event=wz-sauvegarde policy=ftp,reboot,read,write,test,policy }; ' +
+      ':log info "sync-tickets : sauvegarde automatique chaque nuit a 3h30" } } on-error={}');
+    // Première sauvegarde tout de suite si aucune n'existe encore
+    lines.push(':do { :if ([:len [/file find name~"^wz-auto"]]=0) do={ /system script run wz-sauvegarde } } on-error={}');
     // Veille rapide : petit script qui demande au serveur toutes les N s s'il y a du nouveau, et lance alors la synchro.
     // Il ne démarre jamais une synchro si une autre tourne déjà, ni deux veilles en même temps.
     const ws = watchOf(z);
@@ -996,8 +1022,8 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
-    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4 where zone_id=$1',
-      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases)]);
+    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at) where zone_id=$1',
+      [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null]);
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
     if (sessions.length) {
       const codes = sessions.map((s) => s.user);
@@ -1633,15 +1659,15 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
-const CMD_LABEL = { kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur' };   // kick_user : demandé par le client lui-même (/api/takeover)
+const CMD_LABEL = { kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows }, { rows: [st] }] = await Promise.all([
     db.query(`select id, kind, arg, label, status, created_at, sent_at, done_at from router_commands
                where zone_id=$1 order by id desc limit 20`, [zone]).catch(() => ({ rows: [] })),
-    db.query('select policy from router_status where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
+    db.query('select policy, ntp, backup_at from router_status where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
   ]);
-  res.json({ list: rows, can_reboot: /reboot/.test(st?.policy || ''), policy_known: Boolean(st?.policy) });
+  res.json({ list: rows, can_reboot: /reboot/.test(st?.policy || ''), policy_known: Boolean(st?.policy), ntp: st?.ntp || null, backup_at: st?.backup_at || null });
 });
 app.post('/api/admin/commands', async (req, res) => {
   try {
