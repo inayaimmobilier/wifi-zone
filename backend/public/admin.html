@@ -423,6 +423,54 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
       </details></div>
     </section>
 
+    <!-- ===================== CONSOMMATION DE DONNÉES ===================== -->
+    <section class="page" id="p-usage">
+      <div class="pagehead"><h2>Consommation de données</h2>
+        <div class="tools">
+          <select id="usStep" aria-label="Regroupement"><option value="">Regroupement auto</option><option value="hour">Par heure</option><option value="day">Par jour</option><option value="week">Par semaine</option><option value="month">Par mois</option></select>
+          <select id="usOrder" aria-label="Classement"><option value="desc">⬇ Plus gros consommateurs d'abord</option><option value="asc">⬆ Plus petits consommateurs d'abord</option></select>
+        </div></div>
+      <div class="card">
+        <div class="seg" id="usPer"></div>
+        <div id="usDates" hidden style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;align-items:center">
+          <label>Du <input type="date" id="usFrom" style="width:auto"></label><label>au <input type="date" id="usTo" style="width:auto"></label></div>
+        <div id="usWho" style="margin-top:10px"></div>
+      </div>
+      <div class="grid kpis" id="usKpis" style="margin-top:12px"></div>
+      <div class="card"><h3 id="usChartT">Consommation</h3><div class="tip" id="usTip">Survole ou touche une barre pour le détail</div><div id="usChart"></div></div>
+      <div class="card"><h3>Classement des clients</h3><div class="scroll"><table id="usTbl"></table></div>
+        <p class="note">Comptée à chaque rapport du routeur (toutes les 30 s à 2 min), depuis la mise à jour du serveur. « Voir » affiche la consommation de ce seul client ;
+          « Limiter » lui donne un débit plus bas (il est coupé une seconde puis se reconnecte tout seul).</p></div>
+    </section>
+
+    <!-- ===================== BANDE PASSANTE ===================== -->
+    <section class="page" id="p-bandwidth">
+      <div class="pagehead"><h2>Bande passante</h2></div>
+      <div class="card"><h3>Débit total de la zone et essai gratuit</h3>
+        <form id="bwZone" class="form">
+          <label>Réception ↓ totale (Mbit/s)<input id="bwTd" type="number" min="1" step="any" placeholder="Vide = sans plafond"></label>
+          <label>Envoi ↑ total (Mbit/s)<input id="bwTu" type="number" min="1" step="any" placeholder="Vide = sans plafond"></label>
+          <label>Débit des essais gratuits (Mbit/s)<input id="bwTr" type="number" min="0.128" step="any"></label>
+          <div class="formact"><button>Enregistrer</button><span id="bwZmsg" class="muted"></span></div>
+        </form>
+        <p class="note">Le débit total est partagé entre tous les clients : règle-le un peu sous le débit réel de Starlink (environ 80 %) pour garder une connexion fluide.</p></div>
+      <div class="card"><h3>Débit par forfait</h3><div class="scroll"><table id="bwPlans"></table></div>
+        <p class="note">Enregistré dès que tu quittes la case ; appliqué par le routeur aux connexions suivantes.</p></div>
+      <div class="card"><h3>Clients bridés <span id="bwState" class="chip grey" style="margin-left:6px"></span></h3>
+        <form id="bwForm" class="form">
+          <label>Code ou identifiant du client<input id="bwLogin" required placeholder="Ex : ABCD2345" autocapitalize="characters"></label>
+          <label>Débit ↓ (Mbit/s)<input id="bwDown" type="number" min="0.064" step="any" value="1" required></label>
+          <label>Débit ↑ (Mbit/s)<input id="bwUp" type="number" min="0.064" step="any" placeholder="Vide = comme ↓"></label>
+          <label>Pendant (heures)<input id="bwHours" type="number" min="0.25" step="any" placeholder="Vide = jusqu'à retrait"></label>
+          <label>Raison (facultatif)<input id="bwNote" maxlength="60" placeholder="Ex : téléchargements trop lourds"></label>
+          <div class="formact"><button>Limiter son débit</button></div>
+        </form>
+        <div class="scroll" style="margin-top:12px"><table id="bwLim"></table></div></div>
+      <div class="card"><h3>Connectés maintenant (les plus gourmands d'abord)</h3><div class="scroll"><table id="bwLive"></table></div></div>
+      <div class="card"><h3>Débit par branche du réseau</h3><div id="bwBr"></div>
+        <p class="note">Plafond par port du routeur (et son propre Wi-Fi) : se règle dans <a href="#network">Équipements</a>.</p></div>
+    </section>
+
     <!-- ===================== PORTAIL ===================== -->
     <section class="page" id="p-portal">
       <div class="pagehead"><h2>Portail captif</h2><span id="ptState" class="chip grey"></span></div>
@@ -615,7 +663,7 @@ const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'�
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
   ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['resellers','🤝','Revendeurs'], ['sales','💰','Ventes'],
-  ['plans','📦','Forfaits'], ['devices','🔓','Accès libres'], ['network','🛰️','Équipements'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
+  ['plans','📦','Forfaits'], ['devices','🔓','Accès libres'], ['network','🛰️','Équipements'], ['usage','📊','Consommation'], ['bandwidth','🎚️','Bande passante'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
 const F = (n) => (n || 0).toLocaleString('fr-FR') + ' F';
@@ -712,8 +760,9 @@ function selectZone(id) {
   if (!id || id === ZID) return;
   ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
   $('zone').value = id; $('zoneM').value = id;
-  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl','dvWait','dvTbl']
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl','dvWait','dvTbl','usKpis','usChart','usTbl','usWho','bwPlans','bwLim','bwLive','bwBr']
     .forEach((x) => { $(x).innerHTML = ''; });
+  US.login = '';
   $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
   $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; $('rsPerm').hidden = true; RS = [];
   $('cPricing').innerHTML = ''; $('pPricing').innerHTML = '';
@@ -751,6 +800,8 @@ async function loadPage(auto) {
     if (PAGE === 'portal') await loadPortal(auto);
     if (PAGE === 'network') await loadNetwork(auto);
     if (PAGE === 'devices') await loadDevices();
+    if (PAGE === 'usage') await loadUsage();
+    if (PAGE === 'bandwidth' && (!auto || !document.activeElement?.closest('#p-bandwidth form, #bwPlans'))) await loadBandwidth();
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
     if (PAGE === 'alerts') renderAlerts();
@@ -791,6 +842,149 @@ function renderHome() {
   $('homeChart').innerHTML = L ? hours(L.hours) : '';
   $('homeRecent').innerHTML = payRows(d.recent.slice(0, 6));
 }
+// ---------------------------------------------------------------- consommation de données
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const dayFr = (t) => { const [y, m, j] = String(t).split('-'); return `${j}/${m}/${y}`; };
+const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const usLab = (t, step) => { const [d, h] = String(t || '').split(' '); const [y, m, j] = d.split('-');
+  return step === 'hour' ? `${j}/${m} à ${h} h` : step === 'week' ? `semaine du ${j}/${m}` : step === 'month' ? `${MOIS[+m - 1]} ${y}` : `${j}/${m}`; };
+const US_PER = [['today', 'Aujourd\'hui'], ['yday', 'Hier'], ['7', '7 jours'], ['30', '30 jours'], ['month', 'Ce mois'], ['quarter', 'Ce trimestre'], ['90', '3 mois'], ['year', 'Cette année'], ['custom', '📅 Du … au …']];
+const US = { per: 'today', step: '', order: 'desc', login: '' };
+let USD = null;
+function usRange() {
+  const t = new Date();
+  switch (US.per) {
+    case 'today': return [ymd(t), ymd(t)];
+    case 'yday': return [ymd(daysAgo(1)), ymd(daysAgo(1))];
+    case '7': return [ymd(daysAgo(6)), ymd(t)];
+    case '30': return [ymd(daysAgo(29)), ymd(t)];
+    case '90': return [ymd(daysAgo(89)), ymd(t)];
+    case 'month': return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)];
+    case 'quarter': return [ymd(new Date(t.getFullYear(), Math.floor(t.getMonth() / 3) * 3, 1)), ymd(t)];
+    case 'year': return [ymd(new Date(t.getFullYear(), 0, 1)), ymd(t)];
+    default: { const a = $('usFrom').value || ymd(daysAgo(6)), b = $('usTo').value || ymd(t); return a <= b ? [a, b] : [b, a]; }
+  }
+}
+async function loadUsage() {
+  const zid = ZID, [from, to] = usRange();
+  $('usPer').innerHTML = US_PER.map(([k, l]) => `<button type="button" class="${US.per === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('');
+  $('usDates').hidden = US.per !== 'custom';
+  if (US.per === 'custom' && !$('usFrom').value) { $('usFrom').value = from; $('usTo').value = to; }
+  $('usFrom').max = $('usTo').max = ymd(new Date());
+  const d = await api(`/usage?zone=${encodeURIComponent(zid)}&from=${from}&to=${to}${US.step ? '&step=' + US.step : ''}&order=${US.order}&limit=200${US.login ? '&login=' + encodeURIComponent(US.login) : ''}`);
+  if (zid !== ZID) return;
+  USD = d;
+  const tot = d.total.dl + d.total.ul, per = from === to ? dayFr(from) : dayFr(from) + ' → ' + dayFr(to);
+  const peak = d.series.reduce((a, x) => (x.dl + x.ul > (a ? a.dl + a.ul : 0) ? x : a), null);
+  const stepL = { hour: 'heure', day: 'jour', week: 'semaine', month: 'mois' }[d.step];
+  $('usWho').innerHTML = US.login ? `<span class="chip warn" style="font-size:14px">Client : <b class="code">${esc(US.login)}</b></span> <button type="button" class="small ghost" id="usAll">✕ Revenir à tous les clients</button>` : '';
+  $('usKpis').innerHTML = [
+    ['Données consommées', bytes(tot), per],
+    ['Téléchargé ↓', bytes(d.total.dl), 'par les clients'],
+    ['Envoyé ↑', bytes(d.total.ul), 'par les clients'],
+    [US.login ? 'Client' : 'Clients', US.login ? esc(US.login) : d.total.users, d.total.users && !US.login ? 'moyenne ' + bytes(tot / d.total.users) + ' par client' : ''],
+    ['Plus forte ' + stepL, peak && peak.dl + peak.ul > 0 ? bytes(peak.dl + peak.ul) : '—', peak && peak.dl + peak.ul > 0 ? usLab(peak.t, d.step) : ''],
+  ].map(([t, v, x]) => `<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
+  $('usChartT').textContent = 'Consommation par ' + stepL + (US.login ? ' — ' + US.login : '');
+  const mx = Math.max(1, ...d.series.map((x) => x.dl + x.ul)), every = Math.max(1, Math.ceil(d.series.length / 12));
+  $('usChart').innerHTML = `<div class="hbars" style="gap:${d.series.length > 40 ? 1 : 3}px">${d.series.map((x, i) => `<div data-i="${i}" style="height:${(x.dl + x.ul) / mx * 100}%" title="${usLab(x.t, d.step)} : ${bytes(x.dl + x.ul)} (↓ ${bytes(x.dl)} · ↑ ${bytes(x.ul)}) · ${x.users} client(s)"></div>`).join('')}</div>
+    <div class="hlab" style="gap:${d.series.length > 40 ? 1 : 3}px">${d.series.map((x, i) => `<span>${i % every === 0 ? usLab(x.t, d.step).replace(/^\d\d\/\d\d à /, '').replace('semaine du ', '') : ''}</span>`).join('')}</div>`;
+  const top = Math.max(1, ...d.top.map((c) => c.total));
+  $('usTbl').innerHTML = `<tr><th class="n">#</th><th>Client</th><th>Forfait / compte</th><th>Consommation</th><th class="n">↓ Téléchargé</th><th class="n">↑ Envoyé</th><th class="n">Total</th><th class="n">Part</th><th>Appareil</th><th></th></tr>` +
+    (d.top.length ? d.top.map((c, i) => `<tr><td class="n">${i + 1}</td>
+      <td>${c.kind === 'essai' ? '🎁 Essai gratuit' : `<span class="code" style="font-size:14px">${esc(c.login)}</span>`} ${c.limit ? `<span class="chip warn" title="↓ ${c.limit.down_k / 1000} · ↑ ${c.limit.up_k / 1000} Mbit/s">bridé</span>` : ''}</td>
+      <td>${c.kind === 'compte' ? '👤 ' + esc(c.label || 'Compte') : c.kind === 'essai' ? '<span class="muted">' + esc(c.mac || '') + '</span>' : esc(c.label || '—')}</td>
+      <td style="min-width:120px"><div class="bar" style="margin:0"><div class="trk" style="height:12px"><div class="fill" style="width:${Math.max(2, c.total / top * 100)}%"></div></div></div></td>
+      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n"><b>${bytes(c.total)}</b></td>
+      <td class="n">${tot ? (c.total / tot * 100).toFixed(1).replace('.', ',') : 0} %</td><td class="muted" style="font-size:12px">${esc(c.mac || '')}</td>
+      <td style="white-space:nowrap">${US.login ? '' : `<button type="button" class="small ghost" data-see="${esc(c.login)}">Voir</button> `}
+        ${c.kind === 'essai' ? '' : c.limit ? `<button type="button" class="small ghost" data-unlim="${c.limit.id}">Débrider</button>` : `<button type="button" class="small ghost" data-lim="${esc(c.login)}">Limiter</button>`}</td></tr>`).join('')
+      : '<tr><td colspan="10" class="empty">Aucune consommation enregistrée sur cette période.</td></tr>');
+}
+// Limiter un client : deux questions simples (débit, durée)
+async function limitClient(login, after) {
+  const m = prompt(`Débit maximum pour ${login}, en Mbit/s (ex : 1 ou 0,5).\nIl sera coupé une seconde puis se reconnectera tout seul avec ce débit.`, '1');
+  if (m === null) return;
+  const h = prompt('Pendant combien d\'heures ? (ex : 24)\nLaisse vide pour garder la limite jusqu\'à ce que tu la retires.', '');
+  if (h === null) return;
+  try { await api('/bw-limits', { method: 'POST', body: JSON.stringify({ zoneId: ZID, login, down_m: m.replace(',', '.'), hours: h.replace(',', '.') }) }); if (after) await after(); }
+  catch (err) { oops(err); }
+}
+async function unlimit(id, after) {
+  if (!confirm('Retirer la limite ? Le client retrouve le débit de son forfait.')) return;
+  try { await api(`/bw-limits/${id}?zone=${encodeURIComponent(ZID)}`, { method: 'DELETE' }); if (after) await after(); } catch (err) { oops(err); }
+}
+$('usPer').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; US.per = b.dataset.p; loadUsage().catch(oops); };
+$('usFrom').onchange = $('usTo').onchange = () => { if ($('usFrom').value && $('usTo').value) loadUsage().catch(oops); };
+$('usStep').onchange = () => { US.step = $('usStep').value; loadUsage().catch(oops); };
+$('usOrder').onchange = () => { US.order = $('usOrder').value; loadUsage().catch(oops); };
+$('usWho').onclick = (e) => { if (e.target.id === 'usAll') { US.login = ''; loadUsage().catch(oops); } };
+$('usChart').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) $('usTip').textContent = b.title; };
+$('usTbl').onclick = (e) => {
+  const see = e.target.closest('[data-see]'), lim = e.target.closest('[data-lim]'), un = e.target.closest('[data-unlim]');
+  if (see) { US.login = see.dataset.see; loadUsage().catch(oops); window.scrollTo(0, 0); }
+  if (lim) limitClient(lim.dataset.lim, loadUsage);
+  if (un) unlimit(un.dataset.unlim, loadUsage);
+};
+
+// ---------------------------------------------------------------- bande passante
+const mbit = (k) => (k ? (k / 1000).toLocaleString('fr-FR') + ' Mbit/s' : '—');
+let BW = null;
+async function loadBandwidth() {
+  const zid = ZID;
+  const d = await api('/bandwidth?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  BW = d;
+  $('bwTd').value = d.total.down_k ? d.total.down_k / 1000 : ''; $('bwTu').value = d.total.up_k ? d.total.up_k / 1000 : '';
+  $('bwTr').value = d.trial.rate_k / 1000;
+  $('bwPlans').innerHTML = `<tr><th>Forfait</th><th>État</th><th>Débit ↓ par client (Mbit/s)</th><th>Débit ↑ par client (Mbit/s)</th><th>Appareils par code</th></tr>` +
+    d.pricings.map((p) => `<tr><td><b>${esc(p.label)}</b></td><td>${p.active ? '<span class="chip ok">en vente</span>' : '<span class="chip grey">retiré</span>'}</td>
+      <td><input type="number" min="0.064" step="any" style="width:110px" data-pid="${p.id}" data-f="rate_down_k" value="${p.rate_down_k / 1000}"></td>
+      <td><input type="number" min="0.064" step="any" style="width:110px" data-pid="${p.id}" data-f="rate_up_k" value="${p.rate_up_k / 1000}"></td>
+      <td><input type="number" min="1" max="20" step="1" style="width:80px" data-pid="${p.id}" data-f="shared_users" value="${p.shared_users || 1}"></td></tr>`).join('');
+  $('bwState').className = 'chip ' + (d.limits.length ? (d.limits_applied ? 'ok' : 'warn') : 'grey');
+  $('bwState').textContent = d.limits.length ? (d.limits_applied ? 'appliqué par le routeur' : 'en cours d\'envoi au routeur') : 'aucun';
+  $('bwLim').innerHTML = d.limits.length ? `<tr><th>Client</th><th>Forfait / compte</th><th class="n">↓</th><th class="n">↑</th><th>Jusqu'au</th><th>Raison</th><th></th></tr>` +
+    d.limits.map((l) => `<tr><td><span class="code" style="font-size:14px">${esc(l.login)}</span></td><td>${esc(l.label || '—')}</td><td class="n">${mbit(l.down_k)}</td><td class="n">${mbit(l.up_k)}</td>
+      <td>${l.expires_at ? dt(l.expires_at) : 'retrait manuel'}</td><td class="muted">${esc(l.note || '')}</td><td><button type="button" class="small ghost" data-unlim="${l.id}">Retirer</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucun client bridé.</td></tr>';
+  const live = (d.live || []).filter((x) => !/^T-/.test(x.user || '')).sort((a, b) => (b.dl || 0) - (a.dl || 0));
+  const limited = new Set(d.limits.map((l) => l.login));
+  $('bwLive').innerHTML = live.length ? `<tr><th>Client</th><th>Appareil</th><th>Connecté depuis</th><th class="n">↓ Téléchargé</th><th class="n">↑ Envoyé</th><th></th></tr>` +
+    live.slice(0, 30).map((c) => `<tr><td><span class="code" style="font-size:14px">${esc(c.user)}</span></td><td class="muted">${esc(c.mac || '')}</td><td>${dhm(c.up)}</td>
+      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td>
+      <td>${limited.has(c.user) ? '<span class="chip warn">bridé</span>' : `<button type="button" class="small ghost" data-lim="${esc(c.user)}">Limiter</button>`}</td></tr>`).join('')
+    : '<tr><td class="empty">Personne n\'est connecté avec un code ou un compte pour l\'instant.</td></tr>';
+  const BRL = { ether2: 'Port ether2', ether3: 'Port ether3', ether4: 'Port ether4', ether5: 'Port ether5', wifi: 'Wi-Fi du routeur' };
+  $('bwBr').innerHTML = Object.keys(BRL).map((k) => { const b = d.branches[k] || {};
+    return `<div class="bar"><div class="lab">${esc(b.label || BRL[k])}</div><div style="flex:1" class="muted">${BRL[k]}</div>
+      <div class="val" style="width:auto">${b.down_k || b.up_k ? `↓ ${mbit(b.down_k)} · ↑ ${mbit(b.up_k)}` : '<span class="muted" style="font-weight:400">sans limite</span>'}</div></div>`; }).join('');
+}
+const mbk = (v) => (String(v).trim() === '' ? null : Math.round(parseFloat(String(v).replace(',', '.')) * 1000));
+$('bwZone').onsubmit = async (e) => {
+  e.preventDefault(); $('bwZmsg').textContent = '';
+  try {
+    await api('/zones/' + ZID, { method: 'PATCH', body: JSON.stringify({ total_down_k: mbk($('bwTd').value), total_up_k: mbk($('bwTu').value), trial_rate_k: mbk($('bwTr').value) || 1000 }) });
+    $('bwZmsg').textContent = '✓ Enregistré — appliqué par le routeur en quelques secondes'; await loadZones(); await loadBandwidth();
+  } catch (err) { oops(err); }
+};
+$('bwPlans').onchange = async (e) => {
+  const i = e.target.closest('[data-pid]'); if (!i) return;
+  const v = i.dataset.f === 'shared_users' ? parseInt(i.value, 10) : mbk(i.value);
+  try { await api('/pricing/' + i.dataset.pid, { method: 'PATCH', body: JSON.stringify({ [i.dataset.f]: v }) }); i.style.outline = '2px solid var(--ok)'; setTimeout(() => { i.style.outline = ''; }, 1200); }
+  catch (err) { oops(err); loadBandwidth().catch(() => {}); }
+};
+$('bwForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api('/bw-limits', { method: 'POST', body: JSON.stringify({ zoneId: ZID, login: $('bwLogin').value.trim(), down_m: $('bwDown').value, up_m: $('bwUp').value, hours: $('bwHours').value, note: $('bwNote').value }) });
+    $('bwLogin').value = ''; $('bwNote').value = ''; $('bwHours').value = ''; await loadBandwidth();
+  } catch (err) { oops(err); }
+};
+$('bwLim').onclick = (e) => { const b = e.target.closest('[data-unlim]'); if (b) unlimit(b.dataset.unlim, loadBandwidth); };
+$('bwLive').onclick = (e) => { const b = e.target.closest('[data-lim]'); if (b) { $('bwLogin').value = b.dataset.lim; $('bwDown').focus(); $('bwForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); } };
+
 function hours(h) {
   const max = Math.max(1, ...h.map((x) => x.max));
   return `<div class="hbars">${h.map((x) => `<div style="height:${x.max / max * 100}%" title="${x.h} h : ${x.max} connecté(s)"></div>`).join('')}</div>
