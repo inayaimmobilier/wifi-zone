@@ -162,3 +162,11 @@ label.f { display: block; font-size: 13px; font-weight: 700; color: var(--muted)
 .skel { height: 70px; border-radius: 16px; background: linear-gradient(90deg, var(--line), var(--bg), var(--line)); background-size: 200% 100%; animation: sk 1.2s infinite; margin-bottom: 10px; }
 @keyframes sk { to { background-position: -200% 0; } }
 @media (min-width: 640px) { .kpis { grid-template-columns: repeat(4, 1fr); } .kpi.hero { grid-column: span 2; } .offers { grid-template-columns: repeat(3, 1fr); } }
+
+/* éléments cliquables : léger enfoncement au toucher, flèche discrète sur les cartes */
+.tap, .item[data-go], [data-go] { cursor: pointer; }
+.tap { position: relative; transition: transform .12s, opacity .12s; }
+.tap:active, .item[data-go]:active { transform: scale(.98); opacity: .88; }
+.kpi.tap[data-go]::after { content: '›'; position: absolute; right: 12px; top: 8px; font-size: 20px; color: var(--muted); }
+.kpi.hero.tap[data-go]::after { color: rgba(255, 255, 255, .8); }
+.qa:active { transform: scale(.96); }

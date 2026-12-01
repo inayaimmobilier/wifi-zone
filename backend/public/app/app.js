@@ -212,6 +212,13 @@
       <nav class="nav" style="grid-template-columns:repeat(${nav.length},1fr)">${nav.map(([k, l, ic]) => `<button data-v="${k}"><span class="ico">${I(ic)}</span>${l}</button>`).join('')}</nav></div>`;
     $('.nav').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); };
     $('#tb-ref').onclick = () => render(true);
+    $('#view').addEventListener('click', (e) => {
+      const g = e.target.closest('[data-go]'); if (!g || e.target.closest('button:not([data-go])')) return;
+      const d = g.dataset;
+      if (d.days) { salesDays = +d.days; rDays = +d.days; }
+      if (d.go === 'codes') { codeFilter = d.filter || 'all'; codePricing = d.pricing || ''; codeQ = d.q || ''; }
+      go(d.go, d.sub || null);
+    });
     $('#zp').onchange = () => { S.zone = $('#zp').value; store.set('wp_zone', S.zone); render(); };
   }
   function allowedR(k) {
@@ -256,15 +263,15 @@
     const wan = !z.wan2_port ? '' : z.wan === '2' ? ' · 📶 sur la 4G de secours' : z.wan === '1' ? ' · 🛰️ Starlink' : '';
     const openAlerts = (live.alerts || []).filter((a) => !a.resolved_at);
     v.innerHTML = `
-      <div class="card status"><span class="dot ${online ? 'ok' : 'bad'}"></span><div class="t"><b>${online ? 'Routeur en ligne' : 'Routeur hors ligne'}</b>
+      <div class="card status tap" data-go="more" data-sub="router"><span class="dot ${online ? 'ok' : 'bad'}"></span><div class="t"><b>${online ? 'Routeur en ligne' : 'Routeur hors ligne'}</b>
         <span>${s ? `${esc(s.board || 'MikroTik')} · synchro ${ago(z.last_sync_at)}${wan}` : 'Jamais connecté'}</span></div>
         <span class="badge b-br">${N(s?.active)} connecté${(s?.active || 0) > 1 ? 's' : ''}</span></div>
       <div class="kpis">
-        <div class="kpi hero"><small>Ventes aujourd'hui</small><b>${F(k.today_gross)}</b><span>${N(k.today_tickets)} vente${k.today_tickets > 1 ? 's' : ''}</span></div>
-        <div class="kpi"><small>7 jours</small><b>${F(k.week_gross)}</b></div>
-        <div class="kpi"><small>30 jours</small><b>${F(k.month_gross)}</b><span>net ${F(k.month_net)}</span></div>
-        <div class="kpi"><small>Pic du jour</small><b>${N(live.peak_today)}</b><span>clients en même temps</span></div>
-        <div class="kpi"><small>Codes sur le routeur</small><b>${N(s?.users)}</b></div>
+        <div class="kpi hero tap" data-go="sales" data-days="1"><small>Ventes aujourd'hui</small><b>${F(k.today_gross)}</b><span>${N(k.today_tickets)} vente${k.today_tickets > 1 ? 's' : ''}</span></div>
+        <div class="kpi tap" data-go="sales" data-days="7"><small>7 jours</small><b>${F(k.week_gross)}</b></div>
+        <div class="kpi tap" data-go="sales" data-days="30"><small>30 jours</small><b>${F(k.month_gross)}</b><span>net ${F(k.month_net)}</span></div>
+        <div class="kpi tap" data-go="live"><small>Pic du jour</small><b>${N(live.peak_today)}</b><span>clients en même temps</span></div>
+        <div class="kpi tap" data-go="codes" data-filter="all"><small>Codes sur le routeur</small><b>${N(s?.users)}</b></div>
       </div>
       <div class="sec-title">Actions rapides</div>
       <div class="actions">
@@ -273,11 +280,11 @@
         <button class="qa" data-qa="backup"><span class="ic">${I('save')}</span>Sauvegarde</button>
         <button class="qa red" data-qa="reboot"><span class="ic">${I('power')}</span>Redémarrer</button>
       </div>
-      ${openAlerts.length ? `<div class="sec-title">Alertes en cours</div><div class="list">${openAlerts.map((a) => `<div class="item"><div class="av" style="background:var(--${a.level === 'bad' ? 'bad' : 'warn'}-bg);color:var(--${a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
+      ${openAlerts.length ? `<div class="sec-title">Alertes en cours</div><div class="list">${openAlerts.map((a) => `<div class="item" data-go="more" data-sub="alerts"><div class="av" style="background:var(--${a.level === 'bad' ? 'bad' : 'warn'}-bg);color:var(--${a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
         <div class="tx"><b>${esc(a.message)}</b><span>${dt(a.created_at)}</span></div></div>`).join('')}</div>` : ''}
       <div class="sec-title">Stock de codes en ligne</div>
       <div class="list">${(st.stock || []).filter((p) => p.active).map((p) => { const pc = Math.min(100, Math.round(p.free / (st.stock_target || 60) * 100));
-        return `<div class="item" style="cursor:default"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)}</b><div class="prog"><div style="width:${pc}%;background:${p.free < 10 ? 'var(--bad)' : 'var(--brand2)'}"></div></div></div>
+        return `<div class="item" data-go="codes" data-filter="available" data-pricing="${p.id}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)}</b><div class="prog"><div style="width:${pc}%;background:${p.free < 10 ? 'var(--bad)' : 'var(--brand2)'}"></div></div></div>
           <div class="rt"><b>${N(p.free)}</b><span class="note">${F(p.price)}</span></div></div>`; }).join('') || emptyBox('tag', 'Aucun forfait')}</div>`;
     v.onclick = async (e) => {
       const b = e.target.closest('[data-qa]'); if (!b) return;
@@ -324,7 +331,7 @@
     const d = await api(`/live?${zq()}`);
     const list = (d.sessions || []).slice().sort((a, b) => (b.dl || 0) - (a.dl || 0));
     const mx = Math.max(1, ...(d.hours || []).map((h) => h.max));
-    v.innerHTML = `<div class="kpis"><div class="kpi"><small>Connectés</small><b>${N(list.length)}</b></div><div class="kpi"><small>Pic du jour</small><b>${N(d.peak_today)}</b></div></div>
+    v.innerHTML = `<div class="kpis"><div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b></div><div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div></div>
       <div class="card"><h3>Clients sur 24 h</h3><div class="bars">${(d.hours || []).map((h) => `<div title="${h.h} h : ${h.max}" style="height:${Math.round(h.max / mx * 100)}%"></div>`).join('')}</div>
         <div class="bars-l"><span>${esc(d.hours?.[0]?.h || '')} h</span><span>maintenant</span></div></div>
       <div class="sec-title">Clients connectés</div>
@@ -332,6 +339,7 @@
         return `<div class="item" data-i="${i}"><div class="av">${trial ? '🎁' : I('user')}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`}</b>
           <span>${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
         : emptyBox('live', 'Personne n\'est connecté pour l\'instant.')}</div>`;
+    $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
     $('.list:last-of-type', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const c = list[+it.dataset.i];
@@ -351,7 +359,7 @@
   };
 
   // ====================================================================== GÉRANT : CODES
-  let codeFilter = 'all', codeQ = '', codeRows = [];
+  let codeFilter = 'all', codeQ = '', codeRows = [], codePricing = '';
   const CF = [['all', 'Tous', 'total'], ['available', 'Disponibles', 'available'], ['sold', 'Vendus', 'sold'], ['used', 'Utilisés', 'used'], ['expired', 'Expirés', 'expired'], ['paper', 'Papier', 'paper'], ['disabled', 'Suspendus', 'disabled']];
   function codeState(r) {
     if (r.disabled) return '<span class="badge b-bad">Suspendu</span>';
@@ -364,18 +372,20 @@
   VIEWS.codes = async (v, more) => {
     if (!S.zones.length) await loadZones();
     setTitle('Codes & tickets', zoneObj().name);
-    const d = await api(`/tickets?${zq()}&filter=${codeFilter}&q=${encodeURIComponent(codeQ)}&limit=60&offset=${more ? codeRows.length : 0}`);
+    const d = await api(`/tickets?${zq()}&filter=${codeFilter}&q=${encodeURIComponent(codeQ)}${codePricing ? '&pricing=' + codePricing : ''}&limit=60&offset=${more ? codeRows.length : 0}`);
     codeRows = more ? codeRows.concat(d.rows) : d.rows;
     const c = d.count || {};
     v.innerHTML = `<div class="searchbar"><input class="in" id="cq" placeholder="Code, lot ou numéro du client" value="${esc(codeQ)}" inputmode="search"></div>
+      ${codePricing ? `<div class="chips"><button class="chip on" id="cpx">Forfait : ${esc(codeRows[0]?.label || 'choisi')} ✕</button></div>` : ''}
       <div class="chips">${CF.map(([k, l, n]) => `<button class="chip ${codeFilter === k ? 'on' : ''}" data-f="${k}">${l}<span class="n">${N(c[n])}</span></button>`).join('')}</div>
       <div class="list" id="cl">${codeRows.length ? codeRows.map((r, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(r.code)}</b>
         <span>${esc(r.label)} · ${r.sold_at ? 'vendu ' + dt(r.sold_at) : r.channel === 'paper' ? 'papier ' + esc(r.lot || '') : 'en stock'}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div>
         <div class="rt">${codeState(r)}</div></div>`).join('') : emptyBox('ticket', 'Aucun code ne correspond.')}</div>
       ${codeRows.length < (c.matching || 0) ? '<button class="btn ghost sm more-btn" id="cm">Afficher plus</button>' : ''}`;
     let t; $('#cq', v).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { codeQ = e.target.value.trim(); VIEWS.codes(v); }, 400); };
-    $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { codeFilter = b.dataset.f; VIEWS.codes(v); } };
+    $$('.chips', v).forEach((c) => { c.onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { codeFilter = b.dataset.f; VIEWS.codes(v); } }; });
     if ($('#cm', v)) $('#cm', v).onclick = () => VIEWS.codes(v, true);
+    if ($('#cpx', v)) $('#cpx', v).onclick = () => { codePricing = ''; VIEWS.codes(v); };
     $('#cl', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) codeSheet(codeRows[+it.dataset.i], v); };
   };
   function codeSheet(r, v) {
@@ -413,9 +423,9 @@
       <div class="kpis"><div class="kpi hero"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
       <div class="card"><h3>Ventes par jour</h3><div class="bars">${(st.daily || []).slice(-30).map((d) => `<div title="${d.day} : ${F(d.gross)}" style="height:${Math.round(d.gross / mx * 100)}%"></div>`).join('')}</div></div>
       <button class="btn" id="sell" style="margin-bottom:12px">${I('cash')} Vendre un code</button>
-      <div class="sec-title">Par canal</div><div class="list">${(st.byChannel || []).map((c) => `<div class="item" style="cursor:default"><div class="tx"><b>${CH[c.channel] || esc(c.channel)}</b><span>${N(c.tickets)} vente(s)</span></div><div class="rt"><b>${F(c.gross)}</b></div></div>`).join('') || emptyBox('chart', 'Aucune vente sur la période')}</div>
-      <div class="sec-title">Par forfait</div><div class="list">${(st.byPricing || []).map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.tickets)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b></div></div>`).join('') || emptyBox('tag', '—')}</div>
-      <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
+      <div class="sec-title">Par canal</div><div class="list">${(st.byChannel || []).map((c) => `<div class="item" data-go="codes" data-filter="${c.channel === 'papier' ? 'paper' : 'sold'}"><div class="tx"><b>${CH[c.channel] || esc(c.channel)}</b><span>${N(c.tickets)} vente(s)</span></div><div class="rt"><b>${F(c.gross)}</b></div></div>`).join('') || emptyBox('chart', 'Aucune vente sur la période')}</div>
+      <div class="sec-title">Par forfait</div><div class="list">${(st.byPricing || []).map((p) => `<div class="item" data-go="codes" data-filter="sold" data-pricing="${(st.stock || []).find((x) => x.label === p.label)?.id || ''}"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.tickets)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b></div></div>`).join('') || emptyBox('tag', '—')}</div>
+      <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" ${p.code ? `data-go="codes" data-filter="all" data-q="${esc(p.code)}"` : 'style="cursor:default"'}><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
         <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? '🏪 ' + p.reseller : p.account ? '👤 ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
         <div class="rt"><b>${F(p.amount)}</b><span class="badge ${p.status === 'success' ? 'b-ok' : p.status === 'pending' ? 'b-warn' : 'b-bad'}">${p.status === 'success' ? 'payé' : esc(p.status)}</span></div></div>`).join('') || emptyBox('cash', '—')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { salesDays = +b.dataset.d; VIEWS.sales(v); } };
@@ -777,10 +787,10 @@
   async function loadMe() { S.me = await api('/me'); return S.me; }
   function balanceCard(me) {
     const p = me.perms || {};
-    return `<div class="kpis"><div class="kpi hero"><small>Mon solde</small><b>${F(me.balance)}</b>
+    return `<div class="kpis"><div class="kpi hero tap" data-go="more" data-sub="rmoves"><small>Mon solde</small><b>${F(me.balance)}</b>
       <span>commission ${me.commission_pct} %${p.daily_limit ? ` · plafond ${F(me.today.gross)} / ${F(p.daily_limit)}` : ''}${p.overdraft ? ` · découvert ${F(p.overdraft)}` : ''}</span></div>
-      <div class="kpi"><small>Ventes aujourd'hui</small><b>${N(me.today.n)}</b><span>${F(me.today.gross)}</span></div>
-      <div class="kpi"><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned)}</b></div></div>`;
+      <div class="kpi tap" ${me.perms?.codes ? 'data-go="rcodes" data-days="1"' : ''}><small>Ventes aujourd'hui</small><b>${N(me.today.n)}</b><span>${F(me.today.gross)}</span></div>
+      <div class="kpi tap" ${me.perms?.stats ? 'data-go="rstats"' : ''}><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned)}</b></div></div>`;
   }
   function saleResult(r, phone, me) {
     const msg = r.code ? `Votre code Wi-Fi ${me.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
@@ -838,8 +848,8 @@
     setTitle('Mes statistiques', S.me?.name);
     const d = await api('/stats');
     const mx = Math.max(1, ...d.byDay.map((x) => x.gross));
-    const k = (t, x) => `<div class="kpi"><small>${t}</small><b>${F(x.gross)}</b><span>${N(x.n)} vente(s) · <b style="display:inline;font-size:12px;color:var(--ok)">+${F(x.earned)}</b></span></div>`;
-    v.innerHTML = `<div class="kpis">${k('Aujourd\'hui', d.today)}${k('7 jours', d.week)}${k('30 jours', d.month)}</div>
+    const k = (t, x, n) => `<div class="kpi tap" ${S.me?.perms?.codes ? `data-go="rcodes" data-days="${n}"` : ''}><small>${t}</small><b>${F(x.gross)}</b><span>${N(x.n)} vente(s) · <b style="display:inline;font-size:12px;color:var(--ok)">+${F(x.earned)}</b></span></div>`;
+    v.innerHTML = `<div class="kpis">${k('Aujourd\'hui', d.today, 1)}${k('7 jours', d.week, 7)}${k('30 jours', d.month, 30)}</div>
       <div class="card"><h3>14 derniers jours</h3><div class="bars">${d.byDay.map((x) => `<div title="${x.day} : ${F(x.gross)}" style="height:${Math.round(x.gross / mx * 100)}%"></div>`).join('')}</div></div>
       <div class="sec-title">Par forfait (30 jours)</div><div class="list">${d.byPricing.map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.n)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b><span class="note">+${F(p.earned)}</span></div></div>`).join('') || emptyBox('chart', 'Pas encore de ventes.')}</div>`;
   };
