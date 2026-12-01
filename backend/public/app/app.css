@@ -170,3 +170,8 @@ label.f { display: block; font-size: 13px; font-weight: 700; color: var(--muted)
 .kpi.tap[data-go]::after { content: '›'; position: absolute; right: 12px; top: 8px; font-size: 20px; color: var(--muted); }
 .kpi.hero.tap[data-go]::after { color: rgba(255, 255, 255, .8); }
 .qa:active { transform: scale(.96); }
+
+.item[data-info] { cursor: pointer; }
+.item[data-info]:active { background: var(--bg); }
+.bars > div[title] { cursor: pointer; }
+.bars > div[title]:active { opacity: .7; }

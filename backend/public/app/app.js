@@ -213,6 +213,19 @@
     $('.nav').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); };
     $('#tb-ref').onclick = () => render(true);
     $('#view').addEventListener('click', (e) => {
+      const bar = e.target.closest('.bars > div[title]');
+      if (bar) { toast(bar.title); return; }
+      const info = e.target.closest('.item[data-info]');
+      if (info) {
+        const lines = info.innerText.split('\n').map((x) => x.trim()).filter(Boolean);
+        sheet(`<h2>${esc(lines[0] || '')}</h2>${lines.slice(1).map((l) => `<div class="sub" style="margin:4px 0">${esc(l)}</div>`).join('')}
+          ${info.dataset.cmd ? '<div class="stack"><button class="btn danger" data-cx>Annuler cette commande</button></div>' : ''}`, (el, close) => {
+          if (info.dataset.cmd) $('[data-cx]', el).onclick = async () => {
+            try { await api(`/commands/${info.dataset.cmd}?${zq()}`, { method: 'DELETE' }); close(); toast('Commande annulée ✓'); render(); } catch (x) { oops(x); }
+          };
+        });
+        return;
+      }
       const g = e.target.closest('[data-go]'); if (!g || e.target.closest('button:not([data-go])')) return;
       const d = g.dataset;
       if (d.days) { salesDays = +d.days; rDays = +d.days; }
@@ -420,12 +433,12 @@
     const mx = Math.max(1, ...(st.daily || []).map((d) => d.gross));
     const CH = { revendeur: '🏪 Revendeurs', compte: '👤 Comptes', papier: '🎫 Papier', direct: '💵 Vente directe', en_ligne: '📱 En ligne' };
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']].map(([d, l]) => `<button class="chip ${salesDays === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
-      <div class="kpis"><div class="kpi hero"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
+      <div class="kpis"><div class="kpi hero tap" data-go="codes" data-filter="sold"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
       <div class="card"><h3>Ventes par jour</h3><div class="bars">${(st.daily || []).slice(-30).map((d) => `<div title="${d.day} : ${F(d.gross)}" style="height:${Math.round(d.gross / mx * 100)}%"></div>`).join('')}</div></div>
       <button class="btn" id="sell" style="margin-bottom:12px">${I('cash')} Vendre un code</button>
       <div class="sec-title">Par canal</div><div class="list">${(st.byChannel || []).map((c) => `<div class="item" data-go="codes" data-filter="${c.channel === 'papier' ? 'paper' : 'sold'}"><div class="tx"><b>${CH[c.channel] || esc(c.channel)}</b><span>${N(c.tickets)} vente(s)</span></div><div class="rt"><b>${F(c.gross)}</b></div></div>`).join('') || emptyBox('chart', 'Aucune vente sur la période')}</div>
       <div class="sec-title">Par forfait</div><div class="list">${(st.byPricing || []).map((p) => `<div class="item" data-go="codes" data-filter="sold" data-pricing="${(st.stock || []).find((x) => x.label === p.label)?.id || ''}"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.tickets)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b></div></div>`).join('') || emptyBox('tag', '—')}</div>
-      <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" ${p.code ? `data-go="codes" data-filter="all" data-q="${esc(p.code)}"` : 'style="cursor:default"'}><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
+      <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" ${p.code ? `data-go="codes" data-filter="all" data-q="${esc(p.code)}"` : 'data-info="1"'}><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
         <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? '🏪 ' + p.reseller : p.account ? '👤 ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
         <div class="rt"><b>${F(p.amount)}</b><span class="badge ${p.status === 'success' ? 'b-ok' : p.status === 'pending' ? 'b-warn' : 'b-bad'}">${p.status === 'success' ? 'payé' : esc(p.status)}</span></div></div>`).join('') || emptyBox('cash', '—')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { salesDays = +b.dataset.d; VIEWS.sales(v); } };
@@ -452,7 +465,7 @@
         <div class="sec-title">Sécurité</div><div class="list">
           ${it('security', 'lock', 'Sécurité', (pin ? 'Code PIN actif' : 'Code PIN non activé') + ' · appareils connectés')}
           <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
-        <p class="note" style="text-align:center;margin-top:18px">WiFi Pro · gérant</p>`;
+        <p class="note" style="text-align:center;margin-top:18px">WiFi Pro · gérant · <span id="appver"></span></p>`;
     } else {
       const p = S.me?.perms || {};
       setTitle('Plus', S.me?.name);
@@ -462,8 +475,9 @@
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
           <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
-        <p class="note" style="text-align:center;margin-top:18px">WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
+        <p class="note" style="text-align:center;margin-top:18px"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
     }
+    showVersion();
     v.onclick = async (e) => {
       const b = e.target.closest('[data-s]'); if (!b) return;
       const s = b.dataset.s;
@@ -472,6 +486,14 @@
       go('more', s);
     };
   };
+
+  // version installée (application Android) ou « navigateur »
+  function showVersion() {
+    const el = $('#appver'); if (!el) return;
+    const a = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (a && a.getInfo) a.getInfo().then((i) => { el.textContent = 'version ' + i.version; }).catch(() => { el.textContent = 'application'; });
+    else el.textContent = 'navigateur';
+  }
 
   // ---------- comptes clients (gérant)
   VIEWS.accounts = async (v) => {
@@ -630,7 +652,7 @@
         <button class="qa" data-k="backup"><span class="ic">${I('save')}</span>Sauvegarde</button>
         <button class="qa red" data-k="reboot" ${cmd.can_reboot ? '' : 'disabled'}><span class="ic">${I('power')}</span>Redémarrer</button>
         <button class="qa" data-k="full"><span class="ic">${I('globe')}</span>Réglages</button></div>
-      <div class="sec-title">Dernières commandes</div><div class="list">${(cmd.list || []).map((c) => `<div class="item" style="cursor:default"><div class="tx"><b>${K[c.kind] || esc(c.kind)}</b><span>${dt(c.created_at)} ${c.arg ? '· ' + esc(c.arg) : ''}</span></div><span class="badge ${(ST[c.status] || [])[0]}">${(ST[c.status] || [])[1] || esc(c.status)}</span></div>`).join('') || emptyBox('router', 'Aucune commande.')}</div>`;
+      <div class="sec-title">Dernières commandes</div><div class="list">${(cmd.list || []).map((c) => `<div class="item" data-info="1" ${c.status === 'pending' ? `data-cmd="${c.id}"` : ''}><div class="tx"><b>${K[c.kind] || esc(c.kind)}</b><span>${dt(c.created_at)} ${c.arg ? '· ' + esc(c.arg) : ''}</span></div><span class="badge ${(ST[c.status] || [])[0]}">${(ST[c.status] || [])[1] || esc(c.status)}</span></div>`).join('') || emptyBox('router', 'Aucune commande.')}</div>`;
     bindBack(v);
     $('.actions', v).onclick = async (e) => {
       const b = e.target.closest('[data-k]'); if (!b || b.disabled) return;
@@ -643,7 +665,7 @@
   VIEWS.alerts = async (v) => {
     setTitle('Alertes', zoneObj().name);
     const live = await api(`/live?${zq()}`);
-    v.innerHTML = `${back()}<div class="list">${(live.alerts || []).map((a) => `<div class="item" style="cursor:default"><div class="av" style="background:var(--${a.resolved_at ? 'line' : a.level === 'bad' ? 'bad-bg' : 'warn-bg'});color:var(--${a.resolved_at ? 'muted' : a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
+    v.innerHTML = `${back()}<div class="list">${(live.alerts || []).map((a) => `<div class="item" data-info="1"><div class="av" style="background:var(--${a.resolved_at ? 'line' : a.level === 'bad' ? 'bad-bg' : 'warn-bg'});color:var(--${a.resolved_at ? 'muted' : a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
       <div class="tx" style="white-space:normal"><b style="white-space:normal">${esc(a.message)}</b><span>${dt(a.created_at)}${a.resolved_at ? ' · réglée ' + dt(a.resolved_at) : ' · en cours'}</span></div></div>`).join('') || emptyBox('bell', 'Aucune alerte.')}</div>`;
     bindBack(v);
   };
@@ -772,7 +794,7 @@
     if (S.role === 'admin') sess = await api('/sessions').catch(() => []);
     v.innerHTML = `${back()}<div class="card"><h3>${I('lock')} Code PIN</h3><p class="note">Demandé quand tu reviens dans l'application après 2 minutes. 5 erreurs = déconnexion.</p>
         <button class="btn ${pin ? 'danger' : ''}" id="pin">${pin ? 'Désactiver le code PIN' : 'Activer un code PIN'}</button></div>
-      ${S.role === 'admin' ? `<div class="card"><h3>${I('phone')} Appareils connectés au compte gérant</h3><div class="list" style="box-shadow:none">${sess.map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(x.device || 'Appareil')}</b><span>connecté ${dt(x.created_at)} · actif ${ago(x.last_seen_at)}</span></div></div>`).join('') || emptyBox('phone', '—')}</div>
+      ${S.role === 'admin' ? `<div class="card"><h3>${I('phone')} Appareils connectés au compte gérant</h3><div class="list" style="box-shadow:none">${sess.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${esc(x.device || 'Appareil')}</b><span>connecté ${dt(x.created_at)} · actif ${ago(x.last_seen_at)}</span></div></div>`).join('') || emptyBox('phone', '—')}</div>
         <button class="btn danger" id="rev">Déconnecter tous les autres appareils</button>
         <p class="note">À faire si un téléphone est perdu ou volé. Pour changer le mot de passe du gérant : variable ADMIN_PASSWORD sur Railway.</p></div>` : ''}
       <div class="card"><h3>${I('shield')} Protection</h3><p class="note">Connexion chiffrée (HTTPS). Aucun mot de passe n'est gardé dans l'application : seulement une session, révocable à distance.
@@ -851,7 +873,7 @@
     const k = (t, x, n) => `<div class="kpi tap" ${S.me?.perms?.codes ? `data-go="rcodes" data-days="${n}"` : ''}><small>${t}</small><b>${F(x.gross)}</b><span>${N(x.n)} vente(s) · <b style="display:inline;font-size:12px;color:var(--ok)">+${F(x.earned)}</b></span></div>`;
     v.innerHTML = `<div class="kpis">${k('Aujourd\'hui', d.today, 1)}${k('7 jours', d.week, 7)}${k('30 jours', d.month, 30)}</div>
       <div class="card"><h3>14 derniers jours</h3><div class="bars">${d.byDay.map((x) => `<div title="${x.day} : ${F(x.gross)}" style="height:${Math.round(x.gross / mx * 100)}%"></div>`).join('')}</div></div>
-      <div class="sec-title">Par forfait (30 jours)</div><div class="list">${d.byPricing.map((p) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.n)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b><span class="note">+${F(p.earned)}</span></div></div>`).join('') || emptyBox('chart', 'Pas encore de ventes.')}</div>`;
+      <div class="sec-title">Par forfait (30 jours)</div><div class="list">${d.byPricing.map((p) => `<div class="item" ${S.me?.perms?.codes ? 'data-go="rcodes" data-days="30"' : 'data-info="1"'}><div class="tx"><b>${esc(p.label)}</b><span>${N(p.n)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b><span class="note">+${F(p.earned)}</span></div></div>`).join('') || emptyBox('chart', 'Pas encore de ventes.')}</div>`;
   };
   VIEWS.raccounts = async (v) => {
     const me = S.me || await loadMe(), p = me.perms || {};
@@ -882,7 +904,7 @@
     setTitle('Mon solde', S.me?.name);
     const m = await api('/moves');
     const K = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte', commission: '🏬 Part sur un détaillant', transfert: '➡️ Transfert', reprise: '⬅️ Reprise' };
-    v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
+    v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
       <div class="rt"><b style="color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}</b><span class="note">solde ${F(x.balance_after)}</span></div></div>`).join('') || emptyBox('wallet', 'Aucun mouvement.')}</div>`;
     bindBack(v);
   };
@@ -966,7 +988,12 @@
   const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   if (capApp && capApp.addListener) {
     // application Android : le bouton retour arrive ici (module @capacitor/app)
-    capApp.addListener('backButton', () => { if (!navBack()) capApp.minimizeApp ? capApp.minimizeApp() : capApp.exitApp(); });
+    let lastBack = 0;
+    capApp.addListener('backButton', () => {
+      if (navBack()) return;
+      if (Date.now() - lastBack < 2200) { capApp.minimizeApp ? capApp.minimizeApp() : capApp.exitApp(); return; }
+      lastBack = Date.now(); toast('Appuie encore sur retour pour quitter');
+    });
   } else {
     // navigateur : un faux historique permet d'intercepter « retour »
     window.addEventListener('popstate', () => { if (navBack()) history.pushState(null, ''); });
