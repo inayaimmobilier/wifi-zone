@@ -117,7 +117,7 @@
       <div class="brandline"><div class="logo-big">${I('wifi', 2.4)}</div><h1>WiFi <b>Pro</b></h1><p>Gestion des zones Wi-Fi, des ventes et des revendeurs</p></div>
       <form class="card" id="lf" autocomplete="on">
         <label class="f" for="lu">Identifiant</label>
-        <input class="in" id="lu" autocapitalize="none" autocorrect="off" autocomplete="username" placeholder="« admin » pour le gérant, ou ton identifiant vendeur" required>
+        <input class="in" id="lu" autocapitalize="none" autocorrect="off" autocomplete="username" placeholder="Ton identifiant" required>
         <label class="f" for="lp">Mot de passe</label>
         <div class="pw-wrap"><input class="in" id="lp" type="password" autocomplete="current-password" required><button type="button" id="eye" aria-label="Afficher le mot de passe">${I('eye')}</button></div>
         <button class="btn" style="margin-top:18px" id="lb">Se connecter</button>
@@ -431,8 +431,10 @@
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}
           ${it('plans', 'tag', 'Forfaits & prix', 'Prix, mise en vente')}
-          ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}</div>
+          ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}
+          ${it('ads', 'tag', 'Publicités', 'Portail : bannières, plein écran, statistiques')}</div>
         <div class="sec-title">Réseau</div><div class="list">
+          ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
           ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
           ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
           ${it('full', 'globe', 'Tableau de bord complet', 'Portail, équipements, réglages avancés')}</div>
@@ -633,6 +635,122 @@
     v.innerHTML = `${back()}<div class="list">${(live.alerts || []).map((a) => `<div class="item" style="cursor:default"><div class="av" style="background:var(--${a.resolved_at ? 'line' : a.level === 'bad' ? 'bad-bg' : 'warn-bg'});color:var(--${a.resolved_at ? 'muted' : a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
       <div class="tx" style="white-space:normal"><b style="white-space:normal">${esc(a.message)}</b><span>${dt(a.created_at)}${a.resolved_at ? ' · réglée ' + dt(a.resolved_at) : ' · en cours'}</span></div></div>`).join('') || emptyBox('bell', 'Aucune alerte.')}</div>`;
     bindBack(v);
+  };
+
+  // ---------- publicités (gérant)
+  const MOM = { before: 'avant connexion', after: 'après connexion', both: 'avant + après' };
+  const AUD = { all: 'tout le monde', trial: 'essai gratuit', paid: 'clients payants' };
+  VIEWS.ads = async (v) => {
+    setTitle('Publicités', zoneObj().name);
+    const d = await api(`/ads?${zq()}`);
+    v.innerHTML = `${back()}<button class="btn" id="na" style="margin-bottom:12px">${I('plus')} Nouvelle publicité</button>
+      <div class="list">${d.list.length ? d.list.map((a, i) => `<div class="item" data-i="${i}">
+        <img src="${esc(a.image)}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:9px;flex:none">
+        <div class="tx"><b>${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : a.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">pause</span>'}</b>
+          <span>${a.placement === 'interstitial' ? 'Plein écran' : 'Bannière'} · ${MOM[a.moment] || ''} · ${AUD[a.audience] || ''}</span></div>
+        <div class="rt"><b>${N(a.views_30)}</b><span class="note">vues · ${N(a.clicks_30)} clics</span></div></div>`).join('') : emptyBox('tag', 'Aucune publicité.')}</div>
+      <p class="note">Jusqu'à ${d.max_live} publicités en ligne en même temps. Le routeur reçoit le portail mis à jour en quelques secondes.</p>`;
+    bindBack(v);
+    $('#na', v).onclick = () => adSheet(null, v);
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const a = d.list[+it.dataset.i];
+      sheet(`<img src="${esc(a.image)}" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:14px">
+        <h2 style="margin-top:12px">${esc(a.title)}</h2><div class="sub">${esc(a.advertiser || '')}</div>
+        <div class="kv"><span>Emplacement</span><b>${a.placement === 'interstitial' ? 'Plein écran ' + a.seconds + ' s' + (a.auto_close ? ' (se ferme seul)' : '') : 'Bannière'}</b>
+          <span>Moment</span><b>${MOM[a.moment] || ''}</b><span>Public</span><b>${AUD[a.audience] || ''}</b>
+          <span>Période</span><b>${a.starts_at ? dt(a.starts_at) : 'maintenant'} → ${a.ends_at ? dt(a.ends_at) : 'sans fin'}</b>
+          <span>Vues aujourd'hui</span><b>${N(a.views_today)}</b><span>Vues / clics 30 j</span><b>${N(a.views_30)} / ${N(a.clicks_30)}</b>
+          <span>Taux de clic</span><b>${a.views_30 ? (a.clicks_30 / a.views_30 * 100).toFixed(1).replace('.', ',') + ' %' : '—'}</b></div>
+        <div class="stack"><button class="btn soft" data-e>✏️ Modifier</button><button class="btn ${a.active ? 'ghost' : ''}" data-t>${a.active ? '⏸ Mettre en pause' : '▶ Activer'}</button>
+          <button class="btn danger" data-d>🗑 Supprimer</button></div>`, (el, close) => {
+        $('[data-e]', el).onclick = () => { close(); adSheet(a, v); };
+        $('[data-t]', el).onclick = async () => { try { await api('/ads/' + a.id, { method: 'PATCH', body: { zone: S.zone, active: !a.active } }); close(); toast('Enregistré ✓'); VIEWS.ads(v); } catch (x) { oops(x); } };
+        $('[data-d]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer cette publicité ?', 'Ses statistiques seront perdues.', 'Supprimer', true)) return;
+          try { await api(`/ads/${a.id}?${zq()}`, { method: 'DELETE' }); toast('Supprimée ✓'); VIEWS.ads(v); } catch (x) { oops(x); } };
+      });
+    };
+  };
+  // Création / modification ; l'image est réduite sur le téléphone (900 px, JPEG) pour rester légère sur le routeur
+  function adSheet(a, v) {
+    let img = '';
+    const loc = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    const sel = (id, opts, val) => `<select class="in" id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    sheet(`<h2>${a ? 'Modifier la publicité' : 'Nouvelle publicité'}</h2>
+      <label class="f">Titre</label><input class="in" id="at" maxlength="60" value="${esc(a?.title || '')}" placeholder="Ex : Boutique Awa">
+      <label class="f">Image</label><input class="in" id="ai" type="file" accept="image/*">
+      <img id="ap" alt="" style="max-width:100%;max-height:160px;border-radius:12px;margin-top:8px;${a ? '' : 'display:none'}" src="${esc(a?.image || '')}">
+      <label class="f">Texte (facultatif)</label><input class="in" id="ax" maxlength="120" value="${esc(a?.text || '')}">
+      <label class="f">Emplacement</label>${sel('apl', [['banner', 'Bannière'], ['interstitial', 'Plein écran']], a?.placement || 'interstitial')}
+      <label class="f">Moment</label>${sel('am', [['before', 'Avant la connexion'], ['after', 'Après la connexion'], ['both', 'Les deux']], a?.moment || 'before')}
+      <label class="f">Public</label>${sel('au', [['all', 'Tout le monde'], ['trial', 'Clients de l\'essai gratuit'], ['paid', 'Clients payants']], a?.audience || 'all')}
+      <label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:600"><input type="checkbox" id="aac" ${a?.auto_close ? 'checked' : ''} style="width:20px;height:20px"> Plein écran : se ferme tout seul</label>
+      <label class="f">Durée plein écran (3 à 15 s)</label><input class="in" id="as" type="number" inputmode="numeric" value="${a?.seconds || 5}">
+      <label class="f">Quand on touche la pub</label>${sel('ak', [['none', 'Rien'], ['tel', 'Appeler'], ['whatsapp', 'WhatsApp'], ['url', 'Ouvrir un site']], a?.link_kind || 'none')}
+      <input class="in" id="al" style="margin-top:8px" value="${esc(a?.link || '')}" placeholder="Numéro ou lien">
+      <label class="f">Début (facultatif)</label><input class="in" id="ad1" type="datetime-local" value="${loc(a?.starts_at)}">
+      <label class="f">Fin (facultatif)</label><input class="in" id="ad2" type="datetime-local" value="${loc(a?.ends_at)}">
+      <div class="stack"><button class="btn" id="ag">${a ? 'Enregistrer' : 'Publier'}</button></div>`, (el, close) => {
+      $('#ai', el).onchange = () => {
+        const file = $('#ai', el).files[0]; if (!file) return;
+        const rd = new FileReader();
+        rd.onload = () => {
+          const im = new Image();
+          im.onload = () => {
+            let w = Math.min(900, im.width), q = 0.78, data;
+            do {
+              const k = w / im.width, cv = document.createElement('canvas');
+              cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+              cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+              data = cv.toDataURL('image/jpeg', q); w = Math.round(w * 0.8); q = Math.max(0.55, q - 0.08);
+            } while (data.length > 150000 && w > 250);
+            if (data.length > 190000) return toast('Image trop lourde : choisis-en une plus simple', true);
+            img = data; $('#ap', el).src = data; $('#ap', el).style.display = '';
+          };
+          im.src = rd.result;
+        };
+        rd.readAsDataURL(file);
+      };
+      $('#ag', el).onclick = async () => {
+        const body = { zone: S.zone, zoneId: S.zone, title: $('#at', el).value, text: $('#ax', el).value, placement: $('#apl', el).value, moment: $('#am', el).value,
+          audience: $('#au', el).value, auto_close: $('#aac', el).checked, seconds: parseInt($('#as', el).value, 10) || 5, link_kind: $('#ak', el).value, link: $('#al', el).value,
+          starts_at: $('#ad1', el).value ? new Date($('#ad1', el).value).toISOString() : null, ends_at: $('#ad2', el).value ? new Date($('#ad2', el).value).toISOString() : null };
+        if (img) body.image = img; else if (!a) return toast('Choisis une image', true);
+        $('#ag', el).disabled = true;
+        try { a ? await api('/ads/' + a.id, { method: 'PATCH', body }) : await api('/ads', { body }); close(); toast(a ? 'Enregistré ✓' : 'Publicité publiée ✓'); VIEWS.ads(v); }
+        catch (x) { oops(x); $('#ag', el).disabled = false; }
+      };
+    });
+  }
+
+  // ---------- réglages de la zone (gérant)
+  VIEWS.zset = async (v) => {
+    await loadZones();
+    const z = zoneObj();
+    setTitle('Réglages de la zone', z.name);
+    const opt = (list, val) => list.map(([k, l]) => `<option value="${k}" ${String(k) === String(val ?? '') ? 'selected' : ''}>${l}</option>`).join('');
+    v.innerHTML = `${back()}
+      <div class="card"><h3>${I('ticket')} Essai gratuit</h3>
+        <label class="f">Durée par téléphone et par jour</label><select class="in" id="zt">${opt([[0, 'Désactivé'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']], z.trial_min || 0)}</select>
+        <label class="f">Débit de l'essai (Mbit/s)</label><input class="in" id="ztr" type="number" inputmode="decimal" step="0.5" value="${z.trial_rate_k ? z.trial_rate_k / 1000 : 1}"></div>
+      <div class="card"><h3>${I('router')} Secours 4G</h3>
+        <label class="f">Port de la box 4G</label><select class="in" id="zw">${opt([['', 'Pas de secours'], ['ether2', 'ether2'], ['ether3', 'ether3'], ['ether4', 'ether4'], ['ether5', 'ether5']], z.wan2_port || '')}</select>
+        <p class="note">Le port choisi sort du réseau des clients : n'y branche plus de point d'accès.</p></div>
+      <div class="card"><h3>${I('refresh')} Réactivité du routeur</h3>
+        <label class="f">Réaction instantanée</label><select class="in" id="zv">${opt([[3, '3 secondes'], [5, '5 secondes (recommandé)'], [10, '10 secondes'], [0, 'Désactivée']], z.watch_s ?? 5)}</select>
+        <label class="f">Synchro complète</label><select class="in" id="zs">${opt([[30, '30 secondes'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']], z.sync_interval_s || 30)}</select></div>
+      <button class="btn" id="zg">Enregistrer</button>
+      <p class="note" style="margin-top:12px">Nom, Wi-Fi, numéro, débit total : Plus › Tableau de bord complet › Réglages.</p>`;
+    bindBack(v);
+    $('#zg', v).onclick = async () => {
+      const w = $('#zw', v).value;
+      if (w !== (z.wan2_port || '') && w && !await confirmSheet('Activer le secours 4G sur ' + w + ' ?', 'Ce port sort du réseau des clients : vérifie qu\'aucun point d\'accès n\'y est branché.', 'Activer')) return;
+      try {
+        await api('/zones/' + S.zone, { method: 'PATCH', body: { trial_min: +$('#zt', v).value, trial_rate_k: Math.round(parseFloat($('#ztr', v).value || '1') * 1000),
+          wan2_port: w || null, watch_s: +$('#zv', v).value, sync_interval_s: +$('#zs', v).value } });
+        toast('Réglages enregistrés ✓ — appliqués par le routeur en quelques secondes'); VIEWS.zset(v);
+      } catch (x) { oops(x); }
+    };
   };
 
   // ---------- sécurité (tous)

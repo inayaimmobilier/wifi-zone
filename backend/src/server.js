@@ -1727,7 +1727,8 @@ async function admin(req, res, next) {
 app.post('/api/auth/login', rateLimit({ windowMs: 15 * 60_000, max: 30 }), async (req, res) => {
   const login = String(req.body?.login || '').trim().toLowerCase(), password = String(req.body?.password || '');
   const device = String(req.body?.device || '').slice(0, 80) || null;
-  if (login === 'admin' || login === 'gerant') {
+  // identifiant du gérant : variable ADMIN_LOGIN sur Railway (par défaut « admin »), jamais affiché dans l'application
+  if (login === String(process.env.ADMIN_LOGIN || 'admin').trim().toLowerCase()) {
     const pw = process.env.ADMIN_PASSWORD, key = 'adm:' + req.ip;
     if (!pw || pw.length < 10) return res.status(503).json({ error: 'Mot de passe du gérant non configuré' });
     if (lockedOut(key)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
