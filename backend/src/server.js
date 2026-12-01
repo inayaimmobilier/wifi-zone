@@ -144,6 +144,24 @@ const migrated = (async () => {
     `create table if not exists ad_stats (
        ad_id integer not null references ads(id) on delete cascade, day date not null default current_date,
        views integer not null default 0, clicks integer not null default 0, primary key (ad_id, day))`,
+    // Consommation de données : par heure (gardée 62 jours) et par jour (gardée), par code / compte client.
+    // usage_last = derniers compteurs vus pour chaque session (on n'enregistre que la différence)
+    `create table if not exists usage_hourly (
+       zone_id uuid not null references zones(id) on delete cascade, hour timestamptz not null, login text not null, mac text,
+       dl bigint not null default 0, ul bigint not null default 0, primary key (zone_id, hour, login))`,
+    `create table if not exists usage_daily (
+       zone_id uuid not null references zones(id) on delete cascade, day date not null, login text not null, mac text,
+       dl bigint not null default 0, ul bigint not null default 0, primary key (zone_id, day, login))`,
+    `create table if not exists usage_last (
+       zone_id uuid not null references zones(id) on delete cascade, login text not null, mac text not null,
+       dl bigint not null, ul bigint not null, up_s integer, seen_at timestamptz not null default now(), primary key (zone_id, login, mac))`,
+    'create index if not exists usage_daily_login on usage_daily(zone_id, login, day)',
+    // Débit limité pour UN client (code ou compte) : profil « wzl-<id> » sur le routeur, retiré à l'échéance
+    `create table if not exists bw_limits (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade, login text not null,
+       down_k integer not null, up_k integer not null, note text, expires_at timestamptz,
+       created_at timestamptz not null default now(), ended_at timestamptz)`,
+    'alter table zones add column if not exists bw_hash text',
     // Sessions du gérant (application WiFi Pro, tableau de bord) : jeton stocké chiffré (sha256), révocable
     `create table if not exists admin_sessions (
        token_hash text primary key, device text, created_at timestamptz not null default now(),
@@ -697,6 +715,11 @@ app.get('/api/router/sync', async (req, res) => {
         `:if ($m != "${z.total_up_k * 1000}/${z.total_down_k * 1000}" && $m != "${rate(z.total_up_k)}/${rate(z.total_down_k)}") do={ ` +
         `/queue simple set $q max-limit="${rate(z.total_up_k)}/${rate(z.total_down_k)}" } } on-error={}`);
     const lines = ['# sync ' + new Date().toISOString(), ...pre];
+    const bw = await bwScript(z.id);
+    if (bw.hash !== z.bw_hash && (bw.cmds.length || z.bw_hash)) {
+      lines.push(`:do { ${bw.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=bw&h=${bw.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : debits par client appliques" } on-error={ :log warning "sync-tickets : debits par client non appliques" }`);
+    }
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
         `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime}${t.data_mb > 0 ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
@@ -739,8 +762,9 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(`:execute script="${rscStr(job)}"`);
     }
     const defProfile = profs.find((p) => PROFILE_RE.test(p.profile))?.profile;
+    const limited = accts.length ? await bwProfiles(z.id) : new Map();
     for (const a of accts) {
-      const prof = a.profile || defProfile;
+      const prof = limited.get(a.login) || a.profile || defProfile;
       if (!LOGIN_RE.test(a.login) || !PASS_RE.test(a.password) || !PROFILE_RE.test(prof || '')) continue;
       const off = a.disabled || a.expired || Number(a.credit_s) <= 0;   // sans crédit : bloqué (limit-uptime=0 voudrait dire illimité)
       const set = `password="${a.password}" profile="${prof}" limit-uptime=${Math.max(1, Number(a.credit_s))}s comment="acct:${a.id}" disabled=${off ? 'yes' : 'no'}`;
@@ -1043,6 +1067,38 @@ function wanScript(z) {
   return { cmds, hash, port: p };
 }
 
+// Débit limité pour un client : profil « wzl-<id> » copié de son forfait (mêmes réglages) avec un autre débit.
+// Sa session est coupée une fois : il se reconnecte tout seul (appareil reconnu) avec le nouveau débit.
+// Limite terminée (retirée ou échue) : le client retrouve le profil de son forfait.
+async function bwScript(zoneId) {
+  const { rows } = await db.query(`
+    select l.id, l.login, l.down_k, l.up_k, (l.ended_at is null and (l.expires_at is null or l.expires_at > now())) as on,
+           coalesce(p.profile, a.profile, (select profile from pricings where zone_id=$1 order by sort, price limit 1)) as orig
+      from bw_limits l
+      left join tickets t on t.zone_id=l.zone_id and t.code=l.login left join pricings p on p.id=t.pricing_id
+      left join accounts a on a.zone_id=l.zone_id and a.login=l.login
+     where l.zone_id=$1 and coalesce(l.ended_at, l.expires_at, now()) > now() - interval '30 days'
+     order by l.id`, [zoneId]);
+  const cmds = [];
+  for (const r of rows) {
+    if (!/^[A-Za-z0-9._-]{3,20}$/.test(r.login) || !PROFILE_RE.test(r.orig || '')) continue;
+    const pn = 'wzl-' + r.id, rl = `${rate(r.up_k)}/${rate(r.down_k)}`;
+    if (r.on) cmds.push(`:do { :if ([:len [/ip hotspot user profile find name="${pn}"]]=0) do={ :do { /ip hotspot user profile add name="${pn}" copy-from="${r.orig}" } ` +
+      `on-error={ /ip hotspot user profile add name="${pn}" keepalive-timeout=2m status-autorefresh=1m add-mac-cookie=yes mac-cookie-timeout=30d } }; ` +
+      `/ip hotspot user profile set [find name="${pn}"] rate-limit="${rl}"; :local u [/ip hotspot user find name="${r.login}"]; ` +
+      `:if (([:len $u]>0) && ([/ip hotspot user get $u profile] != "${pn}")) do={ /ip hotspot user set $u profile="${pn}"; /ip hotspot active remove [find user="${r.login}"] } } on-error={ :log warning "sync-tickets : debit de ${r.login} non limite" }`);
+    else cmds.push(`:do { :local u [/ip hotspot user find name="${r.login}" profile="${pn}"]; :if ([:len $u]>0) do={ /ip hotspot user set $u profile="${r.orig}"; /ip hotspot active remove [find user="${r.login}"] } } on-error={}`,
+      `:do { /ip hotspot user profile remove [find name="${pn}"] } on-error={}`);
+  }
+  return { cmds, hash: crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16) };
+}
+// profil à donner à un compte client dont le débit est limité
+async function bwProfiles(zoneId) {
+  const { rows } = await db.query(`select login, max(id) as id from bw_limits where zone_id=$1 and ended_at is null
+     and (expires_at is null or expires_at > now()) group by login`, [zoneId]).catch(() => ({ rows: [] }));
+  return new Map(rows.map((r) => [r.login, 'wzl-' + r.id]));
+}
+
 // Le routeur confirme l'exécution d'une commande à distance
 // Veille rapide : réponse minuscule ("1" = lance une synchro maintenant, "0" = rien de nouveau)
 app.get('/api/router/poll', async (req, res) => {
@@ -1092,6 +1148,8 @@ app.get('/api/router/cfg-ack', async (req, res) => {
     await db.query('update zones set wan_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'devices' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set devices_hash=$2 where id=$1', [z.id, req.query.h]);
+  if (req.query.k === 'bw' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set bw_hash=$2 where id=$1', [z.id, req.query.h]);
   res.type('text/plain').send('# ok\n');
 });
 
@@ -1134,6 +1192,41 @@ function durS(v) {
 }
 const int = (v) => (/^\d{1,15}$/.test(String(v || '').trim()) ? Number(v) : null);
 const txt = (v, n) => String(v || '').replace(/[^\w .:+\-/()]/g, '').slice(0, n);
+
+// Consommation : le routeur donne les compteurs CUMULÉS de chaque session ; on enregistre la différence
+// depuis le rapport précédent (une session repartie de zéro = nouvelle session : tout compte).
+async function recordUsage(z, sessions) {
+  const ok = sessions.filter((x) => x.user && MAC_RE.test(String(x.mac || '').toUpperCase()) && x.dl != null && x.ul != null);
+  if (!ok.length) return;
+  const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
+  const { rows: last } = await db.query('select login, mac, dl, ul, up_s from usage_last where zone_id=$1 and login = any($2)', [z.id, ok.map((x) => x.user)]);
+  const prev = new Map(last.map((r) => [r.login + '|' + r.mac, r]));
+  const per = new Map();   // par code : un même code peut être sur 2 appareils
+  for (const x of ok) {
+    const mac = x.mac.toUpperCase(), p = prev.get(x.user + '|' + mac);
+    const same = p && Number(p.dl) <= x.dl && Number(p.ul) <= x.ul && (p.up_s == null || x.up == null || Number(p.up_s) <= x.up);
+    const dd = same ? x.dl - Number(p.dl) : x.dl, du = same ? x.ul - Number(p.ul) : x.ul;
+    const o = per.get(x.user) || { mac, dl: 0, ul: 0 };
+    o.dl += dd; o.ul += du; o.mac = mac; per.set(x.user, o);
+  }
+  await db.query(`insert into usage_last(zone_id,login,mac,dl,ul,up_s,seen_at)
+      select $1, l, m, d, u, s, now() from unnest($2::text[],$3::text[],$4::bigint[],$5::bigint[],$6::int[]) x(l,m,d,u,s)
+      on conflict (zone_id, login, mac) do update set dl=excluded.dl, ul=excluded.ul, up_s=excluded.up_s, seen_at=now()`,
+    [z.id, ok.map((x) => x.user), ok.map((x) => x.mac.toUpperCase()), ok.map((x) => x.dl), ok.map((x) => x.ul), ok.map((x) => x.up ?? null)]);
+  const rows = [...per].filter(([, o]) => o.dl + o.ul > 0);
+  if (rows.length) {
+    const args = [z.id, rows.map((r) => r[0]), rows.map((r) => r[1].mac), rows.map((r) => r[1].dl), rows.map((r) => r[1].ul)];
+    const un = 'from unnest($2::text[],$3::text[],$4::bigint[],$5::bigint[]) x(l,m,d,u)';
+    await db.query(`insert into usage_hourly(zone_id,hour,login,mac,dl,ul) select $1, date_trunc('hour', now()), l, m, d, u ${un}
+      on conflict (zone_id, hour, login) do update set dl=usage_hourly.dl+excluded.dl, ul=usage_hourly.ul+excluded.ul, mac=excluded.mac`, args);
+    await db.query(`insert into usage_daily(zone_id,day,login,mac,dl,ul) select $1, (now() at time zone '${tz}')::date, l, m, d, u ${un}
+      on conflict (zone_id, day, login) do update set dl=usage_daily.dl+excluded.dl, ul=usage_daily.ul+excluded.ul, mac=excluded.mac`, args);
+  }
+  if (Math.random() < 0.02) {   // ménage de temps en temps
+    await db.query("delete from usage_hourly where hour < now() - interval '62 days'");
+    await db.query("delete from usage_last where seen_at < now() - interval '2 days'");
+  }
+}
 
 // Le routeur envoie son état toutes les 2 minutes (texte "clé=valeur", une ligne "s=" par client)
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
@@ -1205,6 +1298,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
         await raise(z, 'bruteforce', 'warn', `l'appareil ${fl.mac} (${fl.ip}) a essayé ${BF_MAX} codes faux en moins de 30 min : bloqué 30 minutes (tentative de deviner des codes ?)`, true).catch(() => {});
       }
     }
+    await recordUsage(z, sessions).catch((e) => console.error('usage', e.message));
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
     if (sessions.length) {
       const codes = sessions.map((s) => s.user);
@@ -2201,6 +2295,105 @@ app.put('/api/admin/zones/:id/branches', async (req, res) => {
     await db.query('update zones set branches=$2 where id=$1', [z.id, JSON.stringify(out)]);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ---------------------------------------------------------------- CONSOMMATION DE DONNÉES (gérant)
+// ?from=AAAA-MM-JJ&to=AAAA-MM-JJ (jours inclus, heure locale de la zone) [&step=hour|day|week|month] [&order=asc|desc] [&login=CODE]
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+app.get('/api/admin/usage', async (req, res) => {
+  try {
+    const { rows: [z] } = await db.query('select id, country from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] }));
+    if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+    const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
+    const { rows: [{ today }] } = await db.query(`select to_char((now() at time zone '${tz}')::date, 'YYYY-MM-DD') as today`);
+    const to = DAY_RE.test(req.query.to || '') ? req.query.to : today;
+    const from = DAY_RE.test(req.query.from || '') ? req.query.from : to;
+    const span = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+    if (!(span >= 1 && span <= 1100)) throw new Error('Période invalide : du ' + from + ' au ' + to);
+    let step = ['hour', 'day', 'week', 'month'].includes(req.query.step) ? req.query.step : span <= 2 ? 'hour' : span <= 62 ? 'day' : span <= 190 ? 'week' : 'month';
+    if (step === 'hour' && span > 31) step = 'day';
+    const login = req.query.login ? String(req.query.login).slice(0, 40) : null;
+    const order = req.query.order === 'asc' ? 'asc' : 'desc';
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 500);
+    const P = [z.id, from, to, login];
+    const lf = 'and ($4::text is null or login=$4)';
+    // série : par heure (table horaire) ou par jour / semaine / mois (table journalière)
+    const series = step === 'hour'
+      ? (await db.query(`select to_char(g, 'YYYY-MM-DD HH24') as t, coalesce(sum(u.dl),0)::bigint as dl, coalesce(sum(u.ul),0)::bigint as ul, count(distinct u.login)::int as users
+           from generate_series(($2::date)::timestamp, ($3::date)::timestamp + interval '23 hours', interval '1 hour') g
+           left join usage_hourly u on u.zone_id=$1 and (u.hour at time zone '${tz}') = g ${lf.replace('login', 'u.login')}
+          where g <= (now() at time zone '${tz}') group by g order by g`, P)).rows
+      : (await db.query(`select to_char(g, 'YYYY-MM-DD') as t, coalesce(sum(u.dl),0)::bigint as dl, coalesce(sum(u.ul),0)::bigint as ul, count(distinct u.login)::int as users
+           from generate_series(date_trunc('${step}', $2::date), $3::date, interval '1 ${step}') g
+           left join usage_daily u on u.zone_id=$1 and u.day between $2::date and $3::date and date_trunc('${step}', u.day) = g ${lf.replace('login', 'u.login')}
+          group by g order by g`, P)).rows;
+    const [{ rows: [tot] }, { rows: top }, { rows: lim }] = await Promise.all([
+      db.query(`select coalesce(sum(dl),0)::bigint as dl, coalesce(sum(ul),0)::bigint as ul, count(distinct login)::int as users
+                  from usage_daily where zone_id=$1 and day between $2::date and $3::date ${lf}`, P),
+      // classement des clients (plus gros ou plus petits consommateurs)
+      db.query(`select u.login, sum(u.dl)::bigint as dl, sum(u.ul)::bigint as ul, (sum(u.dl)+sum(u.ul))::bigint as total,
+                  count(*)::int as days, max(u.day) as last_day, (array_agg(u.mac order by u.day desc))[1] as mac,
+                  max(p.label) as label, max(a.name) as name, bool_or(a.id is not null) as account
+                  from usage_daily u
+                  left join tickets t on t.zone_id=u.zone_id and t.code=u.login left join pricings p on p.id=t.pricing_id
+                  left join accounts a on a.zone_id=u.zone_id and a.login=u.login
+                 where u.zone_id=$1 and u.day between $2::date and $3::date ${lf.replace('login', 'u.login')}
+                 group by u.login order by total ${order}, u.login limit ${limit}`, P),
+      db.query(`select id, login, down_k, up_k, expires_at from bw_limits where zone_id=$1 and ended_at is null and (expires_at is null or expires_at > now())`, [z.id]),
+    ]);
+    const n = (v) => Number(v) || 0;
+    const lm = Object.fromEntries(lim.map((l) => [l.login, l]));
+    res.json({ from, to, step, tz, order, login,
+      total: { dl: n(tot.dl), ul: n(tot.ul), users: tot.users },
+      series: series.map((r) => ({ t: r.t, dl: n(r.dl), ul: n(r.ul), users: r.users })),
+      top: top.map((r) => ({ login: r.login, dl: n(r.dl), ul: n(r.ul), total: n(r.total), days: r.days, mac: r.mac,
+        kind: /^T-/i.test(r.login) ? 'essai' : r.account ? 'compte' : 'code', label: r.label || r.name || null, limit: lm[r.login] || null })) });
+  } catch (e) { console.error('admin/usage', e.message); res.status(400).json({ error: e.message.startsWith('Période') ? e.message : 'Requête invalide' }); }
+});
+
+// ---------------------------------------------------------------- BANDE PASSANTE (gérant)
+app.get('/api/admin/bandwidth', async (req, res) => {
+  try {
+    const { rows: [z] } = await db.query('select * from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] }));
+    if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+    const [{ rows: pricings }, { rows: limits }, { rows: [st] }] = await Promise.all([
+      db.query('select id, label, active, rate_up_k, rate_down_k, shared_users, data_mb from pricings where zone_id=$1 order by sort, price', [z.id]),
+      db.query(`select l.id, l.login, l.down_k, l.up_k, l.note, l.expires_at, l.created_at, coalesce(p.label, a.name) as label
+                  from bw_limits l left join tickets t on t.zone_id=l.zone_id and t.code=l.login left join pricings p on p.id=t.pricing_id
+                  left join accounts a on a.zone_id=l.zone_id and a.login=l.login
+                 where l.zone_id=$1 and l.ended_at is null and (l.expires_at is null or l.expires_at > now()) order by l.id desc`, [z.id]),
+      db.query('select sessions from router_status where zone_id=$1', [z.id]),
+    ]);
+    const live = (st?.sessions || []).map((x) => ({ user: x.user, mac: x.mac, dl: x.dl, ul: x.ul, up: x.up }));
+    res.json({ total: { up_k: z.total_up_k, down_k: z.total_down_k }, trial: { min: z.trial_min || 0, rate_k: z.trial_rate_k || 1000 },
+      branches: z.branches || {}, branches_applied: branchScript(z).hash === z.branches_hash,
+      pricings, limits, limits_applied: (await bwScript(z.id)).hash === z.bw_hash || (!limits.length && !z.bw_hash), live });
+  } catch (e) { console.error('admin/bandwidth', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+app.post('/api/admin/bw-limits', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const login = String(b.login || '').trim();
+    const { rows: [known] } = await db.query(`select 1 from tickets where zone_id=$1 and code=$2 union all select 1 from accounts where zone_id=$1 and login=$2 limit 1`, [z.id, login]);
+    if (!known) throw new Error(/^T-/i.test(login) ? 'Essai gratuit : son débit se règle pour tous les essais (Bande passante › Essai gratuit)' : 'Code ou compte inconnu dans cette zone');
+    const k = (v, w) => { const n = Math.round(Number(String(v ?? '').replace(',', '.')) * 1000); if (!Number.isFinite(n) || n < 64 || n > 1000000) throw new Error(`${w} : de 0,064 à 1 000 Mbit/s`); return n; };
+    const down = k(b.down_m, 'Débit descendant'), up = b.up_m === '' || b.up_m == null ? down : k(b.up_m, 'Débit montant');
+    const h = b.hours === '' || b.hours == null ? null : Number(String(b.hours).replace(',', '.'));
+    if (h !== null && !(h > 0 && h <= 24 * 366)) throw new Error('Durée : en heures (vide = jusqu\'à ce que tu la retires)');
+    await db.query("update bw_limits set ended_at=now() where zone_id=$1 and login=$2 and ended_at is null", [z.id, login]);   // une seule limite par client
+    const { rows: [l] } = await db.query(`insert into bw_limits(zone_id,login,down_k,up_k,note,expires_at) values($1,$2,$3,$4,$5,
+        case when $6::float is null then null else now() + $6::float * interval '1 hour' end) returning id`,
+      [z.id, login, down, up, String(b.note || '').slice(0, 60) || null, h]);
+    wake(z.id);
+    res.json({ id: l.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/bw-limits/:id', async (req, res) => {
+  const { rowCount } = await db.query('update bw_limits set ended_at=now() where id=$1 and zone_id=$2 and ended_at is null', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  if (rowCount) wake(String(req.query.zone));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Limite inconnue ou déjà retirée' });
 });
 
 // ---------------------------------------------------------------- PUBLICITÉS (gérant)

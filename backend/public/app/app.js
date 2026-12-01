@@ -50,6 +50,7 @@
     phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
     wifi: 'M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01',
     ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
+    gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01',
   };
   const I = (n, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
@@ -367,7 +368,8 @@
       sheet(`<h2>${/^T-/.test(c.user) ? 'Essai gratuit' : esc(c.user)}</h2><div class="sub">${esc(c.label || '')}</div>
         <div class="kv"><span>Appareil</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
           <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left ? dur(c.left) : '—'}</b></div>
-        <div class="stack"><button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
+        <div class="stack">${/^T-/.test(c.user) ? '' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}<button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
+        if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.user); };
         $('[data-k]', el).onclick = async () => { try { await api('/commands', { body: { zoneId: S.zone, kind: 'kick', mac: c.mac } }); close(); toast('Déconnexion envoyée ✓'); } catch (x) { oops(x); } };
         $('[data-b]', el).onclick = async () => {
           close();
@@ -466,6 +468,8 @@
           ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}
           ${it('ads', 'tag', 'Publicités', 'Portail : bannières, plein écran, statistiques')}</div>
         <div class="sec-title">Réseau</div><div class="list">
+          ${it('usage', 'chart', 'Consommation de données', 'Par heure, jour, mois · classement des clients')}
+          ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}
           ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
           ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
           ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
@@ -797,6 +801,184 @@
         toast('Réglages enregistrés ✓ — appliqués par le routeur en quelques secondes'); VIEWS.zset(v);
       } catch (x) { oops(x); }
     };
+  };
+
+  // ====================================================================== GÉRANT : CONSOMMATION DE DONNÉES
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+  const dayFr = (t) => { const [y, m, j] = String(t).split('-'); return `${j}/${m}/${y}`; };
+  const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  function tLabel(t, step) {
+    const [d, h] = String(t || '').split(' '); const [y, m, j] = d.split('-');
+    return step === 'hour' ? `${j}/${m} à ${h} h` : step === 'week' ? `semaine du ${j}/${m}` : step === 'month' ? `${MOIS[+m - 1]} ${y}` : `${j}/${m}`;
+  }
+  const UPER = [['today', 'Aujourd\'hui'], ['yday', 'Hier'], ['7', '7 jours'], ['30', '30 jours'], ['month', 'Ce mois'], ['quarter', 'Trimestre'], ['year', 'Année'], ['custom', '📅 Dates']];
+  const USTEP = [['', 'Auto'], ['hour', 'Heure'], ['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois']];
+  const STEP_L = { hour: 'heure', day: 'jour', week: 'semaine', month: 'mois' };
+  let uPer = 'today', uFrom = '', uTo = '', uStep = '', uOrder = 'desc';
+  function uRange() {
+    const t = new Date();
+    switch (uPer) {
+      case 'today': return [ymd(t), ymd(t)];
+      case 'yday': return [ymd(daysAgo(1)), ymd(daysAgo(1))];
+      case '7': return [ymd(daysAgo(6)), ymd(t)];
+      case '30': return [ymd(daysAgo(29)), ymd(t)];
+      case 'month': return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)];
+      case 'quarter': return [ymd(new Date(t.getFullYear(), Math.floor(t.getMonth() / 3) * 3, 1)), ymd(t)];
+      case 'year': return [ymd(new Date(t.getFullYear(), 0, 1)), ymd(t)];
+      default: { const a = uFrom || ymd(daysAgo(6)), b = uTo || ymd(t); return a <= b ? [a, b] : [b, a]; }
+    }
+  }
+  const usageQ = (from, to, extra = '') => `/usage?${zq()}&from=${from}&to=${to}${uStep ? '&step=' + uStep : ''}${extra}`;
+  const barsHtml = (series, step) => { const mx = Math.max(1, ...series.map((x) => x.dl + x.ul));
+    return `<div class="bars">${series.map((x) => `<div title="${tLabel(x.t, step)} : ${bytes(x.dl + x.ul)} (↓ ${bytes(x.dl)} · ↑ ${bytes(x.ul)}) · ${N(x.users)} client(s)" style="height:${Math.round((x.dl + x.ul) / mx * 100)}%"></div>`).join('')}</div>
+      <div class="bars-l"><span>${series[0] ? tLabel(series[0].t, step) : ''}</span><span>${series.length ? tLabel(series[series.length - 1].t, step) : ''}</span></div>`; };
+  const who = (c) => c.kind === 'essai' ? '🎁 Essai gratuit' : `<span class="code">${esc(c.login)}</span>`;
+  const whoSub = (c) => c.kind === 'compte' ? '👤 ' + esc(c.label || 'Compte client') : c.kind === 'essai' ? esc(c.login) : esc(c.label || 'Code');
+
+  VIEWS.usage = async (v) => {
+    if (!S.zones.length) await loadZones();
+    setTitle('Consommation', zoneObj().name);
+    const [from, to] = uRange();
+    const d = await api(usageQ(from, to, `&order=${uOrder}&limit=100`));
+    const tot = d.total.dl + d.total.ul;
+    const peak = d.series.reduce((a, x) => (x.dl + x.ul > (a ? a.dl + a.ul : 0) ? x : a), null);
+    const top = Math.max(1, ...d.top.map((c) => c.total));
+    v.innerHTML = `${back()}
+      <div class="chips" id="up">${UPER.map(([k, l]) => `<button class="chip ${uPer === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
+      ${uPer === 'custom' ? `<div class="grid2" style="margin-bottom:10px"><div><label class="f">Du</label><input class="in" type="date" id="uf" value="${from}" max="${ymd(new Date())}"></div>
+        <div><label class="f">Au</label><input class="in" type="date" id="ut" value="${to}" max="${ymd(new Date())}"></div></div>` : ''}
+      <div class="kpis">
+        <div class="kpi hero"><small>Données consommées</small><b>${bytes(tot)}</b><span>${from === to ? dayFr(from) : dayFr(from) + ' → ' + dayFr(to)}</span></div>
+        <div class="kpi"><small>Téléchargé ↓</small><b>${bytes(d.total.dl)}</b></div>
+        <div class="kpi"><small>Envoyé ↑</small><b>${bytes(d.total.ul)}</b></div>
+        <div class="kpi tap" id="uk"><small>Clients</small><b>${N(d.total.users)}</b><span>${d.total.users ? 'moyenne ' + bytes(tot / d.total.users) : '—'}</span></div>
+        <div class="kpi"><small>Plus forte ${STEP_L[d.step]}</small><b>${peak && peak.dl + peak.ul > 0 ? bytes(peak.dl + peak.ul) : '—'}</b><span>${peak && peak.dl + peak.ul > 0 ? tLabel(peak.t, d.step) : ''}</span></div>
+      </div>
+      <div class="card"><h3>Consommation par ${STEP_L[d.step]}</h3>
+        <div class="chips" id="us">${USTEP.map(([k, l]) => `<button class="chip ${uStep === k ? 'on' : ''}" data-st="${k}">${l}</button>`).join('')}</div>
+        ${barsHtml(d.series, d.step)}</div>
+      <div class="sec-title" id="urk" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Classement des clients</span>
+        <button class="chip on" id="uo">${uOrder === 'desc' ? '⬇ Plus gros d\'abord' : '⬆ Plus petits d\'abord'}</button></div>
+      <div class="list" id="ul">${d.top.length ? d.top.map((c, i) => `<div class="item" data-i="${i}"><div class="av" style="font-weight:800;font-size:14px">${i + 1}</div>
+        <div class="tx"><b>${who(c)} ${c.limit ? '<span class="badge b-warn">bridé</span>' : ''}</b><span>${whoSub(c)} · ↓ ${bytes(c.dl)} · ↑ ${bytes(c.ul)}</span>
+          <div class="prog"><div style="width:${Math.max(2, Math.round(c.total / top * 100))}%;background:var(--brand2)"></div></div></div>
+        <div class="rt"><b>${bytes(c.total)}</b><span class="note">${tot ? (c.total / tot * 100).toFixed(1).replace('.', ',') : 0} %</span></div></div>`).join('')
+        : emptyBox('chart', 'Aucune consommation enregistrée sur cette période. Le comptage se fait à chaque rapport du routeur, depuis la mise à jour du serveur.')}</div>
+      ${d.top.length >= 100 ? '<p class="note">Les 100 premiers clients sont affichés.</p>' : ''}`;
+    bindBack(v);
+    $('#up', v).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; uPer = b.dataset.p; if (uPer !== 'custom') uStep = ''; VIEWS.usage(v); };
+    if ($('#uf', v)) { const ch = () => { uFrom = $('#uf', v).value; uTo = $('#ut', v).value; if (uFrom && uTo) VIEWS.usage(v); }; $('#uf', v).onchange = ch; $('#ut', v).onchange = ch; }
+    $('#us', v).onclick = (e) => { const b = e.target.closest('[data-st]'); if (b) { uStep = b.dataset.st; VIEWS.usage(v); } };
+    $('#uo', v).onclick = () => { uOrder = uOrder === 'desc' ? 'asc' : 'desc'; VIEWS.usage(v); };
+    $('#uk', v).onclick = () => $('#urk', v).scrollIntoView({ behavior: 'smooth' });
+    $('#ul', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) usageSheet(d.top[+it.dataset.i], from, to, v); };
+  };
+
+  // fiche d'un client : sa consommation sur la période, brider / débrider, déconnecter
+  async function usageSheet(c, from, to, v) {
+    let d = null;
+    try { d = await api(usageQ(from, to, '&login=' + encodeURIComponent(c.login))); } catch (x) { oops(x); }
+    sheet(`<h2>${who(c)}</h2><div class="sub">${whoSub(c)} · ${from === to ? dayFr(from) : dayFr(from) + ' → ' + dayFr(to)}</div>
+      <div class="kv"><span>Total</span><b>${bytes(c.total)}</b><span>Téléchargé ↓</span><b>${bytes(c.dl)}</b><span>Envoyé ↑</span><b>${bytes(c.ul)}</b>
+        <span>Jours d'utilisation</span><b>${N(c.days)}</b><span>Appareil</span><b>${esc(c.mac || '—')}</b>
+        ${c.limit ? `<span>Débit limité</span><b>↓ ${c.limit.down_k / 1000} · ↑ ${c.limit.up_k / 1000} Mbit/s${c.limit.expires_at ? ' jusqu\'au ' + dt(c.limit.expires_at) : ''}</b>` : ''}</div>
+      ${d && d.series.length > 1 ? `<div style="margin:10px 0">${barsHtml(d.series, d.step)}</div>` : ''}
+      <div class="stack">${c.kind === 'essai' ? '' : c.limit ? '<button class="btn soft" data-un>✅ Retirer la limite de débit</button>' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}
+        ${c.mac ? `<button class="btn ghost" data-k>${I('plug')} Déconnecter (il garde son temps)</button>` : ''}
+        ${c.kind === 'code' ? `<button class="btn ghost" data-c>${I('ticket')} Voir le code</button>` : ''}</div>`, (el, close) => {
+      if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.login, () => VIEWS.usage(v)); };
+      if ($('[data-un]', el)) $('[data-un]', el).onclick = async () => { try { await api(`/bw-limits/${c.limit.id}?${zq()}`, { method: 'DELETE' }); close(); toast('Limite retirée ✓ — appliqué en quelques secondes'); VIEWS.usage(v); } catch (x) { oops(x); } };
+      if ($('[data-k]', el)) $('[data-k]', el).onclick = async () => { try { await api('/commands', { body: { zoneId: S.zone, kind: 'kick', mac: c.mac } }); close(); toast('Déconnexion envoyée ✓'); } catch (x) { oops(x); } };
+      if ($('[data-c]', el)) $('[data-c]', el).onclick = () => { close(); codeFilter = 'all'; codePricing = ''; codeQ = c.login; go('codes'); };
+    });
+  }
+
+  // brider un client (code ou compte) : débit propre, pour une durée ou jusqu'à ce qu'on le retire
+  function limitSheet(login, done) {
+    sheet(`<h2>Limiter le débit</h2><div class="sub">Le client est déconnecté une seconde puis se reconnecte tout seul avec ce débit.</div>
+      <label class="f">Code ou identifiant du client</label><input class="in code" id="ll" value="${esc(login || '')}" autocapitalize="characters" placeholder="Ex : ABCD2345">
+      <div class="grid2"><div><label class="f">Débit ↓ (Mbit/s)</label><input class="in" id="ld" type="number" inputmode="decimal" step="0.1" value="1"></div>
+        <div><label class="f">Débit ↑ (Mbit/s)</label><input class="in" id="lu" type="number" inputmode="decimal" step="0.1" placeholder="= ↓"></div></div>
+      <label class="f">Pendant (heures, vide = jusqu'à ce que tu la retires)</label><input class="in" id="lh" type="number" inputmode="decimal" placeholder="Ex : 24">
+      <label class="f">Raison (facultatif)</label><input class="in" id="ln" placeholder="Ex : téléchargements trop lourds">
+      <div class="stack"><button class="btn" id="lg">${I('gauge')} Appliquer</button></div>`, (el, close) => {
+      $('#lg', el).onclick = async () => {
+        $('#lg', el).disabled = true;
+        try {
+          await api('/bw-limits', { body: { zoneId: S.zone, login: $('#ll', el).value.trim(), down_m: $('#ld', el).value, up_m: $('#lu', el).value, hours: $('#lh', el).value, note: $('#ln', el).value } });
+          close(); toast('Débit limité ✓ — appliqué par le routeur en quelques secondes'); if (done) done();
+        } catch (x) { oops(x); $('#lg', el).disabled = false; }
+      };
+    });
+  }
+
+  // ====================================================================== GÉRANT : BANDE PASSANTE
+  const mbit = (k) => (k ? (k / 1000).toLocaleString('fr-FR') + ' Mbit/s' : '—');
+  const BR_L = { ether2: 'Port ether2', ether3: 'Port ether3', ether4: 'Port ether4', ether5: 'Port ether5', wifi: 'Wi-Fi du routeur' };
+  VIEWS.bw = async (v) => {
+    await loadZones();
+    setTitle('Bande passante', zoneObj().name);
+    const d = await api(`/bandwidth?${zq()}`);
+    const ok = (a) => (a ? '<span class="badge b-ok">appliqué</span>' : '<span class="badge b-warn">en cours d\'envoi</span>');
+    const live = (d.live || []).filter((x) => !/^T-/.test(x.user || '')).sort((a, b) => (b.dl || 0) - (a.dl || 0));
+    v.innerHTML = `${back()}
+      <div class="card tap" id="bt"><h3>${I('gauge')} Débit total de la zone</h3>
+        <div class="kv"><span>Réception ↓</span><b>${mbit(d.total.down_k)}</b><span>Envoi ↑</span><b>${mbit(d.total.up_k)}</b></div>
+        <p class="note">Partagé entre tous les clients. Règle-le un peu sous le débit réel de Starlink (ex. 80 %) pour garder une connexion fluide.</p></div>
+      <div class="sec-title">Débit par forfait</div>
+      <div class="list" id="bp">${d.pricings.map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
+        <span>${p.shared_users || 1} appareil(s) par code</span></div><div class="rt"><b>↓ ${mbit(p.rate_down_k)}</b><span class="note">↑ ${mbit(p.rate_up_k)}</span></div></div>`).join('') || emptyBox('tag', 'Aucun forfait')}</div>
+      <div class="sec-title">Essai gratuit</div>
+      <div class="list"><div class="item" id="be"><div class="av">🎁</div><div class="tx"><b>${d.trial.min ? d.trial.min + ' min par appareil et par jour' : 'Désactivé'}</b><span>Débit des essais</span></div>
+        <div class="rt"><b>${mbit(d.trial.rate_k)}</b></div></div></div>
+      <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center"><span>Clients bridés</span>${d.limits.length ? ok(d.limits_applied) : ''}</div>
+      <button class="btn" id="bn" style="margin-bottom:10px">${I('plus')} Limiter le débit d'un client</button>
+      <div class="list" id="bl">${d.limits.length ? d.limits.map((l, i) => `<div class="item" data-i="${i}"><div class="av" style="background:var(--warn-bg);color:var(--warn)">${I('gauge')}</div>
+        <div class="tx"><b><span class="code">${esc(l.login)}</span></b><span>${esc(l.label || '')}${l.note ? ' · ' + esc(l.note) : ''} · ${l.expires_at ? 'jusqu\'au ' + dt(l.expires_at) : 'jusqu\'à retrait'}</span></div>
+        <div class="rt"><b>↓ ${mbit(l.down_k)}</b><span class="note">↑ ${mbit(l.up_k)}</span></div></div>`).join('') : emptyBox('gauge', 'Aucun client bridé.')}</div>
+      <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center"><span>Débit par branche du réseau</span>${Object.values(d.branches).some((b) => b.down_k || b.up_k) ? ok(d.branches_applied) : ''}</div>
+      <div class="list" id="bb">${Object.keys(BR_L).map((k) => { const b = d.branches[k] || {};
+        return `<div class="item" data-k="${k}"><div class="av">${I(k === 'wifi' ? 'wifi' : 'router')}</div><div class="tx"><b>${esc(b.label || BR_L[k])}</b><span>${BR_L[k]}</span></div>
+          <div class="rt"><b>${b.down_k ? '↓ ' + mbit(b.down_k) : 'sans limite'}</b><span class="note">${b.up_k ? '↑ ' + mbit(b.up_k) : ''}</span></div></div>`; }).join('')}</div>
+      ${live.length ? `<div class="sec-title">Connectés maintenant (les plus gourmands d'abord)</div><div class="list" id="bc">${live.slice(0, 15).map((c, i) => `<div class="item" data-i="${i}"><div class="av">${I('user')}</div>
+        <div class="tx"><b class="code">${esc(c.user)}</b><span>${esc(c.mac || '')} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="badge b-br">limiter</span></div></div>`).join('')}</div>` : ''}`;
+    bindBack(v);
+    const reload = () => VIEWS.bw(v);
+    const num = (x) => (x === '' || x == null ? null : Math.round(parseFloat(String(x).replace(',', '.')) * 1000));
+    $('#bt', v).onclick = () => sheet(`<h2>Débit total de la zone</h2><div class="sub">Vide = pas de plafond (tout le débit de Starlink).</div>
+      <div class="grid2"><div><label class="f">Réception ↓ (Mbit/s)</label><input class="in" id="td" type="number" inputmode="decimal" value="${d.total.down_k ? d.total.down_k / 1000 : ''}"></div>
+        <div><label class="f">Envoi ↑ (Mbit/s)</label><input class="in" id="tu" type="number" inputmode="decimal" value="${d.total.up_k ? d.total.up_k / 1000 : ''}"></div></div>
+      <div class="stack"><button class="btn" id="tg">Enregistrer</button></div>`, (el, close) => {
+      $('#tg', el).onclick = async () => { try { await api('/zones/' + S.zone, { method: 'PATCH', body: { total_down_k: num($('#td', el).value), total_up_k: num($('#tu', el).value) } }); close(); toast('Débit total enregistré ✓'); reload(); } catch (x) { oops(x); } };
+    });
+    $('#bp', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (!it) return; const p = d.pricings[+it.dataset.i];
+      sheet(`<h2>${esc(p.label)}</h2><div class="sub">Débit de chaque client qui a ce forfait. S'applique aux connexions suivantes.</div>
+        <div class="grid2"><div><label class="f">Réception ↓ (Mbit/s)</label><input class="in" id="pd" type="number" inputmode="decimal" step="0.5" value="${p.rate_down_k / 1000}"></div>
+          <div><label class="f">Envoi ↑ (Mbit/s)</label><input class="in" id="pu" type="number" inputmode="decimal" step="0.5" value="${p.rate_up_k / 1000}"></div></div>
+        <label class="f">Appareils par code</label><input class="in" id="ps" type="number" inputmode="numeric" min="1" max="20" value="${p.shared_users || 1}">
+        <div class="stack"><button class="btn" id="pg">Enregistrer</button></div>`, (el, close) => {
+        $('#pg', el).onclick = async () => { try { await api('/pricing/' + p.id, { method: 'PATCH', body: { rate_down_k: num($('#pd', el).value), rate_up_k: num($('#pu', el).value), shared_users: parseInt($('#ps', el).value, 10) } }); close(); toast('Débit du forfait enregistré ✓'); reload(); } catch (x) { oops(x); } };
+      }); };
+    $('#be', v).onclick = async () => { const r = await promptSheet('Débit des essais gratuits', 'Mbit/s (même valeur en réception et en envoi)', { inputmode: 'decimal', value: String(d.trial.rate_k / 1000), ok: 'Enregistrer' });
+      if (r === null) return; try { await api('/zones/' + S.zone, { method: 'PATCH', body: { trial_rate_k: num(r) } }); toast('Débit des essais enregistré ✓'); reload(); } catch (x) { oops(x); } };
+    $('#bn', v).onclick = () => limitSheet('', reload);
+    $('#bl', v).onclick = async (e) => { const it = e.target.closest('[data-i]'); if (!it) return; const l = d.limits[+it.dataset.i];
+      if (!await confirmSheet('Retirer la limite de ' + l.login + ' ?', 'Le client retrouve le débit de son forfait (déconnecté une seconde).', 'Retirer la limite')) return;
+      try { await api(`/bw-limits/${l.id}?${zq()}`, { method: 'DELETE' }); toast('Limite retirée ✓'); reload(); } catch (x) { oops(x); } };
+    $('#bb', v).onclick = (e) => { const it = e.target.closest('[data-k]'); if (!it) return; const k = it.dataset.k, b = d.branches[k] || {};
+      sheet(`<h2>${esc(b.label || BR_L[k])}</h2><div class="sub">Plafond partagé par tous les clients de cette branche (${BR_L[k]}). Vide = sans limite.</div>
+        <label class="f">Nom de la branche</label><input class="in" id="kl" value="${esc(b.label || '')}" placeholder="Ex : Marché, Quartier nord">
+        <div class="grid2"><div><label class="f">Réception ↓ (Mbit/s)</label><input class="in" id="kd" type="number" inputmode="decimal" value="${b.down_k ? b.down_k / 1000 : ''}"></div>
+          <div><label class="f">Envoi ↑ (Mbit/s)</label><input class="in" id="ku" type="number" inputmode="decimal" value="${b.up_k ? b.up_k / 1000 : ''}"></div></div>
+        <div class="stack"><button class="btn" id="kg">Enregistrer</button></div>`, (el, close) => {
+        $('#kg', el).onclick = async () => {
+          const body = {}; for (const [n, x] of Object.entries(d.branches)) body[n] = { label: x.label || '', down_m: x.down_k ? x.down_k / 1000 : '', up_m: x.up_k ? x.up_k / 1000 : '' };
+          body[k] = { label: $('#kl', el).value, down_m: $('#kd', el).value, up_m: $('#ku', el).value };
+          try { await api(`/zones/${S.zone}/branches`, { method: 'PUT', body }); close(); toast('Branche enregistrée ✓'); reload(); } catch (x) { oops(x); }
+        };
+      }); };
+    if ($('#bc', v)) $('#bc', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) limitSheet(live[+it.dataset.i].user, reload); };
   };
 
   // ---------- sécurité (tous)
