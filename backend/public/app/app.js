@@ -59,6 +59,14 @@
     zone: store.get('wp_zone'), zones: [], view: null, sub: null, me: null, timer: null,
   };
   const root = $('#root');
+  // Mise à jour automatique : version chargée (dans l'adresse du script) comparée à celle du serveur au retour dans l'app
+  const LOADED_V = ((document.currentScript && document.currentScript.src) || '').split('v=')[1] || '';
+  async function checkUpdate() {
+    if (!LOADED_V) return;
+    try { const r = await fetch('/api/app-version', { cache: 'no-store' }); const d = await r.json(); if (d.v && d.v !== LOADED_V) location.reload(); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+  setInterval(checkUpdate, 10 * 60_000);
 
   // ---------- réseau
   async function api(path, opts = {}) {
@@ -491,8 +499,9 @@
   function showVersion() {
     const el = $('#appver'); if (!el) return;
     const a = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-    if (a && a.getInfo) a.getInfo().then((i) => { el.textContent = 'version ' + i.version; }).catch(() => { el.textContent = 'application'; });
-    else el.textContent = 'navigateur';
+    const w = LOADED_V ? ' (mise à jour ' + LOADED_V.slice(0, 6) + ')' : '';
+    if (a && a.getInfo) a.getInfo().then((i) => { el.textContent = 'version ' + i.version + w; }).catch(() => { el.textContent = 'application' + w; });
+    else el.textContent = 'navigateur' + w;
   }
 
   // ---------- comptes clients (gérant)
