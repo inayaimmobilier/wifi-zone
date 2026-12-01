@@ -231,7 +231,8 @@
     ref.classList.remove('spin');
   }
   const back = (label = 'Retour') => `<button class="btn ghost sm" data-back style="margin-bottom:12px">‹ ${esc(label)}</button>`;
-  function bindBack(v) { const b = $('[data-back]', v); if (b) b.onclick = () => go('more'); }
+  // « ‹ Retour » à l'écran : même effet que le bouton retour du téléphone
+  function bindBack(v) { const b = $('[data-back]', v); if (b) b.onclick = () => { if (!(window.__wpBack && window.__wpBack())) go('more'); }; }
 
   async function loadZones() {
     S.zones = await api('/zones');
@@ -935,7 +936,31 @@
     if (store.get(PIN_KEY)) lockScreen();
   }
   // bouton « retour » d'Android : ferme la feuille ouverte, puis revient au menu
-  window.addEventListener('popstate', () => { if ($('#sheet-layer').innerHTML) { $('#sheet-layer').innerHTML = ''; } else if (S.sub) go('more'); history.pushState(null, ''); });
-  history.pushState(null, '');
+  // Bouton « retour » : ferme la fenêtre ouverte, puis revient à l'écran précédent (sous-menu -> Plus -> accueil).
+  // Renvoie false quand il n'y a plus rien à fermer (l'application passe alors en arrière-plan).
+  const stack = [];   // écrans visités, pour revenir en arrière
+  const goRaw = go;
+  go = function (v, sub) { if (S.view && (S.view !== v || S.sub !== (sub || null))) stack.push([S.view, S.sub]); if (stack.length > 30) stack.shift(); goRaw(v, sub); };
+  function navBack() {
+    if ($('.lock')) return true;                                   // écran verrouillé : on ne fait rien
+    if ($('#sheet-layer').innerHTML) { $('#sheet-layer').innerHTML = ''; return true; }
+    if (!S.token) return false;                                    // écran de connexion
+    const prev = stack.pop();
+    if (prev) { goRaw(prev[0], prev[1]); return true; }
+    const home = S.role === 'admin' ? 'home' : (NAV.reseller.find(([k]) => allowedR(k)) || ['sell'])[0];
+    if (S.sub) { goRaw('more'); return true; }
+    if (S.view !== home) { goRaw(home); return true; }
+    return false;
+  }
+  window.__wpBack = navBack;
+  const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  if (capApp && capApp.addListener) {
+    // application Android : le bouton retour arrive ici (module @capacitor/app)
+    capApp.addListener('backButton', () => { if (!navBack()) capApp.minimizeApp ? capApp.minimizeApp() : capApp.exitApp(); });
+  } else {
+    // navigateur : un faux historique permet d'intercepter « retour »
+    window.addEventListener('popstate', () => { if (navBack()) history.pushState(null, ''); });
+    history.pushState(null, '');
+  }
   start();
 })();
