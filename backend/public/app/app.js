@@ -501,7 +501,11 @@
     const a = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     const w = LOADED_V ? ' (mise à jour ' + LOADED_V.slice(0, 6) + ')' : '';
     if (a && a.getInfo) a.getInfo().then((i) => { el.textContent = 'version ' + i.version + w; }).catch(() => { el.textContent = 'application' + w; });
-    else el.textContent = 'navigateur' + w;
+    else {
+      // pas de module Android : soit l'APK sans module, soit l'app ajoutée depuis Chrome, soit un simple onglet
+      const wv = navigator.userAgent.indexOf("; wv)") >= 0, pwa = window.matchMedia && matchMedia('(display-mode: standalone)').matches;
+      el.textContent = (wv ? 'application Android sans module (installe la version 1.1)' : pwa ? 'installée depuis Chrome' : 'navigateur') + w;
+    }
   }
 
   // ---------- comptes clients (gérant)
