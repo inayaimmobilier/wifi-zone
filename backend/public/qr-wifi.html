@@ -20,18 +20,23 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-s
 .big .kicker{font-weight:800;letter-spacing:.3em;font-size:4mm;color:var(--c2);text-transform:uppercase}
 .big h1{margin:3mm 0 1mm;font-size:15mm;line-height:1;font-weight:900;color:var(--c1d);letter-spacing:-.02em}
 .big .sub{font-size:6mm;margin:0 0 8mm;color:#3d4843}
-.big .qr{width:150mm;height:150mm;padding:6mm;border:1.2mm solid var(--c1);border-radius:8mm}
+.big .qr{width:128mm;height:128mm;padding:6mm;border:1.2mm solid var(--c1);border-radius:8mm}
 .qr svg{width:100%;height:100%;display:block}
 .big .ssid{margin-top:7mm;font-size:9mm;font-weight:900;color:#fff;background:var(--c1);padding:2mm 7mm;border-radius:20mm}
 .big .steps{margin-top:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;width:100%}
 .big .st{background:#f2f7f5;border-radius:4mm;padding:4mm 3mm;font-size:4.2mm;line-height:1.35}
 .big .st b{display:block;width:8mm;height:8mm;margin:0 auto 2mm;border-radius:50%;background:var(--c2);color:#1d1300;line-height:8mm;font-size:4.6mm}
 .big .help{margin-top:5mm;font-size:3.8mm;color:#5b655f}
+/* 2e code : ouvre la page du portail si le téléphone ne l'a pas ouverte tout seul */
+.p2{display:flex;align-items:center;gap:5mm;text-align:left;background:#fff7e8;border-radius:4mm;padding:4mm 5mm;margin-top:5mm;width:100%}
+.p2 .qr2{flex:none;width:30mm;height:30mm}.p2 .qr2 svg{width:100%;height:100%;display:block}
+.p2 b{font-size:5mm;display:block;margin-bottom:1mm}.p2 span{font-size:4mm;line-height:1.4}
+.card .p2{padding:2mm 3mm;gap:3mm;margin-top:0}.card .p2 .qr2{width:20mm;height:20mm}.card .p2 b{font-size:3.6mm}.card .p2 span{font-size:3mm}
 /* ---- 4 autocollants par page ---- */
 .cards{height:100%;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
 .card{border:0.3mm dashed #c9d2cd;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6mm;gap:3mm}
 .card h2{margin:0;font-size:6mm;color:var(--c1d);line-height:1.1}
-.card .qr{width:72mm;height:72mm}
+.card .qr{width:58mm;height:58mm}
 .card .ssid{font-size:5.5mm;font-weight:900;color:#fff;background:var(--c1);padding:1mm 4mm;border-radius:10mm}
 .card small{font-size:3.4mm;color:#4a5550}
 @media print{
@@ -71,19 +76,20 @@ function render() {
   const v = Object.fromEntries(KEYS.map((k) => [k, $(k).value.trim()]));
   try { localStorage.setItem('qrwifi', JSON.stringify(v)); } catch (e) {}
   const code = qr(`WIFI:T:nopass;S:${wifiEsc(v.ssid || 'Wi-Fi')};;`);
+  const portal = qr('http://login.wifi/login'), p2 = (big) => `<div class="p2"><div class="qr2">${portal}</div><div><b>La page Wi-Fi ne s'ouvre pas ?</b><span>${big ? 'Touchez la notification « Se connecter au réseau Wi-Fi », ou une fois connecté, scannez ce 2e code' : 'Une fois connecté, scannez ce 2e code'} (ou ouvrez <b style="display:inline;font-size:inherit">login.wifi</b> dans le navigateur).</span></div></div>`;
   const help = v.wa ? `Besoin d'aide ? WhatsApp <b>${esc(v.wa)}</b>` : '';
   if (v.fmt === 'cards') {
     $('sheet').innerHTML = `<div class="cards">${Array.from({ length: 4 }, () => `<div class="card"><h2>${esc(v.title)}</h2>
       <div class="qr">${code}</div><span class="ssid">📶 ${esc(v.ssid)}</span>
-      <small>Scannez avec l'appareil photo : vous êtes connecté au Wi-Fi et la page s'ouvre toute seule.</small>${help ? `<small>${help}</small>` : ''}</div>`).join('')}</div>`;
+      <small>Scannez avec l'appareil photo et touchez « Se connecter ».</small>${p2(false)}${help ? `<small>${help}</small>` : ''}</div>`).join('')}</div>`;
   } else {
     $('sheet').innerHTML = `<div class="big"><div class="kicker">Scannez-moi</div><h1>${esc(v.title)}</h1>
       <p class="sub">Ouvrez l'appareil photo de votre téléphone et visez le code</p>
       <div class="qr">${code}</div><span class="ssid">📶 ${esc(v.ssid)}</span>
       <div class="steps"><div class="st"><b>1</b>Scannez le code et touchez « Se connecter »</div>
-        <div class="st"><b>2</b>La page Wi-Fi s'ouvre toute seule</div>
+        <div class="st"><b>2</b>La page Wi-Fi s'ouvre (sinon : touchez la notification ou le 2e code)</div>
         <div class="st"><b>3</b>Entrez votre code, achetez un ticket ou prenez l'essai gratuit</div></div>
-      <div class="help">La page ne s'ouvre pas ? Ouvrez votre navigateur et allez sur n'importe quel site.${help ? '<br>' + help : ''}</div></div>`;
+      ${p2(true)}${help ? '<div class="help">' + help + '</div>' : ''}</div>`;
   }
   document.body.classList.toggle('a3', v.fmt === 'A3');
   let st = $('pagesize');
