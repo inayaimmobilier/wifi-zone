@@ -466,7 +466,8 @@
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}
           ${it('plans', 'tag', 'Forfaits & prix', 'Prix, mise en vente')}
           ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}
-          ${it('ads', 'tag', 'Publicités', 'Portail : bannières, plein écran, statistiques')}</div>
+          ${it('ads', 'tag', 'Publicités', 'Portail : bannières, plein écran, statistiques')}
+          ${it('qrwifi', 'wifi', 'QR code Wi-Fi à imprimer', 'Le client scanne : connecté au Wi-Fi, portail ouvert')}</div>
         <div class="sec-title">Réseau</div><div class="list">
           ${it('usage', 'chart', 'Consommation de données', 'Par heure, jour, mois · classement des clients')}
           ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}
@@ -495,6 +496,7 @@
       const s = b.dataset.s;
       if (s === 'logout') { if (await confirmSheet('Se déconnecter ?', 'Tu devras retaper ton identifiant et ton mot de passe.', 'Se déconnecter', true)) logout('', true); return; }
       if (s === 'full') { location.href = '/admin.html#home'; return; }
+      if (s === 'qrwifi') { location.href = '/qr-wifi.html?zone=' + encodeURIComponent(S.zone || ''); return; }
       go('more', s);
     };
   };

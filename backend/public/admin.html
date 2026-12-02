@@ -196,7 +196,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait.</p>
       </div>
       <div class="pagehead" style="margin-top:22px"><h2>Tickets papier (revendeurs)</h2>
-        <div class="tools"><a id="aff" href="affiche.html" target="_blank"><button class="ghost" type="button">🪧 Créer l'affiche</button></a></div></div>
+        <div class="tools"><a id="aff" href="affiche.html" target="_blank"><button class="ghost" type="button">🪧 Créer l'affiche</button></a> <a id="qrw" href="qr-wifi.html" target="_blank"><button class="ghost" type="button">📶 Grand QR code Wi-Fi</button></a></div></div>
       <div class="card">
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <select id="pPricing" aria-label="Forfait"></select>
@@ -1040,6 +1040,7 @@ function fillPricingSelects() {
   if ([...$('cPricing').options].some((o) => o.value === keepC)) $('cPricing').value = keepC;
   if (keepP && [...$('pPricing').options].some((o) => o.value === keepP)) $('pPricing').value = keepP;
   $('aff').href = 'affiche.html?zone=' + encodeURIComponent(ZID);
+  $('qrw').href = 'qr-wifi.html?zone=' + encodeURIComponent(ZID);
 }
 async function loadCodes(more) {
   const zid = ZID; if (!zid) return;
