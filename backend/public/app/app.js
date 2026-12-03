@@ -618,7 +618,9 @@
       const p = st.stock[+it.dataset.i];
       sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
         <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
-        <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'danger' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>🗑 Supprimer le forfait</button></div>`, (el, close) => {
+        $('[data-x]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer « ' + p.label + ' » ?', 'Il disparaît de la vente. Ses codes en stock sont retirés du routeur ; les codes vendus et les tickets papier restent valables jusqu’à leur fin.', 'Supprimer', true)) return;
+          try { await api(`/pricing/${p.id}?${zq()}`, { method: 'DELETE' }); toast('Forfait supprimé ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
         $('[data-s]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { price: parseInt($('#pp', el).value, 10) } }); close(); toast('Prix enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
         $('[data-a]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { active: !p.active } }); close(); toast('Enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
       });

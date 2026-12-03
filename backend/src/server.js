@@ -152,6 +152,8 @@ const migrated = (async () => {
     // Promos gratuites : un forfait caché à 0 F (promo=true, jamais en vente) ; le client prend son code gratuit sur le portail
     'alter table pricings drop constraint if exists pricings_price_check',
     'alter table pricings add column if not exists promo boolean not null default false',
+    // forfait supprimé par le gérant : caché partout, jamais remis en vente (l'historique des ventes le garde)
+    'alter table pricings add column if not exists archived boolean not null default false',
     'alter table tickets add column if not exists promo_id integer',
     `create table if not exists promos (
        id serial primary key, zone_id uuid not null references zones(id) on delete cascade, title text not null,
@@ -2153,7 +2155,7 @@ app.get('/api/admin/stats', async (req, res) => {
                 count(t.id) filter (where t.status='sold')::int as sold,
                 count(t.id) filter (where t.channel='paper')::int as paper
            from pricings p left join tickets t on t.pricing_id=p.id
-          where p.zone_id=$1 and not p.promo group by p.id order by p.sort, p.price`),
+          where p.zone_id=$1 and not p.promo and not p.archived group by p.id order by p.sort, p.price`),
       q(`select p.id, p.created_at, p.completed_at, p.phone, p.amount, p.pricing_label as label,
                 p.method, p.status, t.code, r.name as reseller, a.login as account
            from payments p left join tickets t on t.id=p.ticket_id
@@ -2463,7 +2465,7 @@ app.get('/api/admin/bandwidth', async (req, res) => {
     const { rows: [z] } = await db.query('select * from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] }));
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const [{ rows: pricings }, { rows: limits }, { rows: [st] }] = await Promise.all([
-      db.query('select id, label, active, rate_up_k, rate_down_k, shared_users, data_mb from pricings where zone_id=$1 and not promo order by sort, price', [z.id]),
+      db.query('select id, label, active, rate_up_k, rate_down_k, shared_users, data_mb from pricings where zone_id=$1 and not promo and not archived order by sort, price', [z.id]),
       db.query(`select l.id, l.login, l.down_k, l.up_k, l.note, l.expires_at, l.created_at, coalesce(p.label, a.name) as label
                   from bw_limits l left join tickets t on t.zone_id=l.zone_id and t.code=l.login left join pricings p on p.id=t.pricing_id
                   left join accounts a on a.zone_id=l.zone_id and a.login=l.login
@@ -3037,6 +3039,22 @@ app.patch('/api/admin/pricing/:id', async (req, res) => {
       [req.params.id, ...keys.map((k) => f[k])]);
     rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Forfait inconnu' });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Supprimer un forfait : il quitte la vente et les listes ; ses codes en stock (en ligne, jamais vendus) sont retirés du routeur.
+// Les codes déjà vendus et les tickets papier restent valables jusqu'à leur fin ; les ventes passées restent dans l'historique.
+app.delete('/api/admin/pricing/:id', async (req, res) => {
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [p] } = await c.query('update pricings set archived=true, active=false where id=$1 and zone_id=$2 and not promo returning id', [req.params.id, req.query.zone]);
+    if (!p) { await c.query('rollback'); return res.status(404).json({ error: 'Forfait inconnu' }); }
+    const { rowCount } = await c.query(`update tickets set retire=true, disabled=true where pricing_id=$1 and channel='online'
+       and status in ('pending_router','pushing','free') and first_used_at is null and not retire`, [p.id]);
+    await c.query('commit');
+    res.json({ ok: true, removed: rowCount });
+  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
+  finally { c.release(); }
 });
 
 // Nouveau forfait. La durée ne se modifie plus ensuite (les tickets déjà sur le routeur la portent) :

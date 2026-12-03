@@ -1888,7 +1888,7 @@ function renderPlans() {
   const catSel = (id, v) => `<select data-f="category" data-id="${id}">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const num = (id, f, v, w, step, min) => `<input type="number" data-f="${f}" data-id="${id}" value="${v}" step="${step}" min="${min}" style="width:${w}px;text-align:right">`;
   const mb = (k) => k ? +(k / 1000).toFixed(2) : '';
-  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th>Volume</th><th class="n" title="Compté à partir de la 1re connexion">Délai d'utilisation (h)</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th></tr>` +
+  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th>Volume</th><th class="n" title="Compté à partir de la 1re connexion">Délai d'utilisation (h)</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th><th></th></tr>` +
     d.stock.map((s) => {
       const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
@@ -1901,7 +1901,8 @@ function renderPlans() {
         <td class="n">${num(s.id, 'shared_users', s.shared_users || 1, 54, 1, 1)}</td>
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
         <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
-        <td><label><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''}> ${s.active ? 'oui' : 'non'}</label></td></tr>`;
+        <td><label><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''}> ${s.active ? 'oui' : 'non'}</label></td>
+        <td><button type="button" class="small ghost" data-pdel="${s.id}" title="Supprimer ce forfait" style="color:var(--bad)">🗑</button></td></tr>`;
     }).join('');
 }
 $('aCat').innerHTML = Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
@@ -1917,6 +1918,16 @@ $('addForm').onsubmit = async (e) => {
     loadPage();
   } catch (err) { oops(err); }
 };
+// Supprimer un forfait (bouton 🗑 de la page Forfaits)
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-pdel]'); if (!b) return;
+  const s = (STATS?.stock || []).find((x) => String(x.id) === b.dataset.pdel); if (!s) return;
+  if (!confirm(`Supprimer le forfait « ${s.label} » ?
+
+Il disparaît de la vente et de cette liste. Ses ${s.free + s.waiting} code(s) en stock sont retirés du routeur.
+Les codes déjà vendus et les tickets papier restent valables jusqu'à leur fin. Les ventes passées restent dans l'historique.`)) return;
+  try { await api(`/pricing/${s.id}?zone=${encodeURIComponent(ZID)}`, { method: 'DELETE' }); await loadPage(); } catch (err) { oops(err); }
+});
 document.addEventListener('change', async (e) => {
   const t = e.target;
   try {
