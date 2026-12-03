@@ -149,6 +149,17 @@ const migrated = (async () => {
        ad_id integer primary key references ads(id) on delete cascade, mime text not null, data bytea not null,
        size integer not null, created_at timestamptz not null default now())`,
     'alter table ads add column if not exists video_v integer',
+    // Promos gratuites : un forfait caché à 0 F (promo=true, jamais en vente) ; le client prend son code gratuit sur le portail
+    'alter table pricings drop constraint if exists pricings_price_check',
+    'alter table pricings add column if not exists promo boolean not null default false',
+    'alter table tickets add column if not exists promo_id integer',
+    `create table if not exists promos (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade, title text not null,
+       pricing_id integer not null references pricings(id), starts_at timestamptz, ends_at timestamptz, max_claims integer,
+       repeat text not null default 'once', active boolean not null default true, created_at timestamptz not null default now())`,
+    `create table if not exists promo_claims (
+       id bigserial primary key, promo_id integer not null references promos(id) on delete cascade, mac text not null,
+       day date not null default current_date, code text not null, created_at timestamptz not null default now(), unique (promo_id, mac, day))`,
     // Consommation de données : par heure (gardée 62 jours) et par jour (gardée), par code / compte client.
     // usage_last = derniers compteurs vus pour chaque session (on n'enregistre que la différence)
     `create table if not exists usage_hourly (
@@ -518,6 +529,64 @@ app.get('/api/ad/video/:id', rateLimit({ windowMs: 60_000, max: 300 }), async (r
   res.set('Content-Length', total).end(v.data);
 });
 
+// ---------------------------------------------------------------- PROMOS GRATUITES (portail)
+// « 24 h », « 3 jours » ; + délai pour les utiliser et volume s'il y en a
+const durTxt = (u) => { const m = /^(\d+)([hd])$/.exec(u || ''); if (!m) return u; const n = +m[1];
+  return m[2] === 'h' ? (n % 24 === 0 && n >= 48 ? n / 24 + ' jours' : n + ' h') : n + (n > 1 ? ' jours' : ' jour'); };
+function promoDesc(o) {
+  let d = 'Internet gratuit ' + durTxt(o.uptime);
+  if (o.validity_s && o.validity_s !== durSec(o.uptime)) {
+    const h = o.validity_s / 3600; d += ', à utiliser en ' + (h % 24 === 0 ? (h / 24) + (h > 24 ? ' jours' : ' jour') : String(h).replace('.', ',') + ' h');
+  }
+  if (o.data_mb) d += ' (' + (o.data_mb >= 1024 ? String(+(o.data_mb / 1024).toFixed(1)).replace('.', ',') + ' Go' : o.data_mb + ' Mo') + ')';
+  return d;
+}
+const promoZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 120, keyGenerator: (req) => 'pz:' + String(req.body?.zone || '') });
+// Le client touche 🎁 sur le portail : il reçoit un code gratuit (une fois par téléphone, ou une fois par jour).
+// S'il l'a déjà pris, on lui redonne le même code (il se reconnecte avec).
+app.post('/api/promo/claim', rateLimit({ windowMs: 10 * 60_000, max: 200 }), promoZoneLimit, async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  const b = req.body || {};
+  const mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':');
+  if (!MAC_RE.test(mac)) return res.status(400).json({ error: 'Appareil non reconnu : ouvre cette page depuis le Wi-Fi.' });
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [o] } = await c.query(`select o.*, z.sync_interval_s, z.watch_s, p.validity_s from promos o join zones z on z.id=o.zone_id join pricings p on p.id=o.pricing_id
+       where o.id=$1 and o.zone_id=$2 for update of o`, [parseInt(b.promo, 10) || 0, String(b.zone || '')]);
+    const now = new Date();
+    if (!o || !o.active || (o.starts_at && o.starts_at > now) || (o.ends_at && o.ends_at <= now)) {
+      await c.query('rollback'); return res.status(404).json({ error: 'Cette promo est terminée.' });
+    }
+    const { rows: [old] } = await c.query(`select code from promo_claims where promo_id=$1 and mac=$2 ${o.repeat === 'daily' ? 'and day=current_date' : ''} order by id desc limit 1`, [o.id, mac]);
+    if (old) { await c.query('rollback'); return res.json({ code: old.code, again: true, wait_s: reactS(o) + 8 }); }
+    if (o.max_claims) {
+      const { rows: [{ n }] } = await c.query('select count(*)::int n from promo_claims where promo_id=$1', [o.id]);
+      if (n >= o.max_claims) { await c.query('rollback'); return res.status(410).json({ error: 'Désolé, tous les accès gratuits de cette promo ont été distribués.' }); }
+    }
+    let code = null;
+    for (let i = 0; i < 6 && !code; i++) {
+      const r = await c.query('insert into tickets(zone_id,pricing_id,code,validity_s,promo_id) values($1,$2,$3,$4,$5) on conflict do nothing returning code',
+        [o.zone_id, o.pricing_id, newCode(), o.validity_s, o.id]);
+      if (r.rowCount) code = r.rows[0].code;
+    }
+    if (!code) throw new Error('aucun code libre');
+    await c.query('insert into promo_claims(promo_id, mac, code) values($1,$2,$3)', [o.id, mac, code]);
+    await c.query('commit');
+    wake(o.zone_id);
+    res.json({ code, wait_s: reactS(o) + 8 });
+  } catch (e) { await c.query('rollback').catch(() => {}); console.error('promo', e.message); res.status(400).json({ error: 'Réessaie dans un instant.' }); }
+  finally { c.release(); }
+});
+app.options(/^\/api\/promo\//, (_, res) => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET, POST' }).sendStatus(204));
+// Le code gratuit est-il arrivé sur le routeur ? (le portail attend avant de connecter le client)
+app.get('/api/promo/ready', rateLimit({ windowMs: 60_000, max: 600 }), async (req, res) => {
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+  const { rows: [t] } = await db.query('select status from tickets where zone_id=$1 and code=$2 and promo_id is not null',
+    [String(req.query.zone || ''), String(req.query.code || '').toUpperCase()]).catch(() => ({ rows: [] }));
+  res.json({ ready: !!t && (t.status === 'free' || t.status === 'sold') });
+});
+
 app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), takeoverZoneLimit, async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
@@ -655,7 +724,12 @@ async function withAds(z) {
   const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight, auto_close, coalesce(moment,'before') as moment, audience, video_v from ads
      where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
      order by id limit ${MAX_LIVE_ADS}`, [z.id]).catch(() => ({ rows: [] }));
-  return { ...z, ads: rows };
+  // promos gratuites en cours (bouton 🎁 du portail) ; le portail se met à jour au début et à la fin de chaque promo
+  const { rows: promos } = await db.query(`select o.id, o.title, o.repeat, p.uptime, p.validity_s, p.data_mb from promos o join pricings p on p.id=o.pricing_id
+     where o.zone_id=$1 and o.active and (o.starts_at is null or o.starts_at <= now()) and (o.ends_at is null or o.ends_at > now())
+       and (o.max_claims is null or (select count(*) from promo_claims c where c.promo_id=o.id) < o.max_claims)
+     order by o.id limit 3`, [z.id]).catch(() => ({ rows: [] }));
+  return { ...z, ads: rows, promos: promos.map((o) => ({ id: o.id, t: o.title, d: promoDesc(o), r: o.repeat })) };
 }
 
 // Le routeur récupère ici un script .rsc qui crée les nouveaux tickets.
@@ -970,7 +1044,7 @@ app.get('/api/router/sync', async (req, res) => {
 app.get('/api/router/ack', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   const { rowCount } = await db.query(
-    "update tickets set status='free' where zone_id=$1 and batch_id=$2 and status='pushing'",
+    "update tickets set status = case when promo_id is null then 'free' else 'sold' end, sold_at = case when promo_id is null then sold_at else now() end where zone_id=$1 and batch_id=$2 and status='pushing'",
     [z.id, req.query.batch]).catch(() => ({ rowCount: 0 }));
   // Suspensions appliquées (sauf si le gérant a encore changé d'avis entre-temps : flag_batch remis à null)
   await db.query('update tickets set flag_pending=false, reset_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
@@ -2079,7 +2153,7 @@ app.get('/api/admin/stats', async (req, res) => {
                 count(t.id) filter (where t.status='sold')::int as sold,
                 count(t.id) filter (where t.channel='paper')::int as paper
            from pricings p left join tickets t on t.pricing_id=p.id
-          where p.zone_id=$1 group by p.id order by p.sort, p.price`),
+          where p.zone_id=$1 and not p.promo group by p.id order by p.sort, p.price`),
       q(`select p.id, p.created_at, p.completed_at, p.phone, p.amount, p.pricing_label as label,
                 p.method, p.status, t.code, r.name as reseller, a.login as account
            from payments p left join tickets t on t.id=p.ticket_id
@@ -2389,7 +2463,7 @@ app.get('/api/admin/bandwidth', async (req, res) => {
     const { rows: [z] } = await db.query('select * from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] }));
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const [{ rows: pricings }, { rows: limits }, { rows: [st] }] = await Promise.all([
-      db.query('select id, label, active, rate_up_k, rate_down_k, shared_users, data_mb from pricings where zone_id=$1 order by sort, price', [z.id]),
+      db.query('select id, label, active, rate_up_k, rate_down_k, shared_users, data_mb from pricings where zone_id=$1 and not promo order by sort, price', [z.id]),
       db.query(`select l.id, l.login, l.down_k, l.up_k, l.note, l.expires_at, l.created_at, coalesce(p.label, a.name) as label
                   from bw_limits l left join tickets t on t.zone_id=l.zone_id and t.code=l.login left join pricings p on p.id=t.pricing_id
                   left join accounts a on a.zone_id=l.zone_id and a.login=l.login
@@ -2526,6 +2600,81 @@ app.delete('/api/admin/ads/:id/video', async (req, res) => {
   await db.query('delete from ad_videos where ad_id=$1', [req.params.id]).catch(() => {});
   videoCache.delete(Number(req.params.id));
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- PROMOS GRATUITES (gérant)
+app.get('/api/admin/promos', async (req, res) => {
+  const { rows } = await db.query(`select o.id, o.title, o.starts_at, o.ends_at, o.max_claims, o.repeat, o.active, o.created_at,
+       p.uptime, p.validity_s, p.data_mb, p.rate_down_k, p.rate_up_k,
+       (select count(*) from promo_claims c where c.promo_id=o.id)::int as claims,
+       (select count(*) from promo_claims c where c.promo_id=o.id and c.day=current_date)::int as claims_today,
+       (select count(*) from tickets t where t.promo_id=o.id and t.first_used_at is not null)::int as used,
+       (o.active and (o.starts_at is null or o.starts_at <= now()) and (o.ends_at is null or o.ends_at > now())) as live
+     from promos o join pricings p on p.id=o.pricing_id where o.zone_id=$1 order by o.active desc, o.id desc`, [req.query.zone]).catch(() => ({ rows: [] }));
+  res.json(rows.map((o) => ({ ...o, desc: promoDesc(o), full: !!o.max_claims && o.claims >= o.max_claims })));
+});
+function promoFields(b, creating) {
+  const o = {};
+  if (creating || b.title !== undefined) {
+    o.title = String(b.title || '').trim().slice(0, 40);
+    if (o.title.length < 2 || /[$<>"]/.test(o.title)) throw new Error('Nom de la promo : 2 à 40 caractères');
+  }
+  for (const k of ['starts_at', 'ends_at']) if (b[k] !== undefined) {
+    if (!b[k]) o[k] = null; else { const d = new Date(b[k]); if (isNaN(d)) throw new Error('Date invalide'); o[k] = d; }
+  }
+  if (b.max_claims !== undefined) {
+    if (b.max_claims === null || b.max_claims === '') o.max_claims = null;
+    else { const n = Number(b.max_claims); if (!Number.isInteger(n) || n < 1 || n > 100000) throw new Error('Nombre de bénéficiaires : 1 à 100 000 (vide = sans limite)'); o.max_claims = n; }
+  }
+  if (creating || b.repeat !== undefined) { const r = b.repeat || 'once'; if (!['once', 'daily'].includes(r)) throw new Error('Fréquence inconnue'); o.repeat = r; }
+  if (b.active !== undefined) o.active = !!b.active;
+  if (o.starts_at && o.ends_at && o.ends_at <= o.starts_at) throw new Error('La fin doit être après le début');
+  return o;
+}
+// Nouvelle promo : crée son forfait caché (0 F, jamais en vente) qui porte la durée, le délai, le débit et le volume
+app.post('/api/admin/promos', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const f = promoFields(b, true);
+    const n = Number(b.duration), unit = b.unit;
+    if (!Number.isInteger(n) || n < 1 || n > 365 || !['h', 'd'].includes(unit)) throw new Error('Durée : 1 à 365 heures ou jours');
+    const uptime = n + unit;
+    const validity = b.validity_h === undefined || b.validity_h === null || b.validity_h === '' ? durSec(uptime) : validityS(b.validity_h);
+    if (validity < durSec(uptime)) throw new Error('Le délai pour l\'utiliser doit être au moins égal à sa durée');
+    const down = Math.round(Number(b.rate_down_m || 2) * 1000), up = b.rate_up_m ? Math.round(Number(b.rate_up_m) * 1000) : down;
+    if (!(down >= 64 && down <= 1000000 && up >= 64 && up <= 1000000)) throw new Error('Débit : 0,064 à 1000 Mbit/s');
+    let data = null;
+    if (b.data_mb !== undefined && b.data_mb !== null && b.data_mb !== '') {
+      data = Number(b.data_mb); if (!Number.isInteger(data) || data < 50 || data > 1000000) throw new Error('Volume : 50 Mo à 1 000 Go');
+    }
+    const c = await db.connect();
+    try {
+      await c.query('begin');
+      const { rows: [p] } = await c.query(`insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb,active,promo)
+         values($1,'tmp',$2,0,$3,999,'smartphone',$4,$5,1,$6,$7,false,true) returning id`, [z.id, ('🎁 ' + f.title).slice(0, 30), uptime, up, down, validity, data]);
+      await c.query("update pricings set profile='F' || id where id=$1", [p.id]);
+      const keys = Object.keys(f), ph = keys.map((_, i) => '$' + (i + 3)).join(',');
+      const { rows: [o] } = await c.query('insert into promos(zone_id,pricing_id,' + keys.join(',') + ') values($1,$2,' + ph + ') returning id', [z.id, p.id, ...keys.map((k) => f[k])]);
+      await c.query('commit');
+      res.json({ id: o.id });
+    } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/admin/promos/:id', async (req, res) => {
+  try {
+    const f = promoFields(req.body || {}, false), keys = Object.keys(f);
+    if (!keys.length) return res.json({ ok: true });
+    const sets = keys.map((k, i) => k + '=$' + (i + 3)).join(',');
+    const { rowCount } = await db.query('update promos set ' + sets + ' where id=$1 and zone_id=$2', [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);
+    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Promo inconnue' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Supprimer une promo : les codes déjà donnés restent valables jusqu'à leur fin
+app.delete('/api/admin/promos/:id', async (req, res) => {
+  const { rowCount } = await db.query('delete from promos where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Promo inconnue' });
 });
 
 // ---------------------------------------------------------------- ÉDITEUR DU PORTAIL

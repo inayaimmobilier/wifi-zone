@@ -81,6 +81,7 @@ function portalPage(site, zone) {
     tagline: p.tagline || '', notice: p.notice || '', best: p.best || '', logo: p.logo || '',
     trial: [5, 10, 15, 30].includes(zone.trial_min) ? zone.trial_min : 0,   // essai gratuit (minutes)
     ads: adsOf(zone, site).filter((a) => a.m !== 'after'),
+    promos: zone.promos || [],   // promos gratuites en cours (bouton 🎁)
   };
   // JSON sûr dans une balise <script> et sans « $( » (syntaxe réservée du hotspot MikroTik)
   const json = JSON.stringify(cfg).replace(/</g, '\\u003c').replace(/\$/g, '\\u0024');

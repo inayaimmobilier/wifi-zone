@@ -82,6 +82,12 @@
   .trial { margin-top:14px; padding-top:14px; border-top:1px dashed var(--line); text-align:center; }
   .btn-trial { background:var(--accent); color:var(--accent-ink, #2A1A00); text-decoration:none; display:flex; justify-content:center; }
   .trial-note { font-size:12.5px; opacity:.75; margin:8px 0 0; line-height:1.4; }
+  .promo { background:var(--accent); color:var(--accent-ink, #2A1A00); border-radius:16px; padding:14px; margin-bottom:14px; text-align:center; }
+  .promo + .promo { margin-top:-4px; }
+  .promo b { display:block; font-size:17px; line-height:1.25; }
+  .promo p { margin:4px 0 10px; font-size:13.5px; line-height:1.35; }
+  .promo .btn { background:var(--brand); color:#fff; }
+  .promo .pm { font-size:13px; margin-top:8px; font-weight:700; }
   .err-raw { font-size:11px; font-weight:400; opacity:.55; margin-top:10px; word-break:break-word; }
 
   .offers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -185,6 +191,7 @@
     <!-- SE CONNECTER -->
     <section id="p-code" class="pane on">
       $(if error)<div class="err" id="err" data-raw="$(error)"><div class="err-head"><span class="ico">⚠️</span><span id="errtxt">$(error)</span></div></div>$(endif)
+      <div id="promos"></div>
       <p class="hint">Tape le code reçu après ton paiement ou sur ton ticket papier.</p>
       <form name="login" action="$(link-login-only)" method="post" onsubmit="return seConnecter()">
         <input type="hidden" name="dst" value="$(link-orig)">
@@ -565,6 +572,51 @@ function adFull(a, done) {
     adFull(adPick(trialAds), function () { location.href = href; });
   });
 })();
+
+/* Promos gratuites (Tableau de bord > Promos) : le client touche le bouton, reçoit un code gratuit
+   (une fois par téléphone ou par jour), on attend qu'il arrive sur le routeur puis on le connecte tout seul */
+(function () {
+  var list = CFG.promos || [];
+  if (!list.length || !SITE || !ZONE || byId('err')) return;
+  var box = byId('promos');
+  list.forEach(function (p) {
+    var d = document.createElement('div'); d.className = 'promo';
+    d.innerHTML = '<b></b><p></p><button type="button" class="btn">🎁 J’en profite</button><div class="pm" hidden></div>';
+    d.querySelector('b').textContent = '🎉 ' + p.t;
+    d.querySelector('p').textContent = p.d + (p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone');
+    var btn = d.querySelector('button'), msg = d.querySelector('.pm');
+    btn.onclick = function () {
+      var ads = ADS.filter(function (a) { return a.a === 'trial'; });   // pub prévue pour les accès gratuits
+      if (ads.length) adFull(adPick(ads), function () { promoClaim(p, btn, msg); }); else promoClaim(p, btn, msg);
+    };
+    box.appendChild(d);
+  });
+})();
+function promoClaim(p, btn, msg) {
+  var say = function (t) { msg.hidden = false; msg.textContent = t; };
+  btn.disabled = true; say('Un instant…');
+  var mac = MAC; try { mac = decodeURIComponent(MAC); } catch (e) {}
+  var x = new XMLHttpRequest();
+  x.open('POST', SITE + '/api/promo/claim'); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 15000;
+  x.onload = function () {
+    var d = {}; try { d = JSON.parse(x.responseText); } catch (er) {}
+    if (x.status !== 200 || !d.code) { btn.disabled = false; say('⚠️ ' + (d.error || 'Réessaie dans un instant.')); return; }
+    try { localStorage.setItem('dernier_code', d.code); } catch (er) {}
+    var left = Math.max(60, (d.wait_s || 40) * 3), go = function () { codeEl.value = d.code; say('Connexion…'); if (seConnecter()) document.login.submit(); };
+    function poll() {
+      say((d.again ? 'Tu as déjà ton accès gratuit (code ' : '⏳ Activation de ton accès gratuit (code ') + d.code + ')… connexion automatique');
+      var y = new XMLHttpRequest();
+      y.open('GET', SITE + '/api/promo/ready?zone=' + ZONE + '&code=' + d.code + '&r=' + Math.random()); y.timeout = 8000;
+      y.onload = function () { var r = {}; try { r = JSON.parse(y.responseText); } catch (er) {} if (r.ready) go(); else next(); };
+      y.onerror = y.ontimeout = next;
+      y.send();
+    }
+    function next() { left -= 3; if (left <= 0) go(); else setTimeout(poll, 3000); }
+    poll();
+  };
+  x.onerror = x.ontimeout = function () { btn.disabled = false; say('⚠️ Réseau occupé, réessaie dans un instant.'); };
+  x.send(JSON.stringify({ zone: ZONE, promo: p.id, mac: mac }));
+}
 
 if (CFG.trial > 0) {   // essai gratuit activé pour cette zone
   byId('trial-txt').textContent = 'Essai gratuit ' + CFG.trial + ' min';

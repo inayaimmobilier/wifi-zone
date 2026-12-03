@@ -467,6 +467,7 @@
           ${it('plans', 'tag', 'Forfaits & prix', 'Prix, mise en vente')}
           ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}
           ${it('ads', 'tag', 'Publicités', 'Portail : bannières, plein écran, statistiques')}
+          ${it('promos', 'ticket', 'Promos gratuites', 'Accès offerts : 24 h, 3 jours… sur le portail')}
           ${it('qrwifi', 'wifi', 'QR code Wi-Fi à imprimer', 'Le client scanne : connecté au Wi-Fi, portail ouvert')}</div>
         <div class="sec-title">Réseau</div><div class="list">
           ${it('usage', 'chart', 'Consommation de données', 'Par heure, jour, mois · classement des clients')}
@@ -818,6 +819,66 @@
           toast(a ? 'Enregistré ✓' : 'Publicité publiée ✓');
         } catch (x) { oops(x); }
         close(); VIEWS.ads(v);
+      };
+    });
+  }
+
+  // ---------- promos gratuites (gérant) : bouton « 🎁 J'en profite » sur le portail
+  VIEWS.promos = async (v) => {
+    setTitle('Promos gratuites', zoneObj().name);
+    const list = await api(`/promos?${zq()}`);
+    const st = (o) => o.full ? '<span class="badge b-mu">tout distribué</span>' : o.live ? '<span class="badge b-ok">en cours</span>' : o.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">arrêtée</span>';
+    v.innerHTML = `${back()}<button class="btn" id="np" style="margin-bottom:12px">${I('plus')} Nouvelle promo</button>
+      <div class="list">${list.length ? list.map((o, i) => `<div class="item" data-i="${i}">
+        <div class="tx"><b>🎁 ${esc(o.title)} ${st(o)}</b><span>${esc(o.desc.replace(/^Internet gratuit /, ''))} · ${o.repeat === 'daily' ? '1 fois / jour' : '1 fois / téléphone'}</span></div>
+        <div class="rt"><b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span class="note">codes donnés</span></div></div>`).join('') : emptyBox('ticket', 'Aucune promo.')}</div>
+      <p class="note">Pendant la promo, le portail affiche « 🎁 J'en profite » : le client reçoit un code gratuit et il est connecté tout seul.
+        Une pub « Clients de l'essai gratuit » s'affiche juste avant, s'il y en a une.</p>`;
+    bindBack(v);
+    $('#np', v).onclick = () => promoSheet(null, v);
+    $('.list', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const o = list[+it.dataset.i];
+      sheet(`<h2>🎁 ${esc(o.title)}</h2><div class="sub">${esc(o.desc)}</div>
+        <div class="kv"><span>État</span><b>${st(o)}</b><span>Combien de fois</span><b>${o.repeat === 'daily' ? 'une fois par jour et par téléphone' : 'une fois par téléphone'}</b>
+          <span>Débit</span><b>${o.rate_down_k / 1000} Mbit/s</b>
+          <span>Période</span><b>${o.starts_at ? dt(o.starts_at) : 'maintenant'} → ${o.ends_at ? dt(o.ends_at) : 'sans fin'}</b>
+          <span>Codes donnés</span><b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span>Aujourd'hui</span><b>${N(o.claims_today)}</b>
+          <span>Déjà utilisés</span><b>${N(o.used)}</b></div>
+        <div class="stack"><button class="btn soft" data-e>✏️ Modifier</button><button class="btn ${o.active ? 'ghost' : ''}" data-t>${o.active ? '⏸ Arrêter la promo' : '▶ Relancer'}</button>
+          <button class="btn danger" data-d>🗑 Supprimer</button></div>`, (el, close) => {
+        $('[data-e]', el).onclick = () => { close(); promoSheet(o, v); };
+        $('[data-t]', el).onclick = async () => { try { await api('/promos/' + o.id, { method: 'PATCH', body: { zone: S.zone, active: !o.active } }); close(); toast('Enregistré ✓'); VIEWS.promos(v); } catch (x) { oops(x); } };
+        $('[data-d]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer cette promo ?', 'Les codes déjà donnés restent valables jusqu\u2019à leur fin.', 'Supprimer', true)) return;
+          try { await api(`/promos/${o.id}?${zq()}`, { method: 'DELETE' }); toast('Supprimée ✓'); VIEWS.promos(v); } catch (x) { oops(x); } };
+      });
+    };
+  };
+  function promoSheet(o, v) {
+    const loc = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    const m = /^(\d+)([hd])$/.exec(o?.uptime || '') || [];
+    const fixed = o ? 'disabled' : '';
+    sheet(`<h2>${o ? 'Modifier la promo' : 'Nouvelle promo gratuite'}</h2>
+      <label class="f">Nom affiché aux clients</label><input class="in" id="pt" maxlength="40" value="${esc(o?.title || '')}" placeholder="Ex : Fête de l'indépendance">
+      <label class="f">Durée d'internet offerte</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" value="${m[1] || 24}" ${fixed} style="flex:1">
+        <select class="in" id="pu" ${fixed} style="flex:1"><option value="h" ${m[2] !== 'd' ? 'selected' : ''}>heures</option><option value="d" ${m[2] === 'd' ? 'selected' : ''}>jours</option></select></div>
+      <label class="f">À utiliser en (heures, facultatif)</label><input class="in" id="pv" type="number" inputmode="decimal" value="${o ? o.validity_s / 3600 : ''}" placeholder="vide = même durée" ${fixed}>
+      <label class="f">Débit par client (Mbit/s)</label><input class="in" id="pr" type="number" inputmode="decimal" value="${o ? o.rate_down_k / 1000 : 2}" ${fixed}>
+      <label class="f">Volume max (Mo, facultatif)</label><input class="in" id="pm" type="number" inputmode="numeric" value="${o?.data_mb || ''}" placeholder="vide = illimité" ${fixed}>
+      ${o ? '<p class="note">La durée, le délai, le débit et le volume ne changent plus après la création : pour les changer, crée une autre promo.</p>' : ''}
+      <label class="f">Combien de fois</label><select class="in" id="pp"><option value="once">Une seule fois par téléphone</option><option value="daily" ${o?.repeat === 'daily' ? 'selected' : ''}>Une fois par jour et par téléphone</option></select>
+      <label class="f">Nombre max de bénéficiaires (facultatif)</label><input class="in" id="px" type="number" inputmode="numeric" value="${o?.max_claims || ''}" placeholder="vide = sans limite">
+      <label class="f">Début (facultatif)</label><input class="in" id="p1" type="datetime-local" value="${loc(o?.starts_at)}">
+      <label class="f">Fin (facultatif)</label><input class="in" id="p2" type="datetime-local" value="${loc(o?.ends_at)}">
+      <div class="stack"><button class="btn" id="pg">${o ? 'Enregistrer' : '🎁 Lancer la promo'}</button></div>`, (el, close) => {
+      $('#pg', el).onclick = async () => {
+        const body = { zone: S.zone, zoneId: S.zone, title: $('#pt', el).value, repeat: $('#pp', el).value, max_claims: $('#px', el).value,
+          starts_at: $('#p1', el).value ? new Date($('#p1', el).value).toISOString() : null, ends_at: $('#p2', el).value ? new Date($('#p2', el).value).toISOString() : null };
+        if (!o) Object.assign(body, { duration: parseInt($('#pd', el).value, 10), unit: $('#pu', el).value, validity_h: $('#pv', el).value.replace(',', '.'),
+          rate_down_m: $('#pr', el).value.replace(',', '.'), data_mb: $('#pm', el).value });
+        $('#pg', el).disabled = true;
+        try { o ? await api('/promos/' + o.id, { method: 'PATCH', body }) : await api('/promos', { body }); close(); toast(o ? 'Enregistré ✓' : 'Promo lancée ✓'); VIEWS.promos(v); }
+        catch (x) { oops(x); $('#pg', el).disabled = false; }
       };
     });
   }

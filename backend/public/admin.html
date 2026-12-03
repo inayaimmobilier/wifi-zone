@@ -443,6 +443,33 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           « Limiter » lui donne un débit plus bas (il est coupé une seconde puis se reconnecte tout seul).</p></div>
     </section>
 
+    <!-- ===================== PROMOS GRATUITES ===================== -->
+    <section class="page" id="p-promos">
+      <div class="pagehead"><h2>Promos gratuites</h2></div>
+      <div class="card"><h3>🎁 Promos en cours et passées</h3>
+        <p class="note" style="margin-top:0">Pendant la période choisie, le portail affiche un bouton <b>« 🎁 J'en profite »</b> : le client reçoit un code gratuit
+          (une fois par téléphone, ou une fois par jour) et il est connecté tout seul. Une pub « Clients de l'essai gratuit » s'affiche juste avant, s'il y en a une.
+          Le bouton disparaît à la fin de la promo ou quand tous les accès sont distribués. Les codes déjà donnés restent valables jusqu'à leur fin.</p>
+        <div class="scroll"><table id="prTbl"></table></div></div>
+      <div class="card"><h3 id="prFormT">＋ Nouvelle promo</h3>
+        <form id="prForm" class="form">
+          <label>Nom affiché aux clients<input id="prTitle" maxlength="40" required placeholder="Ex : Fête de l'indépendance"></label>
+          <label>Durée d'internet offerte<span style="display:flex;gap:6px"><input id="prDur" type="number" min="1" max="365" step="1" value="24" style="width:90px">
+            <select id="prUnit"><option value="h">heures</option><option value="d">jours</option></select></span></label>
+          <label>À utiliser en (heures, facultatif)<input id="prVal" type="number" min="0.25" step="any" placeholder="vide = même durée"></label>
+          <label>Débit par client (Mbit/s)<input id="prRate" type="number" min="0.064" step="any" value="2"></label>
+          <label>Volume max (Mo, facultatif)<input id="prData" type="number" min="50" step="1" placeholder="vide = illimité"></label>
+          <label>Combien de fois<select id="prRep"><option value="once">Une seule fois par téléphone</option><option value="daily">Une fois par jour et par téléphone</option></select></label>
+          <label>Nombre max de bénéficiaires (facultatif)<input id="prMax" type="number" min="1" step="1" placeholder="vide = sans limite"></label>
+          <label>Début (facultatif)<input id="prFrom" type="datetime-local"></label>
+          <label>Fin (facultatif)<input id="prTo" type="datetime-local"></label>
+          <p class="note" id="prFixed" hidden style="flex-basis:100%">La durée, le délai, le débit et le volume ne se modifient plus après la création (les codes déjà donnés les portent) : pour les changer, crée une autre promo.</p>
+          <div class="formact"><button id="prSave">Lancer la promo</button><button type="button" class="ghost" id="prCancel" hidden>Annuler</button></div>
+        </form>
+        <p class="note">Exemples : <b>24 heures</b> offertes pour une fête ; <b>3 jours</b> d'internet à utiliser en 3 jours (durée 3 jours) ;
+          <b>1 heure par jour</b> pendant une semaine (durée 1 heure, « une fois par jour », fin dans 7 jours).</p></div>
+    </section>
+
     <!-- ===================== BANDE PASSANTE ===================== -->
     <section class="page" id="p-bandwidth">
       <div class="pagehead"><h2>Bande passante</h2></div>
@@ -666,7 +693,7 @@ const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'�
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 const PAGES = [
   ['home','🏠','Vue d\'ensemble'], ['live','📡','En direct'], ['codes','🎟️','Codes & tickets'], ['accounts','👤','Comptes clients'], ['resellers','🤝','Revendeurs'], ['sales','💰','Ventes'],
-  ['plans','📦','Forfaits'], ['devices','🔓','Accès libres'], ['network','🛰️','Équipements'], ['usage','📊','Consommation'], ['bandwidth','🎚️','Bande passante'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
+  ['plans','📦','Forfaits'], ['promos','🎁','Promos gratuites'], ['devices','🔓','Accès libres'], ['network','🛰️','Équipements'], ['usage','📊','Consommation'], ['bandwidth','🎚️','Bande passante'], ['portal','🎨','Portail'], ['alerts','🔔','Alertes'], ['settings','⚙️','Réglages & routeur'], ['-'], ['zones','🌍','Toutes les zones'],
 ];
 const $ = (id) => document.getElementById(id);
 const F = (n) => (n || 0).toLocaleString('fr-FR') + ' F';
@@ -804,6 +831,7 @@ async function loadPage(auto) {
     if (PAGE === 'network') await loadNetwork(auto);
     if (PAGE === 'devices') await loadDevices();
     if (PAGE === 'usage') await loadUsage();
+    if (PAGE === 'promos' && (!auto || !document.activeElement?.closest('#prForm'))) await loadPromos();
     if (PAGE === 'bandwidth' && (!auto || !document.activeElement?.closest('#p-bandwidth form, #bwPlans'))) await loadBandwidth();
     if (PAGE === 'accounts') { fillPlanSelects(); if (!auto || document.activeElement !== $('kq')) await loadAccounts(); }
     if (PAGE === 'plans') renderPlans();
@@ -934,6 +962,58 @@ $('usTbl').onclick = (e) => {
 // ---------------------------------------------------------------- bande passante
 const mbit = (k) => (k ? (k / 1000).toLocaleString('fr-FR') + ' Mbit/s' : '—');
 let BW = null;
+// ---------- Promos gratuites
+let PROMOS = [], PR_EDIT = null;
+async function loadPromos() {
+  const zid = ZID, list = await api('/promos?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  PROMOS = list;
+  $('prTbl').innerHTML = list.length ? `<tr><th>Promo</th><th>Offert</th><th>Période</th><th class="n">Codes donnés</th><th class="n">Aujourd'hui</th><th class="n">Utilisés</th><th>État</th><th></th></tr>` +
+    list.map((o) => `<tr><td><b>${esc(o.title)}</b><div class="muted" style="font-size:12px">${o.repeat === 'daily' ? 'une fois par jour' : 'une fois par téléphone'} · ${o.rate_down_k / 1000} Mbit/s</div></td>
+      <td>${esc(o.desc.replace(/^Internet gratuit /, ''))}</td>
+      <td class="muted" style="font-size:12px">${o.starts_at ? 'du ' + dt(o.starts_at) : 'dès maintenant'}<br>${o.ends_at ? 'au ' + dt(o.ends_at) : 'sans fin'}</td>
+      <td class="n">${o.claims}${o.max_claims ? ' / ' + o.max_claims : ''}</td><td class="n">${o.claims_today}</td><td class="n">${o.used}</td>
+      <td>${o.full ? '<span class="chip grey">tout distribué</span>' : o.live ? '<span class="chip ok">● en cours</span>' : o.active ? '<span class="chip grey">programmée / terminée</span>' : '<span class="chip grey">arrêtée</span>'}</td>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-prtog="${o.id}">${o.active ? '⏸ Arrêter' : '▶ Relancer'}</button>
+        <button class="small ghost" type="button" data-predit="${o.id}">✏️</button><button class="small ghost" type="button" data-prdel="${o.id}" style="color:var(--bad)">🗑</button></td></tr>`).join('')
+    : '<tr><td class="empty">Aucune promo pour l\'instant.</td></tr>';
+}
+function prReset() {
+  PR_EDIT = null; $('prForm').reset(); $('prFormT').textContent = '＋ Nouvelle promo'; $('prSave').textContent = 'Lancer la promo'; $('prCancel').hidden = true; $('prFixed').hidden = true;
+  ['prDur', 'prUnit', 'prVal', 'prRate', 'prData'].forEach((id) => { $(id).disabled = false; });
+}
+$('prCancel').onclick = prReset;
+$('prForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { zone: ZID, zoneId: ZID, title: $('prTitle').value, repeat: $('prRep').value, max_claims: $('prMax').value,
+    starts_at: $('prFrom').value ? new Date($('prFrom').value).toISOString() : null, ends_at: $('prTo').value ? new Date($('prTo').value).toISOString() : null };
+  if (!PR_EDIT) Object.assign(body, { duration: parseInt($('prDur').value, 10), unit: $('prUnit').value, validity_h: $('prVal').value, rate_down_m: $('prRate').value, data_mb: $('prData').value });
+  try {
+    if (PR_EDIT) await api('/promos/' + PR_EDIT, { method: 'PATCH', body: JSON.stringify(body) });
+    else await api('/promos', { method: 'POST', body: JSON.stringify(body) });
+    prReset(); await loadPromos();
+  } catch (err) { oops(err); }
+};
+$('prTbl').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.prtog || b.dataset.predit || b.dataset.prdel; if (!id) return;
+  const o = PROMOS.find((x) => String(x.id) === id); if (!o) return;
+  try {
+    if (b.dataset.prtog) await api('/promos/' + id, { method: 'PATCH', body: JSON.stringify({ zone: ZID, active: !o.active }) });
+    else if (b.dataset.prdel) { if (!confirm(`Supprimer la promo « ${o.title} » ? Les codes déjà donnés restent valables jusqu'à leur fin.`)) return; await api(`/promos/${id}?zone=${encodeURIComponent(ZID)}`, { method: 'DELETE' }); }
+    else {
+      PR_EDIT = o.id;
+      $('prTitle').value = o.title; $('prRep').value = o.repeat; $('prMax').value = o.max_claims || ''; $('prFrom').value = toLocal(o.starts_at); $('prTo').value = toLocal(o.ends_at);
+      const m = /^(\d+)([hd])$/.exec(o.uptime) || []; $('prDur').value = m[1] || ''; $('prUnit').value = m[2] || 'h';
+      $('prVal').value = o.validity_s / 3600; $('prRate').value = o.rate_down_k / 1000; $('prData').value = o.data_mb || '';
+      ['prDur', 'prUnit', 'prVal', 'prRate', 'prData'].forEach((x) => { $(x).disabled = true; });
+      $('prFixed').hidden = false; $('prFormT').textContent = '✏️ Modifier « ' + o.title + ' »'; $('prSave').textContent = 'Enregistrer'; $('prCancel').hidden = false;
+      $('prForm').scrollIntoView({ behavior: 'smooth' }); return;
+    }
+    await loadPromos();
+  } catch (err) { oops(err); }
+});
+
 async function loadBandwidth() {
   const zid = ZID;
   const d = await api('/bandwidth?zone=' + encodeURIComponent(zid));
