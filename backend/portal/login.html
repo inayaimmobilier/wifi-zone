@@ -267,6 +267,17 @@
     <button type="button" onclick="byId('wa-help').hidden=true" style="padding:11px 14px;border:1px solid #ddd;border-radius:10px;background:#fff;font-weight:700">Fermer</button>
   </div>
 </div>
+<!-- Fenêtre « Se connecter au Wi-Fi » d'Android : elle ne peut pas ouvrir WhatsApp toute seule, le téléphone demande d'abord.
+     On explique quoi toucher (une seule fois par téléphone). -->
+<div id="wa-tip" hidden style="position:fixed;left:12px;right:12px;bottom:92px;z-index:31;background:#fff;color:#1d2421;border-radius:16px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45">
+  <b>📲 Pour ouvrir WhatsApp depuis cette fenêtre Wi-Fi</b><br>
+  Ton téléphone va afficher « Le réseau que vous essayez de rejoindre nécessite l'ouverture d'une autre application ».
+  Touche alors <b style="color:#1a73e8">CONTINUER QUAND MÊME DANS LE NAVIGATEUR</b> : WhatsApp s'ouvre avec ton message.
+  <div style="display:flex;gap:8px;margin-top:12px">
+    <button type="button" id="wa-tip-go" style="flex:1;padding:11px;border:0;border-radius:10px;background:#25D366;color:#fff;font-weight:800">💬 J'ai compris, ouvrir WhatsApp</button>
+    <button type="button" onclick="byId('wa-tip').hidden=true" style="padding:11px 14px;border:1px solid #ddd;border-radius:10px;background:#fff;font-weight:700">Fermer</button>
+  </div>
+</div>
 <nav class="dock" id="dock" hidden>
   <a class="call" id="dock-call" href="#">📞 Appeler</a>
   <a class="wa" id="dock-wa" href="#">💬 WhatsApp</a>
@@ -454,8 +465,21 @@ var WA_NUM = '';
 function waText() {
   return 'Bonjour, je veux acheter un code Wi-Fi' + (CFG.name ? ' (' + CFG.name + (CFG.locality ? ', ' + CFG.locality : '') + ')' : '') + '. Merci !';
 }
+// Dans la fenêtre Wi-Fi d'Android (WebView : « ; wv) » dans l'identité du navigateur), WhatsApp ne s'ouvre qu'après
+// « Continuer quand même dans le navigateur » : on le dit au client la 1re fois, puis on y va directement
+var WIFI_WINDOW = /android/i.test(navigator.userAgent || '') && /; wv\)/.test(navigator.userAgent || '');
+function waTip(go) {
+  var seen = null; try { seen = localStorage.getItem('wa_tip'); } catch (er) {}
+  if (!WIFI_WINDOW || seen) return go();
+  byId('wa-tip-go').onclick = function () { try { localStorage.setItem('wa_tip', '1'); } catch (er) {} byId('wa-tip').hidden = true; go(); };
+  byId('wa-help').hidden = true; byId('wa-tip').hidden = false;
+}
 function openWhatsApp(e) {
   if (e) e.preventDefault();
+  waTip(goWhatsApp);
+  return false;
+}
+function goWhatsApp() {
   var text = encodeURIComponent(waText()), web = 'https://wa.me/' + WA_NUM + '?text=' + text;
   var ua = navigator.userAgent || '';
   var app = /android/i.test(ua)
@@ -489,27 +513,53 @@ function adPing(ad, k) { try { if (SITE) new Image().src = SITE + '/api/ad/ev?id
 function adGo(ad) {
   adPing(ad, 'c');
   if (ad.lk === 'tel') location.href = 'tel:+' + ad.l;
-  else if (ad.lk === 'whatsapp') location.href = 'https://wa.me/' + ad.l;
+  else if (ad.lk === 'whatsapp') waTip(function () { location.href = 'https://wa.me/' + ad.l; });
   else if (ad.lk === 'url') window.open(ad.l, '_blank');
 }
 var CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir plus' };
-// Image de la pub, ou sa vidéo (muette au départ, bouton 🔇/🔊) avec l'image en aperçu ; si la vidéo ne se lit pas, l'image reste
+// Image de la pub, ou sa vidéo (avec le son, bouton 🔊/🔇) avec l'image en aperçu ; si la vidéo ne se lit pas, l'image reste
 function adMedia(a, loop, onEnd, onFail) {
   var w = document.createElement('div'); w.className = 'media';
   var im = document.createElement('img'); im.alt = a.t || ''; im.src = a.img;
   if (!a.vid || !document.createElement('video').canPlayType) { w.appendChild(im); return w; }
   var v = document.createElement('video');
-  v.muted = true; v.defaultMuted = true; v.autoplay = true; v.loop = !!loop; v.preload = 'auto';
-  v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+  v.loop = !!loop; v.preload = 'auto';
+  v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
   v.poster = a.img; v.src = a.vid;
-  var snd = document.createElement('button'); snd.type = 'button'; snd.className = 'ad-snd'; snd.textContent = '🔇';
-  snd.onclick = function (e) { e.stopPropagation(); v.muted = !v.muted; snd.textContent = v.muted ? '🔇' : '🔊'; if (v.paused) v.play().catch(function () {}); };
+  var snd = document.createElement('button'); snd.type = 'button'; snd.className = 'ad-snd';
   v.onerror = function () { if (v.parentNode) { w.replaceChild(im, v); if (snd.parentNode) snd.remove(); } if (onFail) onFail(); };
   if (onEnd) v.onended = onEnd;
   w.appendChild(v); w.appendChild(snd);
-  var p = v.play(); if (p && p.catch) p.catch(function () {});
+  adSound(v, snd);
   return w;
 }
+// Son activé d'office ; si le téléphone l'interdit avant un toucher, la vidéo démarre muette et le son revient au 1er toucher
+function adSound(v, snd) {
+  // une seule vidéo avec le son à la fois
+  var set = function (on) {
+    v.muted = !on; snd.textContent = on ? '🔊' : '🔇';
+    if (on) [].forEach.call(document.querySelectorAll('video'), function (o) {
+      if (o !== v && !o.muted) { o.muted = true; var b = o.parentNode && o.parentNode.querySelector('[data-snd]'); if (b) b.textContent = '🔇'; }
+    });
+  };
+  snd.setAttribute('data-snd', '');
+  snd.onclick = function (e) { e.stopPropagation(); set(v.muted); if (v.paused) v.play().catch(function () {}); };
+  set(true);
+  var p = v.play();
+  if (p && p.catch) p.catch(function () {
+    // le téléphone refuse le son tant que le client n'a pas touché l'écran : on démarre muet, le son revient au 1er toucher
+    set(false); v.play().catch(function () {});
+    var evs = ['touchend', 'click', 'keydown'];
+    var done = function () { evs.forEach(function (n) { document.removeEventListener(n, arm, true); }); };
+    var arm = function (e) {
+      done();
+      if (e.target === snd || !document.body.contains(v)) return;
+      set(true); if (v.paused) v.play().catch(function () {});
+    };
+    evs.forEach(function (n) { document.addEventListener(n, arm, true); });
+  });
+}
+
 // tire une pub au hasard selon sa priorité
 function adPick(list) {
   var tot = list.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * tot;

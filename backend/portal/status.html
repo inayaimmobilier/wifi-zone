@@ -57,20 +57,45 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
   var go = function (a) { if (a.lk === 'none') return; ping(a, 'c'); location.href = a.lk === 'tel' ? 'tel:+' + a.l : a.lk === 'whatsapp' ? 'https://wa.me/' + a.l : a.l; };
   var pick = function (l) { var t = l.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * t;
     for (var i = 0; i < l.length; i++) { r -= l[i].w || 1; if (r <= 0) return l[i]; } return l[0]; };
-  // vidéo de la pub (muette au départ, 🔇/🔊), l'image sert d'aperçu et reste si la vidéo ne se lit pas
+  // vidéo de la pub (avec le son, 🔊/🔇), l'image sert d'aperçu et reste si la vidéo ne se lit pas
   var media = function (a, img) {
     if (!a.vid) return;
     var v = document.createElement('video'), s = document.createElement('button');
-    v.muted = true; v.loop = true; v.autoplay = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+    v.loop = true; v.setAttribute('playsinline', '');
     v.poster = a.img; v.src = a.vid; v.style.cssText = img.style.cssText; v.onclick = img.onclick;
-    s.type = 'button'; s.textContent = '🔇';
+    s.type = 'button';
     s.style.cssText = 'position:absolute;z-index:3;right:10px;bottom:10px;width:auto;margin:0;border:0;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;font-size:15px;padding:6px 10px';
-    s.onclick = function (e) { e.stopPropagation(); v.muted = !v.muted; s.textContent = v.muted ? '🔇' : '🔊'; if (v.paused) v.play().catch(function () {}); };
     v.onerror = function () { if (v.parentNode) { v.parentNode.replaceChild(img, v); s.remove(); } };
     var w = document.createElement('div'); w.style.position = 'relative';
     img.parentNode.replaceChild(w, img); w.appendChild(v); w.appendChild(s);
-    var p = v.play(); if (p && p.catch) p.catch(function () {});
+    adSound(v, s);
   };
+  function adSound(v, snd) {
+    // une seule vidéo avec le son à la fois
+    var set = function (on) {
+      v.muted = !on; snd.textContent = on ? '🔊' : '🔇';
+      if (on) [].forEach.call(document.querySelectorAll('video'), function (o) {
+        if (o !== v && !o.muted) { o.muted = true; var b = o.parentNode && o.parentNode.querySelector('[data-snd]'); if (b) b.textContent = '🔇'; }
+      });
+    };
+    snd.setAttribute('data-snd', '');
+    snd.onclick = function (e) { e.stopPropagation(); set(v.muted); if (v.paused) v.play().catch(function () {}); };
+    set(true);
+    var p = v.play();
+    if (p && p.catch) p.catch(function () {
+      // le téléphone refuse le son tant que le client n'a pas touché l'écran : on démarre muet, le son revient au 1er toucher
+      set(false); v.play().catch(function () {});
+      var evs = ['touchend', 'click', 'keydown'];
+      var done = function () { evs.forEach(function (n) { document.removeEventListener(n, arm, true); }); };
+      var arm = function (e) {
+        done();
+        if (e.target === snd || !document.body.contains(v)) return;
+        set(true); if (v.paused) v.play().catch(function () {});
+      };
+      evs.forEach(function (n) { document.addEventListener(n, arm, true); });
+    });
+  }
+
   var ban = ADS.filter(function (a) { return a.p === 'banner'; });
   if (ban.length) {
     var a = pick(ban), box = document.getElementById('ads');
