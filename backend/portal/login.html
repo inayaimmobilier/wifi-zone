@@ -135,19 +135,21 @@
   .foot a { color:var(--brand2); font-weight:700; }
   /* Publicités */
   .ad-ban { position:relative; border-radius:16px; overflow:hidden; margin-bottom:14px; background:var(--card); border:1px solid var(--line); cursor:pointer; }
-  .ad-ban img { display:block; width:100%; max-height:190px; object-fit:cover; }
+  .ad-ban img, .ad-ban video { display:block; width:100%; max-height:190px; object-fit:cover; background:#000; }
+  .ad-snd { position:absolute; bottom:10px; right:10px; z-index:2; border:0; border-radius:99px; background:rgba(0,0,0,.6); color:#fff; font-size:15px; width:auto; margin:0; padding:6px 10px; }
   .ad-ban .ad-txt { padding:10px 12px; font-weight:700; font-size:14px; line-height:1.35; }
   .ad-ban .ad-cta { display:inline-block; margin-top:6px; font-size:13px; color:var(--brand2); }
-  .ad-tag { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.55); color:#fff; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:99px; letter-spacing:.3px; }
-  .ad-dots { position:absolute; top:10px; right:10px; display:flex; gap:4px; }
+  .ad-tag { z-index:3; position:absolute; top:8px; left:8px; background:rgba(0,0,0,.55); color:#fff; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:99px; letter-spacing:.3px; }
+  .ad-dots { z-index:3; position:absolute; top:10px; right:10px; display:flex; gap:4px; }
   .ad-dots i { width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,.5); } .ad-dots i.on { background:#fff; }
   .ad-full { position:fixed; inset:0; z-index:100; background:rgba(4,12,10,.92); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; }
   .ad-full .box { width:100%; max-width:420px; background:var(--card); border-radius:20px; overflow:hidden; position:relative; }
-  .ad-full img { display:block; width:100%; max-height:62vh; object-fit:contain; background:#000; }
+  .ad-full img, .ad-full video { display:block; width:100%; max-height:62vh; object-fit:contain; background:#000; }
+  .media { position:relative; }
   .ad-full .in { padding:14px 16px 16px; }
   .ad-full .in b { display:block; font-size:17px; } .ad-full .in p { margin:6px 0 0; font-size:14px; opacity:.85; }
   .ad-full .cta { margin-top:12px; }
-  .ad-skip { position:absolute; top:10px; right:10px; border:0; border-radius:99px; background:rgba(0,0,0,.6); color:#fff; font-weight:700; font-size:13px; padding:7px 12px; }
+  .ad-skip { z-index:3; position:absolute; top:10px; right:10px; border:0; border-radius:99px; background:rgba(0,0,0,.6); color:#fff; font-weight:700; font-size:13px; padding:7px 12px; }
   .ad-skip[disabled] { opacity:.75; }
 </style>
 </head>
@@ -484,6 +486,23 @@ function adGo(ad) {
   else if (ad.lk === 'url') window.open(ad.l, '_blank');
 }
 var CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir plus' };
+// Image de la pub, ou sa vidéo (muette au départ, bouton 🔇/🔊) avec l'image en aperçu ; si la vidéo ne se lit pas, l'image reste
+function adMedia(a, loop, onEnd, onFail) {
+  var w = document.createElement('div'); w.className = 'media';
+  var im = document.createElement('img'); im.alt = a.t || ''; im.src = a.img;
+  if (!a.vid || !document.createElement('video').canPlayType) { w.appendChild(im); return w; }
+  var v = document.createElement('video');
+  v.muted = true; v.defaultMuted = true; v.autoplay = true; v.loop = !!loop; v.preload = 'auto';
+  v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+  v.poster = a.img; v.src = a.vid;
+  var snd = document.createElement('button'); snd.type = 'button'; snd.className = 'ad-snd'; snd.textContent = '🔇';
+  snd.onclick = function (e) { e.stopPropagation(); v.muted = !v.muted; snd.textContent = v.muted ? '🔇' : '🔊'; if (v.paused) v.play().catch(function () {}); };
+  v.onerror = function () { if (v.parentNode) { w.replaceChild(im, v); if (snd.parentNode) snd.remove(); } if (onFail) onFail(); };
+  if (onEnd) v.onended = onEnd;
+  w.appendChild(v); w.appendChild(snd);
+  var p = v.play(); if (p && p.catch) p.catch(function () {});
+  return w;
+}
 // tire une pub au hasard selon sa priorité
 function adPick(list) {
   var tot = list.reduce(function (n, a) { return n + (a.w || 1); }, 0), r = Math.random() * tot;
@@ -493,11 +512,12 @@ function adPick(list) {
 // Pub plein écran : « Passer » après le délai, ou fermeture automatique si le gérant l'a choisi ; done() appelé à la fermeture
 function adFull(a, done) {
   var ov = document.createElement('div'); ov.className = 'ad-full';
-  ov.innerHTML = '<div class="box"><span class="ad-tag">Publicité</span><button type="button" class="ad-skip" disabled></button><img alt=""><div class="in"><b></b><p></p></div></div>';
-  ov.querySelector('img').src = a.img; ov.querySelector('b').textContent = a.t; ov.querySelector('p').textContent = a.txt || '';
+  ov.innerHTML = '<div class="box"><span class="ad-tag">Publicité</span><button type="button" class="ad-skip" disabled></button><div class="in"><b></b><p></p></div></div>';
+  var bx = ov.querySelector('.box'); bx.insertBefore(adMedia(a, true), ov.querySelector('.in'));
+  ov.querySelector('b').textContent = a.t; ov.querySelector('p').textContent = a.txt || '';
   if (CTA[a.lk]) { var cb = document.createElement('button'); cb.type = 'button'; cb.className = 'btn btn-go cta'; cb.textContent = CTA[a.lk]; cb.onclick = function () { adGo(a); }; ov.querySelector('.in').appendChild(cb); }
   var sk = ov.querySelector('.ad-skip'), left = Math.max(3, a.s || 5), closed = false;
-  function close() { if (closed) return; closed = true; ov.remove(); if (done) done(); }
+  function close() { if (closed) return; closed = true; var vv = ov.querySelector('video'); if (vv) { try { vv.pause(); } catch (e) {} } ov.remove(); if (done) done(); }
   (function tick() {
     if (closed) return;
     if (left <= 0) { if (a.ac) return close(); sk.disabled = false; sk.textContent = 'Fermer ✕'; return; }
@@ -511,19 +531,22 @@ function adFull(a, done) {
   var ban = ADS.filter(function (a) { return a.p === 'banner' && a.a === 'all'; });
   if (ban.length) {
     var box = document.createElement('div'); box.className = 'ad-ban';
-    var i = 0, seen = {};
+    var i = 0, seen = {}, nextT = 0;
+    function next() { i = (i + 1) % ban.length; draw(); }
     function draw() {
       var a = ban[i];
       box.innerHTML = '<span class="ad-tag">Publicité</span>' + (ban.length > 1 ? '<span class="ad-dots">' + ban.map(function (_, j) { return '<i' + (j === i ? ' class="on"' : '') + '></i>'; }).join('') + '</span>' : '') +
-        '<img alt="">' + (a.txt || a.lk !== 'none' ? '<div class="ad-txt"></div>' : '');
-      box.querySelector('img').src = a.img; box.querySelector('img').alt = a.t;
+        (a.txt || a.lk !== 'none' ? '<div class="ad-txt"></div>' : '');
+      clearTimeout(nextT);
+      // une vidéo passe en entier avant la pub suivante (au plus 60 s) ; une image reste 6 s
+      box.insertBefore(adMedia(a, ban.length < 2, ban.length > 1 ? next : null, function () { if (ban.length > 1) { clearTimeout(nextT); nextT = setTimeout(next, 6000); } }), box.querySelector('.ad-txt'));
+      if (ban.length > 1) nextT = setTimeout(next, a.vid ? 60000 : 6000);
       var tx = box.querySelector('.ad-txt');
       if (tx) { tx.textContent = a.txt || a.t; if (CTA[a.lk]) { var c = document.createElement('div'); c.className = 'ad-cta'; c.textContent = CTA[a.lk] + ' ›'; tx.appendChild(c); } }
       if (!seen[a.id]) { seen[a.id] = 1; adPing(a, 'v'); }
     }
     box.onclick = function () { if (ban[i].lk !== 'none') adGo(ban[i]); };
     draw();
-    if (ban.length > 1) setInterval(function () { i = (i + 1) % ban.length; draw(); }, 6000);
     var w = document.querySelector('main.wrap'); w.insertBefore(box, w.firstChild);
   }
   // Plein écran à l'ouverture : au plus une fois toutes les 10 minutes par téléphone, jamais par-dessus un message d'erreur

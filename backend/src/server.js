@@ -144,6 +144,11 @@ const migrated = (async () => {
     `create table if not exists ad_stats (
        ad_id integer not null references ads(id) on delete cascade, day date not null default current_date,
        views integer not null default 0, clicks integer not null default 0, primary key (ad_id, day))`,
+    // Vidéo d'une publicité : gardée par le serveur (trop lourde pour le routeur), lue par le portail avant connexion (walled garden)
+    `create table if not exists ad_videos (
+       ad_id integer primary key references ads(id) on delete cascade, mime text not null, data bytea not null,
+       size integer not null, created_at timestamptz not null default now())`,
+    'alter table ads add column if not exists video_v integer',
     // Consommation de données : par heure (gardée 62 jours) et par jour (gardée), par code / compte client.
     // usage_last = derniers compteurs vus pour chaque session (on n'enregistre que la différence)
     `create table if not exists usage_hourly (
@@ -406,7 +411,7 @@ app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }))
 app.use(/^\/api\/admin\/ads/, express.json({ limit: '300kb' }));   // image de la publicité (150 Ko après réduction)
 app.use(express.json({ limit: '20kb' }));
 app.use('/app', (req, res, next) => {
-  res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-cache' });
   next();
 });
@@ -484,6 +489,33 @@ app.get('/api/ad/ev', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res)
     await db.query(`insert into ad_stats(ad_id, day, ${k}) select id, current_date, 1 from ads where id=$1
        on conflict (ad_id, day) do update set ${k} = ad_stats.${k} + 1`, [id]).catch(() => {});
   res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }).send(GIF);
+});
+
+// Vidéo d'une pub, lue par le portail (avant connexion : l'adresse du serveur est dans le walled garden).
+// Lecture par morceaux (Range) : indispensable pour l'iPhone ; quelques vidéos gardées en mémoire.
+const videoCache = new Map();
+async function adVideo(id) {
+  if (videoCache.has(id)) { const v = videoCache.get(id); videoCache.delete(id); videoCache.set(id, v); return v; }
+  const { rows: [v] } = await db.query('select mime, data from ad_videos where ad_id=$1', [id]).catch(() => ({ rows: [] }));
+  if (!v) return null;
+  videoCache.set(id, v);
+  while (videoCache.size > 6) videoCache.delete(videoCache.keys().next().value);
+  return v;
+}
+app.get('/api/ad/video/:id', rateLimit({ windowMs: 60_000, max: 300 }), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const v = Number.isInteger(id) && id > 0 ? await adVideo(id) : null;
+  if (!v) return res.status(404).send('');
+  const total = v.data.length;
+  res.set({ 'Content-Type': v.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=604800, immutable', 'Access-Control-Allow-Origin': '*' });
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? parseInt(m[1], 10) : total - parseInt(m[2], 10), end = m[1] && m[2] ? parseInt(m[2], 10) : total - 1;
+    start = Math.max(0, start); end = Math.min(end, total - 1);
+    if (start > end) return res.status(416).set('Content-Range', `bytes */${total}`).end();
+    return res.status(206).set({ 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1 }).end(v.data.subarray(start, end + 1));
+  }
+  res.set('Content-Length', total).end(v.data);
 });
 
 app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), takeoverZoneLimit, async (req, res) => {
@@ -620,7 +652,7 @@ async function checkRouter(req, res) {
 // ---------------------------------------------------------------- PUBLICITÉS
 const MAX_LIVE_ADS = 5;   // au-delà, le portail devient trop lourd pour le routeur et les téléphones
 async function withAds(z) {
-  const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight, auto_close, coalesce(moment,'before') as moment, audience from ads
+  const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight, auto_close, coalesce(moment,'before') as moment, audience, video_v from ads
      where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
      order by id limit ${MAX_LIVE_ADS}`, [z.id]).catch(() => ({ rows: [] }));
   return { ...z, ads: rows };
@@ -2409,7 +2441,7 @@ function adFields(b, creating) {
   }
   if (b.text !== undefined) o.text = String(b.text || '').trim().slice(0, 120) || null;
   if (creating || b.placement !== undefined) { if (!['banner', 'interstitial'].includes(b.placement || 'banner')) throw new Error('Emplacement inconnu'); o.placement = b.placement || 'banner'; }
-  if (b.seconds !== undefined) { const n = Number(b.seconds); if (!Number.isInteger(n) || n < 3 || n > 15) throw new Error('Durée de la pub plein écran : 3 à 15 secondes'); o.seconds = n; }
+  if (b.seconds !== undefined) { const n = Number(b.seconds); if (!Number.isInteger(n) || n < 3 || n > 30) throw new Error('Durée de la pub plein écran : 3 à 30 secondes'); o.seconds = n; }
   if (b.weight !== undefined) { const n = Number(b.weight); if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error('Priorité : 1 à 10'); o.weight = n; }
   if (b.active !== undefined) o.active = Boolean(b.active);
   if (b.auto_close !== undefined) o.auto_close = Boolean(b.auto_close);
@@ -2432,7 +2464,8 @@ function adFields(b, creating) {
 }
 app.get('/api/admin/ads', async (req, res) => {
   const { rows } = await db.query(`select a.id, a.title, a.advertiser, a.image, a.text, a.link_kind, a.link, a.placement, a.seconds, a.weight,
-       a.auto_close, coalesce(a.moment,'before') as moment, a.audience,
+       a.auto_close, coalesce(a.moment,'before') as moment, a.audience, a.video_v,
+       (select size from ad_videos v where v.ad_id=a.id) as video_size,
        a.starts_at, a.ends_at, a.active, a.created_at,
        coalesce(sum(s.views) filter (where s.day > current_date - 30),0)::int as views_30, coalesce(sum(s.clicks) filter (where s.day > current_date - 30),0)::int as clicks_30,
        coalesce(sum(s.views),0)::int as views, coalesce(sum(s.clicks),0)::int as clicks,
@@ -2463,6 +2496,36 @@ app.patch('/api/admin/ads/:id', async (req, res) => {
 app.delete('/api/admin/ads/:id', async (req, res) => {
   const { rowCount } = await db.query('delete from ads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Publicité inconnue' });
+});
+// Vidéo d'une publicité (MP4 ou WebM, 10 Mo max), envoyée telle quelle (corps brut) après la création de la pub
+const AD_VIDEO_MAX = 10 * 1048576;
+function videoMime(buf) {
+  if (buf.length > 12 && buf.toString('latin1', 4, 8) === 'ftyp') return 'video/mp4';
+  if (buf.length > 4 && buf.readUInt32BE(0) === 0x1A45DFA3) return 'video/webm';
+  return null;
+}
+app.put('/api/admin/ads/:id/video', express.raw({ type: () => true, limit: AD_VIDEO_MAX + 1024 }), async (req, res) => {
+  try {
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) throw new Error('Vidéo manquante');
+    if (buf.length > AD_VIDEO_MAX) throw new Error('Vidéo trop lourde : 10 Mo maximum');
+    const mime = videoMime(buf);
+    if (!mime) throw new Error('Format non pris en charge : envoie une vidéo MP4 (ou WebM)');
+    const { rows: [a] } = await db.query('select id from ads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rows: [] }));
+    if (!a) return res.status(404).json({ error: 'Publicité inconnue' });
+    await db.query(`insert into ad_videos(ad_id, mime, data, size) values($1,$2,$3,$4)
+       on conflict (ad_id) do update set mime=excluded.mime, data=excluded.data, size=excluded.size, created_at=now()`, [a.id, mime, buf, buf.length]);
+    await db.query('update ads set video_v = coalesce(video_v, 0) + 1 where id=$1', [a.id]);
+    videoCache.delete(a.id);
+    res.json({ ok: true, size: buf.length });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/ads/:id/video', async (req, res) => {
+  const { rowCount } = await db.query('update ads set video_v=null where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  if (!rowCount) return res.status(404).json({ error: 'Publicité inconnue' });
+  await db.query('delete from ad_videos where ad_id=$1', [req.params.id]).catch(() => {});
+  videoCache.delete(Number(req.params.id));
+  res.json({ ok: true });
 });
 
 // ---------------------------------------------------------------- ÉDITEUR DU PORTAIL

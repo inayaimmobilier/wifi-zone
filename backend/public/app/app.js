@@ -698,7 +698,7 @@
     v.innerHTML = `${back()}<button class="btn" id="na" style="margin-bottom:12px">${I('plus')} Nouvelle publicité</button>
       <div class="list">${d.list.length ? d.list.map((a, i) => `<div class="item" data-i="${i}">
         <img src="${esc(a.image)}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:9px;flex:none">
-        <div class="tx"><b>${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : a.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">pause</span>'}</b>
+        <div class="tx"><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : a.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">pause</span>'}</b>
           <span>${a.placement === 'interstitial' ? 'Plein écran' : 'Bannière'} · ${MOM[a.moment] || ''} · ${AUD[a.audience] || ''}</span></div>
         <div class="rt"><b>${N(a.views_30)}</b><span class="note">vues · ${N(a.clicks_30)} clics</span></div></div>`).join('') : emptyBox('tag', 'Aucune publicité.')}</div>
       <p class="note">Jusqu'à ${d.max_live} publicités en ligne en même temps. Le routeur reçoit le portail mis à jour en quelques secondes.</p>`;
@@ -707,9 +707,9 @@
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const a = d.list[+it.dataset.i];
-      sheet(`<img src="${esc(a.image)}" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:14px">
+      sheet(`${a.video_v ? `<video src="/api/ad/video/${a.id}?v=${a.video_v}" poster="${esc(a.image)}" controls playsinline muted style="width:100%;max-height:240px;border-radius:14px;background:#000"></video>` : `<img src="${esc(a.image)}" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:14px">`}
         <h2 style="margin-top:12px">${esc(a.title)}</h2><div class="sub">${esc(a.advertiser || '')}</div>
-        <div class="kv"><span>Emplacement</span><b>${a.placement === 'interstitial' ? 'Plein écran ' + a.seconds + ' s' + (a.auto_close ? ' (se ferme seul)' : '') : 'Bannière'}</b>
+        <div class="kv"><span>Vidéo</span><b>${a.video_v ? (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo' : 'non'}</b><span>Emplacement</span><b>${a.placement === 'interstitial' ? 'Plein écran ' + a.seconds + ' s' + (a.auto_close ? ' (se ferme seul)' : '') : 'Bannière'}</b>
           <span>Moment</span><b>${MOM[a.moment] || ''}</b><span>Public</span><b>${AUD[a.audience] || ''}</b>
           <span>Période</span><b>${a.starts_at ? dt(a.starts_at) : 'maintenant'} → ${a.ends_at ? dt(a.ends_at) : 'sans fin'}</b>
           <span>Vues aujourd'hui</span><b>${N(a.views_today)}</b><span>Vues / clics 30 j</span><b>${N(a.views_30)} / ${N(a.clicks_30)}</b>
@@ -724,20 +724,54 @@
     };
   };
   // Création / modification ; l'image est réduite sur le téléphone (900 px, JPEG) pour rester légère sur le routeur
+  // Vidéo : envoyée telle quelle (10 Mo max) ; une image en est tirée pour l'aperçu si aucune n'est choisie
+  function videoFrame(file) {
+    return new Promise((ok) => {
+      const vd = document.createElement('video'), url = URL.createObjectURL(file);
+      let done = false; const end = (d) => { if (done) return; done = true; URL.revokeObjectURL(url); ok(d); };
+      vd.muted = true; vd.playsInline = true; vd.preload = 'auto';
+      vd.onloadeddata = () => { vd.currentTime = Math.min(1, (vd.duration || 2) / 2); };
+      vd.onseeked = () => {
+        try {
+          const k = Math.min(1, 900 / vd.videoWidth), cv = document.createElement('canvas');
+          cv.width = Math.round(vd.videoWidth * k); cv.height = Math.round(vd.videoHeight * k);
+          cv.getContext('2d').drawImage(vd, 0, 0, cv.width, cv.height);
+          let q = 0.78, d = cv.toDataURL('image/jpeg', q);
+          while (d.length > 150000 && q > 0.4) { q -= 0.1; d = cv.toDataURL('image/jpeg', q); }
+          end(d.length > 190000 ? '' : d);
+        } catch (e) { end(''); }
+      };
+      vd.onerror = () => end('');
+      setTimeout(() => end(''), 15000);
+      vd.src = url;
+    });
+  }
+  async function sendVideo(id, file) {
+    let r;
+    try {
+      r = await fetch(`/api/admin/ads/${id}/video?${zq()}`, { method: 'PUT', cache: 'no-store',
+        headers: { 'Content-Type': file.type || 'application/octet-stream', Authorization: 'Bearer ' + S.token }, body: file });
+    } catch (e) { throw new Error('Pub enregistrée, mais la vidéo n’a pas pu être envoyée (connexion). Modifie la pub pour réessayer.'); }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('Pub enregistrée, mais vidéo refusée : ' + (d.error || 'erreur ' + r.status));
+  }
   function adSheet(a, v) {
-    let img = '';
+    let img = '', vid = null;
     const loc = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
     const sel = (id, opts, val) => `<select class="in" id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     sheet(`<h2>${a ? 'Modifier la publicité' : 'Nouvelle publicité'}</h2>
       <label class="f">Titre</label><input class="in" id="at" maxlength="60" value="${esc(a?.title || '')}" placeholder="Ex : Boutique Awa">
       <label class="f">Image</label><input class="in" id="ai" type="file" accept="image/*">
       <img id="ap" alt="" style="max-width:100%;max-height:160px;border-radius:12px;margin-top:8px;${a ? '' : 'display:none'}" src="${esc(a?.image || '')}">
+      <label class="f">Vidéo (facultatif, MP4, 10 Mo max)</label><input class="in" id="av" type="file" accept="video/*">
+      <p class="note" id="avi">${a?.video_v ? '🎬 Vidéo en ligne (' + (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo). Choisis-en une autre pour la remplacer.' : 'Sans image choisie, une image de la vidéo sert d’aperçu.'}</p>
+      ${a?.video_v ? '<label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="avd" style="width:20px;height:20px"> Retirer la vidéo</label>' : ''}
       <label class="f">Texte (facultatif)</label><input class="in" id="ax" maxlength="120" value="${esc(a?.text || '')}">
       <label class="f">Emplacement</label>${sel('apl', [['banner', 'Bannière'], ['interstitial', 'Plein écran']], a?.placement || 'interstitial')}
       <label class="f">Moment</label>${sel('am', [['before', 'Avant la connexion'], ['after', 'Après la connexion'], ['both', 'Les deux']], a?.moment || 'before')}
       <label class="f">Public</label>${sel('au', [['all', 'Tout le monde'], ['trial', 'Clients de l\'essai gratuit'], ['paid', 'Clients payants']], a?.audience || 'all')}
       <label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:600"><input type="checkbox" id="aac" ${a?.auto_close ? 'checked' : ''} style="width:20px;height:20px"> Plein écran : se ferme tout seul</label>
-      <label class="f">Durée plein écran (3 à 15 s)</label><input class="in" id="as" type="number" inputmode="numeric" value="${a?.seconds || 5}">
+      <label class="f">Durée plein écran (3 à 30 s)</label><input class="in" id="as" type="number" inputmode="numeric" value="${a?.seconds || 5}">
       <label class="f">Quand on touche la pub</label>${sel('ak', [['none', 'Rien'], ['tel', 'Appeler'], ['whatsapp', 'WhatsApp'], ['url', 'Ouvrir un site']], a?.link_kind || 'none')}
       <input class="in" id="al" style="margin-top:8px" value="${esc(a?.link || '')}" placeholder="Numéro ou lien">
       <label class="f">Début (facultatif)</label><input class="in" id="ad1" type="datetime-local" value="${loc(a?.starts_at)}">
@@ -763,14 +797,27 @@
         };
         rd.readAsDataURL(file);
       };
+      $('#av', el).onchange = async () => {
+        const file = $('#av', el).files[0]; vid = null; if (!file) return;
+        if (file.size > 10 * 1048576) { $('#av', el).value = ''; return toast('Vidéo trop lourde : 10 Mo maximum (raccourcis-la ou baisse sa qualité)', true); }
+        vid = file; $('#avi', el).textContent = '🎬 ' + file.name + ' · ' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+        if (!img && !a) { const d = await videoFrame(file); if (d && !img) { img = d; $('#ap', el).src = d; $('#ap', el).style.display = ''; } }
+      };
       $('#ag', el).onclick = async () => {
         const body = { zone: S.zone, zoneId: S.zone, title: $('#at', el).value, text: $('#ax', el).value, placement: $('#apl', el).value, moment: $('#am', el).value,
           audience: $('#au', el).value, auto_close: $('#aac', el).checked, seconds: parseInt($('#as', el).value, 10) || 5, link_kind: $('#ak', el).value, link: $('#al', el).value,
           starts_at: $('#ad1', el).value ? new Date($('#ad1', el).value).toISOString() : null, ends_at: $('#ad2', el).value ? new Date($('#ad2', el).value).toISOString() : null };
-        if (img) body.image = img; else if (!a) return toast('Choisis une image', true);
+        if (img) body.image = img; else if (!a) return toast(vid ? 'Choisis aussi une image d’aperçu' : 'Choisis une image', true);
         $('#ag', el).disabled = true;
-        try { a ? await api('/ads/' + a.id, { method: 'PATCH', body }) : await api('/ads', { body }); close(); toast(a ? 'Enregistré ✓' : 'Publicité publiée ✓'); VIEWS.ads(v); }
-        catch (x) { oops(x); $('#ag', el).disabled = false; }
+        let id = a?.id;
+        try { if (a) await api('/ads/' + a.id, { method: 'PATCH', body }); else id = (await api('/ads', { body })).id; }
+        catch (x) { oops(x); $('#ag', el).disabled = false; return; }
+        try {
+          if (vid) { $('#ag', el).textContent = 'Envoi de la vidéo…'; await sendVideo(id, vid); }
+          else if (a?.video_v && $('#avd', el)?.checked) await api(`/ads/${id}/video?${zq()}`, { method: 'DELETE' });
+          toast(a ? 'Enregistré ✓' : 'Publicité publiée ✓');
+        } catch (x) { oops(x); }
+        close(); VIEWS.ads(v);
       };
     });
   }

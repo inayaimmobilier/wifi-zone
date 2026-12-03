@@ -515,11 +515,14 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
             <option value="paid">Clients payants (code ou compte)</option></select></label>
           <label style="display:flex;gap:8px;align-items:center;margin-top:24px"><input type="checkbox" id="adAuto" style="width:auto"> Plein écran : se ferme tout seul à la fin du délai</label>
           <label>Image (photo ou affiche)<input id="adImg" type="file" accept="image/*"><img id="adPrev" alt="" hidden style="max-width:220px;max-height:120px;border-radius:10px;margin-top:6px"></label>
+          <label>Vidéo (facultatif, MP4, 10 Mo max)<input id="adVid" type="file" accept="video/mp4,video/webm,video/quicktime,video/*">
+            <span class="muted" id="adVidInfo" style="font-size:12px;font-weight:400">Sans image choisie, une image de la vidéo sert d'aperçu.</span>
+            <span id="adVidCur" hidden style="font-size:12px;font-weight:400"><input type="checkbox" id="adVidDel" style="width:auto"> Retirer la vidéo actuelle</span></label>
           <label>Texte sous l'image (facultatif)<input id="adText" maxlength="120" placeholder="Ex : -20 % sur tous les téléphones ce mois-ci"></label>
           <label>Quand le client touche la pub<select id="adKind"><option value="none">Rien</option><option value="tel">Appeler un numéro</option>
             <option value="whatsapp">Ouvrir WhatsApp</option><option value="url">Ouvrir un site (seulement une fois connecté)</option></select></label>
           <label id="adLinkL" hidden>Numéro ou lien<input id="adLink" maxlength="300" placeholder="Ex : 0707000000 ou https://..."></label>
-          <label>Durée plein écran (secondes)<input id="adSec" type="number" min="3" max="15" value="5"></label>
+          <label>Durée plein écran (secondes)<input id="adSec" type="number" min="3" max="30" value="5"></label>
           <label>Priorité (1 à 10, plus = plus souvent)<input id="adW" type="number" min="1" max="10" value="1"></label>
           <label>Début (facultatif)<input id="adFrom" type="datetime-local"></label>
           <label>Fin (facultatif)<input id="adTo" type="datetime-local"></label>
@@ -1437,7 +1440,7 @@ async function preview() {
 $('ptForm').addEventListener('input', () => { clearTimeout(ptTimer); ptTimer = setTimeout(preview, 400); });
 $('ptBest').onchange = preview;
 // ---------- publicités
-let ADS = [], AD_IMG = '', AD_EDIT = null;
+let ADS = [], AD_IMG = '', AD_EDIT = null, AD_VID = null;
 const LINKS = { none: '—', tel: '📞 Appel', whatsapp: '💬 WhatsApp', url: '🔗 Site' };
 const toLocal = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
 async function loadAds() {
@@ -1447,7 +1450,7 @@ async function loadAds() {
   $('adMax').textContent = `Jusqu'à ${d.max_live} publicités actives en même temps (le portail doit rester léger).`;
   $('adTbl').innerHTML = ADS.length ? `<tr><th>Publicité</th><th>Emplacement</th><th>Période</th><th class="n">Vues auj.</th><th class="n">Vues 30 j</th><th class="n">Clics 30 j</th><th class="n">Taux</th><th>État</th><th></th></tr>` +
     ADS.map((a) => `<tr><td style="display:flex;gap:10px;align-items:center"><img src="${a.image}" alt="" style="width:64px;height:40px;object-fit:cover;border-radius:6px">
-        <div><b>${esc(a.title)}</b><div class="muted" style="font-size:12px">${esc(a.advertiser || '')} ${LINKS[a.link_kind] !== '—' ? '· ' + LINKS[a.link_kind] : ''}</div></div></td>
+        <div><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)}</b><div class="muted" style="font-size:12px">${esc(a.advertiser || '')} ${LINKS[a.link_kind] !== '—' ? '· ' + LINKS[a.link_kind] : ''}</div></div></td>
       <td>${a.placement === 'interstitial' ? 'Plein écran (' + a.seconds + ' s' + (a.auto_close ? ', ferme seul' : '') + ')' : 'Bannière'}
         <div class="muted" style="font-size:12px">${{ before: 'avant connexion', after: 'après connexion', both: 'avant + après' }[a.moment] || ''} · ${{ all: 'tout le monde', trial: 'essai gratuit', paid: 'clients payants' }[a.audience] || ''}</div></td>
       <td class="muted" style="font-size:12px">${a.starts_at ? 'du ' + dt(a.starts_at) : 'dès maintenant'}<br>${a.ends_at ? 'au ' + dt(a.ends_at) : 'sans fin'}</td>
@@ -1477,7 +1480,42 @@ $('adImg').onchange = () => {
   };
   img.src = url;
 };
-function adReset() { AD_EDIT = null; AD_IMG = ''; $('adForm').reset(); $('adPrev').hidden = true; $('adLinkL').hidden = true; $('adFormT').textContent = '＋ Nouvelle publicité'; $('adSave').textContent = 'Publier'; $('adCancel').hidden = true; }
+// Vidéo : envoyée telle quelle au serveur (10 Mo max) ; une image en est tirée pour l'aperçu si aucune n'est choisie
+const AD_VID_MAX = 10 * 1048576;
+function videoFrame(file) {
+  return new Promise((ok) => {
+    const v = document.createElement('video'), url = URL.createObjectURL(file);
+    let done = false; const end = (d) => { if (done) return; done = true; URL.revokeObjectURL(url); ok(d); };
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onloadeddata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 2); };
+    v.onseeked = () => {
+      try {
+        const k = Math.min(1, 900 / v.videoWidth), cv = document.createElement('canvas');
+        cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+        cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+        let q = 0.78, d = cv.toDataURL('image/jpeg', q);
+        while (d.length > 150000 && q > 0.4) { q -= 0.1; d = cv.toDataURL('image/jpeg', q); }
+        end(d.length > 190000 ? '' : d);
+      } catch (e) { end(''); }
+    };
+    v.onerror = () => end('');
+    setTimeout(() => end(''), 15000);
+    v.src = url;
+  });
+}
+$('adVid').onchange = async () => {
+  const file = $('adVid').files[0]; AD_VID = null; if (!file) return;
+  if (file.size > AD_VID_MAX) { $('adVid').value = ''; return alert('Vidéo trop lourde (' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo) : 10 Mo maximum. Raccourcis-la ou réduis sa qualité (ex. 720p, 15 à 30 secondes).'); }
+  AD_VID = file;
+  $('adVidInfo').textContent = '🎬 ' + file.name + ' · ' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+  if (!AD_IMG && !AD_EDIT) { const d = await videoFrame(file); if (d && !AD_IMG) { AD_IMG = d; $('adPrev').src = d; $('adPrev').hidden = false; } }
+};
+async function adSendVideo(id) {
+  const r = await fetch(`/api/admin/ads/${id}/video?zone=${encodeURIComponent(ZID)}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + PW, 'Content-Type': AD_VID.type || 'application/octet-stream' }, body: AD_VID });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error('Pub enregistrée, mais vidéo refusée : ' + (d.error || 'erreur ' + r.status) + '. Modifie la pub pour envoyer une autre vidéo.');
+}
+function adReset() { AD_EDIT = null; AD_IMG = ''; AD_VID = null; $('adVidCur').hidden = true; $('adVidInfo').textContent = 'Sans image choisie, une image de la vidéo sert d’aperçu.'; $('adForm').reset(); $('adPrev').hidden = true; $('adLinkL').hidden = true; $('adFormT').textContent = '＋ Nouvelle publicité'; $('adSave').textContent = 'Publier'; $('adCancel').hidden = true; }
 $('adCancel').onclick = adReset;
 $('adForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -1485,12 +1523,17 @@ $('adForm').onsubmit = async (e) => {
     link_kind: $('adKind').value, link: $('adLink').value, moment: $('adWhen').value, audience: $('adWho2').value, auto_close: $('adAuto').checked, seconds: parseInt($('adSec').value, 10) || 5, weight: parseInt($('adW').value, 10) || 1,
     starts_at: $('adFrom').value ? new Date($('adFrom').value).toISOString() : null, ends_at: $('adTo').value ? new Date($('adTo').value).toISOString() : null };
   if (AD_IMG) body.image = AD_IMG;
-  else if (!AD_EDIT) return alert('Choisis une image pour la publicité.');
+  else if (!AD_EDIT) return alert(AD_VID ? 'Impossible de tirer une image de cette vidéo : choisis aussi une image d’aperçu.' : 'Choisis une image pour la publicité.');
+  $('adSave').disabled = true;
   try {
+    let id = AD_EDIT;
     if (AD_EDIT) await api('/ads/' + AD_EDIT, { method: 'PATCH', body: JSON.stringify(body) });
-    else await api('/ads', { method: 'POST', body: JSON.stringify(body) });
+    else id = (await api('/ads', { method: 'POST', body: JSON.stringify(body) })).id;
+    if (AD_VID) { $('adSave').textContent = 'Envoi de la vidéo…'; try { await adSendVideo(id); } catch (err) { adReset(); throw err; } }
+    else if (AD_EDIT && $('adVidDel').checked) await api(`/ads/${id}/video?zone=${encodeURIComponent(ZID)}`, { method: 'DELETE' });
     adReset(); await loadAds(); loadPortal(true);
-  } catch (err) { oops(err); }
+  } catch (err) { oops(err); await loadAds().catch(() => {}); }
+  $('adSave').disabled = false; if (!AD_EDIT) $('adSave').textContent = 'Publier'; else $('adSave').textContent = 'Enregistrer';
 };
 $('adTbl').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1505,6 +1548,8 @@ $('adTbl').addEventListener('click', async (e) => {
       $('adKind').value = a.link_kind; $('adLink').value = a.link || ''; $('adLinkL').hidden = a.link_kind === 'none';
       $('adSec').value = a.seconds; $('adW').value = a.weight; $('adWhen').value = a.moment || 'before'; $('adWho2').value = a.audience || 'all'; $('adAuto').checked = !!a.auto_close; $('adFrom').value = toLocal(a.starts_at); $('adTo').value = toLocal(a.ends_at);
       $('adPrev').src = a.image; $('adPrev').hidden = false;
+      AD_VID = null; $('adVid').value = ''; $('adVidDel').checked = false; $('adVidCur').hidden = !a.video_v;
+      $('adVidInfo').textContent = a.video_v ? '🎬 Vidéo en ligne (' + ((a.video_size || 0) / 1048576).toFixed(1).replace('.', ',') + ' Mo) : choisis-en une autre pour la remplacer.' : 'Aucune vidéo.';
       $('adFormT').textContent = '✏️ Modifier « ' + a.title + ' »'; $('adSave').textContent = 'Enregistrer'; $('adCancel').hidden = false;
       $('adForm').scrollIntoView({ behavior: 'smooth' }); return;
     }
