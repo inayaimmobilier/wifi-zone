@@ -787,6 +787,13 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: profs } = await db.query(
       'select profile, uptime, rate_up_k, rate_down_k, shared_users from pricings where zone_id=$1', [z.id]);
     const pre = [];   // profils AVANT les tickets : un nouveau forfait doit exister sur le routeur
+    // Le serveur doit rester joignable AVANT la connexion (walled garden) : promos gratuites, pubs (vidéos, statistiques),
+    // achat en ligne, « utiliser mon code ici ». Si la règle manque sur le routeur, on la remet.
+    const host = (() => { try { return new URL(PUBLIC_URL).hostname; } catch (e) { return ''; } })();
+    if (/^[a-z0-9.-]+$/i.test(host)) {
+      pre.push(`:do { :if ([:len [/ip hotspot walled-garden ip find dst-host="${host}" action=accept disabled=no]]=0) do={ /ip hotspot walled-garden ip add action=accept dst-host="${host}" comment="wz : serveur (promos, pubs, achat)"; :log info "sync-tickets : serveur autorise avant connexion" } } on-error={ :log warning "sync-tickets : walled garden ip non modifie" }`);
+      pre.push(`:do { :if ([:len [/ip hotspot walled-garden find dst-host="${host}" action=allow disabled=no]]=0) do={ /ip hotspot walled-garden add action=allow dst-host="${host}" comment="wz : serveur (promos, pubs, achat)" } } on-error={ :log warning "sync-tickets : walled garden non modifie" }`);
+    }
     // Connexion d'un client : le routeur prévient le serveur tout de suite -> début exact du délai d'utilisation
     const onLogin = rscStr(`:do { /tool fetch url="${PUBLIC_URL}/api/router/login?zone=${z.id}&token=${z.router_token}&user=$user" mode=https check-certificate=yes output=none } on-error={}`);
     for (const p of profs) {
