@@ -231,6 +231,8 @@ const migrated = (async () => {
     'alter table equipments add column if not exists mac text',
     // Points d'accès trouvés tout seuls sur le réseau ; ceux que le gérant a retirés ne reviennent pas
     'alter table equipments add column if not exists auto boolean not null default false',
+    // Adresses internet publiques du routeur (Starlink / 4G) : les clients du Wi-Fi sortent par elles
+    "alter table zones add column if not exists router_ips jsonb not null default '[]'::jsonb",
     "alter table zones add column if not exists equip_ignore jsonb not null default '[]'::jsonb",
     'alter table zones add column if not exists leases_hash text',
     'alter table zones add column if not exists branches_hash text',
@@ -549,7 +551,18 @@ function promoDesc(o) {
 const promoZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 120, keyGenerator: (req) => 'pz:' + String(req.body?.zone || '') });
 // Le client touche 🎁 sur le portail : il reçoit un code gratuit (une fois par téléphone, ou une fois par jour).
 // S'il l'a déjà pris, on lui redonne le même code (il se reconnecte avec).
-app.post('/api/promo/claim', rateLimit({ windowMs: 10 * 60_000, max: 200 }), promoZoneLimit, async (req, res) => {
+// Une promo se prend DEPUIS le Wi-Fi de la zone : la demande sort alors par l'adresse internet du routeur.
+// Une demande venue d'ailleurs (quelqu'un qui invente des adresses MAC pour vider la promo) est limitée à 3 par heure et par zone.
+async function promoWhere(req, res, next) {
+  const { rows: [z] } = await db.query('select router_ips from zones where id=$1', [String(req.body?.zone || '')]).catch(() => ({ rows: [] }));
+  const ips = z?.router_ips || [];
+  req.wzInside = !ips.length || ips.includes(req.ip);
+  if (!req.wzInside) console.warn('promo : demande hors du Wi-Fi de la zone', req.ip);
+  next();
+}
+const promoOutside = rateLimit({ windowMs: 60 * 60_000, max: 3, keyGenerator: (req) => 'po:' + String(req.body?.zone || ''), skip: (req) => req.wzInside,
+  handler: (req, res) => res.set('Access-Control-Allow-Origin', '*').status(429).json({ error: 'Ouvre cette page depuis le Wi-Fi de la zone pour profiter de la promo.' }) });
+app.post('/api/promo/claim', rateLimit({ windowMs: 10 * 60_000, max: 200 }), promoZoneLimit, promoWhere, promoOutside, async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   const b = req.body || {};
   const mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':');
@@ -679,7 +692,8 @@ app.post('/api/pay', payLimiter, async (req, res) => {
 
 // Statut du paiement + ticket (la page ticket.html l'interroge toutes les 3 s)
 // Accepte la référence WZ... (ou l'identifiant interne)
-app.get('/api/payment/:key', async (req, res) => {
+// interrogée toutes les 3 s par la page du ticket ; un appel peut interroger CinetPay : limité par appareil
+app.get('/api/payment/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
   try {
     const key = req.params.key;
     const where = UUID.test(key) ? 'id=$1' : 'ref=$1';
@@ -744,7 +758,9 @@ app.get('/api/router/sync', async (req, res) => {
   const client = await db.connect();
   try {
     await client.query('begin');
-    await client.query('update zones set last_sync_at=now() where id=$1', [z.id]);
+    // les 4 dernières adresses publiques du routeur (Starlink, 4G de secours) : les clients du Wi-Fi sortent par elles
+    const rips = [req.ip, ...(z.router_ips || []).filter((x) => x !== req.ip)].filter(Boolean).slice(0, 4);
+    await client.query('update zones set last_sync_at=now(), router_ips=$2 where id=$1', [z.id, JSON.stringify(rips)]);
     // 1. Réapprovisionner le stock de chaque forfait
     const { rows: pricings } = await client.query('select * from pricings where zone_id=$1 and active', [z.id]);
     for (const p of pricings) {
@@ -2317,7 +2333,7 @@ function eqFields(b, z) {
   if (b.mac !== undefined) {
     out.mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':') || null;
     if (out.mac && !MAC_RE.test(out.mac)) throw new Error('Adresse MAC invalide (ex. 50:C7:BF:12:34:56)');
-    if (out.mac && out.ip && !/^10\.10\.0\.(\d+)$/.test(out.ip)) throw new Error('Avec une adresse MAC, choisis une adresse de 10.10.0.2 à 10.10.0.49');
+    if (out.mac && out.ip && !/^10\.10\.[0-3]\.(\d+)$/.test(out.ip)) throw new Error('Avec une adresse MAC, choisis une adresse du réseau de la zone (10.10.0.2 à 10.10.0.49 conseillé)');
   }
   return out;
 }
