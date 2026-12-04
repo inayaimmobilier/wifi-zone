@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Connection — Schéma d'installation et protection foudre</title>
+<style>
+  :root { --g:#0e5a49; --o:#ee9a1f; --r:#c62828; --b:#1565c0; --ink:#1d2a26; --mu:#5d6b66; --line:#cfd8d4; }
+  * { box-sizing:border-box } body { margin:0; font-family:"Segoe UI",system-ui,Arial,sans-serif; color:var(--ink); background:#f4f7f6; }
+  .wrap { max-width:1180px; margin:0 auto; padding:24px 18px 40px; }
+  h1 { margin:0 0 4px; color:var(--g); font-size:26px } .sub { color:var(--mu); margin:0 0 18px }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:16px; }
+  h2 { margin:0 0 10px; font-size:18px; color:var(--g) } h3 { margin:14px 0 6px; font-size:15px }
+  svg { width:100%; height:auto; display:block } svg text { font-family:"Segoe UI",Arial,sans-serif }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px }
+  ul { margin:6px 0; padding-left:20px } li { margin:4px 0; line-height:1.45 }
+  .leg { display:flex; flex-wrap:wrap; gap:14px; font-size:13px; color:var(--mu); margin-top:8px }
+  .leg span { display:inline-flex; align-items:center; gap:6px } .sw { width:28px; height:0; border-top:3px solid }
+  table { width:100%; border-collapse:collapse; font-size:14px } td, th { border-bottom:1px solid var(--line); padding:7px 6px; text-align:left; vertical-align:top }
+  th { background:#eef4f2 } .warn { background:#fff4e0; border-color:#f2c27a } .tag { display:inline-block; background:var(--r); color:#fff; border-radius:6px; padding:0 6px; font-size:12px; font-weight:700 }
+  @media print { body { background:#fff } .card { break-inside:avoid } }
+</style></head><body><div class="wrap">
+<h1>Smart Connection — Schéma d'installation</h1>
+<p class="sub">Réseau complet de la zone (Starlink → routeur MikroTik → liaisons radio → points d'accès) avec toutes les protections contre les surtensions et la foudre.</p>
+
+<div class="card"><h2>1. Vue d'ensemble du réseau</h2>
+<svg viewBox="0 0 1140 640" role="img" aria-label="Schéma du réseau">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5d6b66"/></marker>
+    <g id="spd"><rect x="-13" y="-11" width="26" height="22" rx="4" fill="#c62828"/><path d="M-3 -7 L4 -1 L-1 0 L4 7 L-5 1 L0 0 Z" fill="#fff"/></g>
+  </defs>
+  <!-- zones -->
+  <rect x="10" y="10" width="520" height="620" rx="16" fill="#eef6f3" stroke="#b9d3ca"/>
+  <text x="26" y="36" font-size="15" font-weight="700" fill="#0e5a49">SITE CENTRAL (local technique + mât)</text>
+  <rect x="560" y="10" width="570" height="620" rx="16" fill="#f3f6fb" stroke="#c7d3e6"/>
+  <text x="576" y="36" font-size="15" font-weight="700" fill="#1565c0">QUARTIERS (1 relais par quartier)</text>
+
+  <!-- paratonnerre + mât central -->
+  <line x1="150" y1="60" x2="150" y2="300" stroke="#7a8a84" stroke-width="6"/>
+  <path d="M150 48 L144 62 L156 62 Z" fill="#7a8a84"/><text x="162" y="62" font-size="12" fill="#5d6b66">Pointe paratonnerre (dépasse de 1 m)</text>
+  <path d="M150 60 L70 300 L230 300 Z" fill="#c62828" opacity=".06"/>
+  <text x="40" y="118" font-size="11" fill="#c62828">cône de protection</text>
+  <!-- Starlink -->
+  <ellipse cx="205" cy="120" rx="34" ry="12" fill="#fff" stroke="#1d2a26" stroke-width="2"/><line x1="205" y1="132" x2="205" y2="150" stroke="#1d2a26" stroke-width="3"/><line x1="150" y1="150" x2="205" y2="150" stroke="#1d2a26" stroke-width="3"/>
+  <text x="245" y="116" font-size="13" font-weight="700">Antenne Starlink</text><text x="245" y="131" font-size="11" fill="#5d6b66">sous la pointe, fixée au mât</text>
+  <!-- radio base -->
+  <rect x="90" y="185" width="28" height="40" rx="4" fill="#fff" stroke="#1565c0" stroke-width="2"/>
+  <text x="18" y="180" font-size="12" font-weight="700" fill="#1565c0">Radio base 5 GHz</text><text x="18" y="244" font-size="11" fill="#5d6b66">OmniTIK / mANTBox</text>
+  <!-- terre mât -->
+  <line x1="150" y1="300" x2="150" y2="590" stroke="#2e7d32" stroke-width="4" stroke-dasharray="2 0"/>
+  <text x="18" y="396" font-size="11" fill="#2e7d32">↓ descente de terre cuivre 25 mm², ligne droite</text>
+  <!-- câbles qui descendent -->
+  <path d="M205 150 C230 200 240 260 260 330" fill="none" stroke="#1d2a26" stroke-width="3"/>
+  <path d="M104 225 C110 280 220 300 300 330" fill="none" stroke="#1565c0" stroke-width="3"/>
+  <!-- boucles goutte -->
+  <text x="236" y="250" font-size="11" fill="#5d6b66">boucle anti-goutte</text>
+  <!-- entrée bâtiment : parafoudres -->
+  <rect x="235" y="310" width="140" height="44" rx="8" fill="#fff" stroke="#c62828" stroke-dasharray="5 4"/>
+  <use href="#spd" x="262" y="332"/><use href="#spd" x="300" y="332"/>
+  <text x="318" y="336" font-size="11" fill="#c62828" font-weight="700">P1 · P2</text>
+  <text x="240" y="372" font-size="11" fill="#c62828">Entrée du local : parafoudres</text>
+  <text x="240" y="386" font-size="11" fill="#c62828">Starlink + Ethernet PoE</text>
+  <!-- local technique -->
+  <rect x="40" y="410" width="460" height="150" rx="12" fill="#fff" stroke="#0e5a49" stroke-width="2"/>
+  <text x="56" y="432" font-size="13" font-weight="700" fill="#0e5a49">Coffret / local technique (à l'abri, ventilé)</text>
+  <rect x="60" y="448" width="110" height="44" rx="6" fill="#e9f0ff" stroke="#1d2a26"/><text x="68" y="466" font-size="12" font-weight="700">Alim. Starlink</text><text x="68" y="482" font-size="11">mode BYPASS</text>
+  <rect x="200" y="448" width="130" height="44" rx="6" fill="#0e5a49"/><text x="210" y="466" font-size="12" font-weight="700" fill="#fff">MikroTik hAP ax³</text><text x="210" y="482" font-size="11" fill="#d7efe7">portail + routeur</text>
+  <rect x="360" y="448" width="120" height="44" rx="6" fill="#fff6e8" stroke="#ee9a1f"/><text x="368" y="466" font-size="12" font-weight="700">Switch PoE</text><text x="368" y="482" font-size="11">radios + AP locaux</text>
+  <line x1="170" y1="470" x2="200" y2="470" stroke="#1d2a26" stroke-width="2"/><text x="171" y="462" font-size="9">ether1</text>
+  <line x1="330" y1="470" x2="360" y2="470" stroke="#1d2a26" stroke-width="2"/><text x="332" y="462" font-size="9">ether2</text>
+  <line x1="268" y1="354" x2="115" y2="448" stroke="#1d2a26" stroke-width="2"/>
+  <line x1="300" y1="354" x2="420" y2="448" stroke="#1565c0" stroke-width="2"/>
+  <!-- 4G secours -->
+  <rect x="200" y="505" width="130" height="38" rx="6" fill="#fff" stroke="#7a8a84"/><text x="210" y="522" font-size="12" font-weight="700">Box 4G secours</text><text x="210" y="536" font-size="10" fill="#5d6b66">bascule auto (wz-wan2)</text>
+  <line x1="265" y1="492" x2="265" y2="505" stroke="#7a8a84" stroke-width="2"/>
+  <!-- énergie -->
+  <rect x="360" y="505" width="120" height="38" rx="6" fill="#fff" stroke="#c62828"/><text x="368" y="522" font-size="12" font-weight="700">Onduleur + P4</text><text x="368" y="536" font-size="10" fill="#5d6b66">multiprise parafoudre</text>
+  <!-- tableau électrique -->
+  <rect x="40" y="574" width="200" height="44" rx="8" fill="#fff" stroke="#c62828"/><use href="#spd" x="62" y="596"/>
+  <text x="82" y="592" font-size="12" font-weight="700">Tableau électrique</text><text x="82" y="607" font-size="11" fill="#c62828">P3 : parafoudre type 1+2</text>
+  <line x1="240" y1="596" x2="420" y2="596" stroke="#c62828" stroke-width="2"/><line x1="420" y1="596" x2="420" y2="543" stroke="#c62828" stroke-width="2"/>
+  <text x="262" y="590" font-size="10" fill="#c62828">secteur / solaire</text>
+  <!-- barrette de terre -->
+  <rect x="290" y="606" width="200" height="16" rx="3" fill="#2e7d32"/><text x="298" y="618" font-size="11" fill="#fff" font-weight="700">Barrette de terre unique (MET)</text>
+  <line x1="150" y1="590" x2="150" y2="614" stroke="#2e7d32" stroke-width="4"/><line x1="150" y1="614" x2="290" y2="614" stroke="#2e7d32" stroke-width="4"/>
+  <line x1="305" y1="354" x2="305" y2="400" stroke="#2e7d32" stroke-width="2" stroke-dasharray="4 3"/>
+  <line x1="62" y1="606" x2="62" y2="618" stroke="#2e7d32" stroke-width="2"/>
+  <text x="44" y="634" font-size="10" fill="#2e7d32">Piquets de terre ≥ 1,5 m, &lt; 10 Ω — tout relié au même point</text>
+
+  <!-- dorsale radio -->
+  <path d="M120 200 C 400 120, 560 120, 690 150" fill="none" stroke="#1565c0" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#ar)"/>
+  <path d="M120 205 C 420 200, 600 330, 690 360" fill="none" stroke="#1565c0" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#ar)"/>
+  <text x="360" y="96" font-size="12" fill="#1565c0" font-weight="700">dorsale 5 GHz (point-multipoint)</text>
+
+  <!-- quartier type x2 -->
+  <g>
+    <line x1="720" y1="70" x2="720" y2="250" stroke="#7a8a84" stroke-width="5"/><path d="M720 58 L715 70 L725 70Z" fill="#7a8a84"/>
+    <rect x="700" y="140" width="24" height="26" rx="3" fill="#fff" stroke="#1565c0" stroke-width="2"/><text x="590" y="182" font-size="12" font-weight="700" fill="#1565c0">Station SXT / LHG</text>
+    <rect x="734" y="92" width="20" height="34" rx="3" fill="#fff" stroke="#ee9a1f" stroke-width="2"/><text x="760" y="104" font-size="12" font-weight="700" fill="#b26a00">AP extérieur 2,4 GHz</text><text x="760" y="118" font-size="11" fill="#5d6b66">mANTBox / TP-Link (canaux 1-6-11)</text>
+    <rect x="780" y="180" width="150" height="40" rx="6" fill="#fff6e8" stroke="#ee9a1f"/><text x="790" y="198" font-size="12" font-weight="700">Switch PoE quartier</text><text x="790" y="212" font-size="10" fill="#5d6b66">hEX PoE lite, coffret étanche</text>
+    <use href="#spd" x="760" y="200"/><text x="742" y="230" font-size="10" fill="#c62828">P2 ×2</text>
+    <line x1="724" y1="153" x2="760" y2="190" stroke="#1d2a26" stroke-width="2"/>
+    <rect x="950" y="180" width="160" height="40" rx="6" fill="#fff" stroke="#0e5a49"/><text x="960" y="198" font-size="12" font-weight="700">AP intérieur TP-Link</text><text x="960" y="212" font-size="10" fill="#5d6b66">maquis, boutique (10.10.0.x)</text>
+    <line x1="930" y1="200" x2="950" y2="200" stroke="#1d2a26" stroke-width="2"/>
+    <line x1="720" y1="250" x2="720" y2="290" stroke="#2e7d32" stroke-width="4"/><rect x="690" y="290" width="60" height="10" fill="#2e7d32"/>
+    <text x="760" y="296" font-size="11" fill="#2e7d32">mât + coffret à la terre (piquet)</text>
+    <text x="580" y="70" font-size="13" font-weight="700">Quartier 1</text>
+  </g>
+  <g transform="translate(0,262)">
+    <line x1="720" y1="70" x2="720" y2="250" stroke="#7a8a84" stroke-width="5"/><path d="M720 58 L715 70 L725 70Z" fill="#7a8a84"/>
+    <rect x="700" y="140" width="24" height="26" rx="3" fill="#fff" stroke="#1565c0" stroke-width="2"/>
+    <rect x="734" y="92" width="20" height="34" rx="3" fill="#fff" stroke="#ee9a1f" stroke-width="2"/><text x="760" y="110" font-size="12" font-weight="700" fill="#b26a00">AP extérieur 2,4 GHz</text>
+    <rect x="780" y="180" width="150" height="40" rx="6" fill="#fff6e8" stroke="#ee9a1f"/><text x="790" y="204" font-size="12" font-weight="700">Switch PoE quartier</text>
+    <use href="#spd" x="760" y="200"/>
+    <line x1="724" y1="153" x2="760" y2="190" stroke="#1d2a26" stroke-width="2"/>
+    <rect x="950" y="180" width="160" height="40" rx="6" fill="#fff" stroke="#0e5a49"/><text x="960" y="204" font-size="12" font-weight="700">AP intérieur TP-Link</text>
+    <line x1="930" y1="200" x2="950" y2="200" stroke="#1d2a26" stroke-width="2"/>
+    <line x1="720" y1="250" x2="720" y2="290" stroke="#2e7d32" stroke-width="4"/><rect x="690" y="290" width="60" height="10" fill="#2e7d32"/>
+    <text x="580" y="70" font-size="13" font-weight="700">Quartier 2</text>
+  </g>
+  <text x="580" y="612" font-size="12" fill="#5d6b66">… jusqu'à 6 quartiers · stations 10.10.0.11-16 · AP 10.10.0.21-36</text>
+</svg>
+<div class="leg"><span><i class="sw" style="border-color:#1d2a26"></i>Ethernet / PoE (FTP blindé extérieur)</span><span><i class="sw" style="border-color:#1565c0;border-top-style:dashed"></i>Liaison radio 5 GHz</span>
+<span><i class="sw" style="border-color:#2e7d32"></i>Terre (cuivre)</span><span><i class="sw" style="border-color:#c62828"></i>Alimentation électrique</span><span><svg width="26" height="22" viewBox="-13 -11 26 22"><use href="#spd"/></svg>Parafoudre</span></div>
+</div>
+
+<div class="grid">
+<div class="card"><h2>2. Les parafoudres à installer</h2>
+<table><tr><th>Repère</th><th>Où</th><th>Quoi</th></tr>
+<tr><td><span class="tag">P1</span></td><td>Câble Starlink, à l'entrée du local</td><td>Parafoudre compatible Starlink (ou, avec l'adaptateur Ethernet Starlink, parafoudre RJ45 gigabit PoE). Masse reliée à la barrette de terre.</td></tr>
+<tr><td><span class="tag">P2</span></td><td>Chaque câble Ethernet qui sort dehors, <b>aux deux bouts</b> (côté mât et côté local)</td><td>Parafoudre RJ45 gigabit compatible PoE 24-48 V, blindé, avec borne de terre (ex. Ubiquiti ETH-SP-G2, TP-Link TL-ANT24SP pour coaxial). Fil de terre ≤ 50 cm.</td></tr>
+<tr><td><span class="tag">P3</span></td><td>Tableau électrique du site central</td><td>Parafoudre <b>type 1+2</b> (Iimp ≥ 12,5 kA) sur l'arrivée secteur, avec disjoncteur associé. Sur une installation solaire : parafoudre DC côté panneaux en plus.</td></tr>
+<tr><td><span class="tag">P4</span></td><td>Prise des appareils (Starlink, MikroTik, switch, box 4G)</td><td>Onduleur (UPS) <b>+</b> multiprise parafoudre type 3. L'onduleur garde la zone en marche pendant les coupures.</td></tr>
+<tr><td><span class="tag">P5</span></td><td>Antenne 4G extérieure (si utilisée)</td><td>Parafoudre coaxial (type N ou SMA) relié à la terre, avant l'entrée dans le local.</td></tr>
+<tr><td><span class="tag">Q</span></td><td>Chaque quartier</td><td>Parafoudre RJ45 (P2) entre la station radio et le switch PoE, et sur chaque câble qui va vers un AP. Coffret et mât reliés à un piquet de terre local.</td></tr>
+</table></div>
+
+<div class="card"><h2>3. La mise à la terre (le plus important)</h2>
+<ul>
+<li><b>Une seule terre pour tout le site</b> : piquets, mât, parafoudres, coffret et tableau électrique arrivent sur la <b>même barrette de terre</b>. Deux terres séparées créent une différence de tension pendant la foudre et grillent les appareils entre elles.</li>
+<li>Piquet en cuivre ou acier cuivré, <b>≥ 1,5 m</b>, enfoncé en terre humide ; si la terre est sèche (latérite), 2 à 3 piquets espacés de 3 m reliés entre eux. Objectif : <b>moins de 10 Ω</b> (à mesurer avec un telluromètre).</li>
+<li>Câble de terre du mât : cuivre <b>25 mm²</b> (16 mm² minimum), le plus <b>court et le plus droit</b> possible, sans boucle ni angle à 90°.</li>
+<li>Pointe paratonnerre au sommet du mât, <b>1 m au-dessus</b> de l'antenne Starlink et des radios : tout le matériel doit rester dans le cône de protection (45°).</li>
+<li>Arroser le piquet en saison sèche, vérifier les serrages et mesurer la terre <b>une fois par an, avant la saison des pluies</b>.</li>
+</ul></div>
+
+<div class="card"><h2>4. Câblage et bonnes pratiques</h2>
+<ul>
+<li>Câble Ethernet extérieur : <b>FTP/STP catégorie 6, gaine extérieure anti-UV</b>, connecteurs RJ45 blindés. Jamais de câble intérieur dehors.</li>
+<li>Faire une <b>boucle anti-goutte</b> sous chaque appareil et chaque entrée de câble.</li>
+<li>Ne jamais faire passer un câble Ethernet le long du câble de descente du paratonnerre : <b>au moins 50 cm d'écart</b>.</li>
+<li>Câbles extérieurs aussi courts que possible ; au-delà de 80 m, prévoir une liaison radio plutôt qu'un câble.</li>
+<li>Le routeur MikroTik, le switch principal et l'onduleur restent <b>à l'intérieur</b>, au sec et à l'ombre (la chaleur tue les alimentations).</li>
+<li>AP voisins sur des canaux différents (1, 6, 11) ; stations radio bien alignées sur la base.</li>
+</ul></div>
+
+<div class="card warn"><h2>5. En cas d'orage</h2>
+<ul>
+<li>Un parafoudre <b>protège mais ne garantit pas</b> : un coup de foudre direct peut tout détruire.</li>
+<li>Si un gros orage approche et que la zone peut s'arrêter : débrancher le câble Starlink et l'arrivée secteur du coffret.</li>
+<li>Après un orage : vérifier dans le tableau de bord <b>Réseau</b> que tous les points d'accès répondent ; un AP « muet » est souvent un parafoudre ou un injecteur PoE à changer.</li>
+<li>Garder en stock : 2 parafoudres RJ45, 1 injecteur PoE, 1 point d'accès, connecteurs RJ45 blindés.</li>
+<li>Remplacer un parafoudre qui a « pris » un coup (voyant éteint ou boîtier noirci).</li>
+</ul></div>
+</div>
+
+<div class="card"><h2>6. Liste du matériel de protection (site central + 2 quartiers)</h2>
+<table><tr><th>Article</th><th>Quantité</th><th>Usage</th></tr>
+<tr><td>Pointe paratonnerre + fixation mât</td><td>1 par mât (3)</td><td>Sommet des mâts</td></tr>
+<tr><td>Piquet de terre 1,5 m + collier</td><td>6 à 9</td><td>2-3 par site</td></tr>
+<tr><td>Câble cuivre 25 mm² (vert-jaune)</td><td>~40 m</td><td>Descentes et liaisons à la barrette</td></tr>
+<tr><td>Barrette de terre (MET)</td><td>3</td><td>Un point de terre unique par site</td></tr>
+<tr><td>Parafoudre RJ45 gigabit PoE avec borne de terre</td><td>10</td><td>P2 aux deux bouts de chaque câble extérieur + stock</td></tr>
+<tr><td>Parafoudre Starlink</td><td>1</td><td>P1</td></tr>
+<tr><td>Parafoudre tableau type 1+2</td><td>1</td><td>P3</td></tr>
+<tr><td>Onduleur 600-1000 VA + multiprise parafoudre</td><td>1 (+1 par quartier si secteur)</td><td>P4</td></tr>
+<tr><td>Câble FTP cat. 6 extérieur anti-UV + RJ45 blindés</td><td>selon distances</td><td>Liaisons Ethernet extérieures</td></tr>
+</table></div>
+<p class="sub">Document à imprimer (Ctrl+P). Faire réaliser la mise à la terre et le tableau électrique par un électricien qualifié.</p>
+</div></body></html>
