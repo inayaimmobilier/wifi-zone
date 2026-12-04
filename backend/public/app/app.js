@@ -382,7 +382,8 @@
   };
 
   // ====================================================================== GÉRANT : CODES
-  let codeFilter = 'all', codeQ = '', codeRows = [], codePricing = '';
+  let codeFilter = 'all', codeQ = '', codeRows = [], codePricing = '', codeSel = false;
+  const codePick = new Set();   // codes cochés en mode sélection
   const CF = [['all', 'Tous', 'total'], ['available', 'Disponibles', 'available'], ['sold', 'Vendus', 'sold'], ['used', 'Utilisés', 'used'], ['expired', 'Expirés', 'expired'], ['paper', 'Papier', 'paper'], ['disabled', 'Suspendus', 'disabled']];
   function codeState(r) {
     if (r.disabled) return '<span class="badge b-bad">Suspendu</span>';
@@ -401,15 +402,48 @@
     v.innerHTML = `<div class="searchbar"><input class="in" id="cq" placeholder="Code, lot ou numéro du client" value="${esc(codeQ)}" inputmode="search"></div>
       ${codePricing ? `<div class="chips"><button class="chip on" id="cpx">Forfait : ${esc(codeRows[0]?.label || 'choisi')} ✕</button></div>` : ''}
       <div class="chips">${CF.map(([k, l, n]) => `<button class="chip ${codeFilter === k ? 'on' : ''}" data-f="${k}">${l}<span class="n">${N(c[n])}</span></button>`).join('')}</div>
-      <div class="list" id="cl">${codeRows.length ? codeRows.map((r, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(r.code)}</b>
+      <div class="chips"><button class="chip ${codeSel ? 'on' : ''}" id="csel">☑ ${codeSel ? 'Terminer la sélection' : 'Sélectionner plusieurs codes'}</button>
+        ${codeSel ? '<button class="chip" id="call">Tout cocher</button>' : ''}</div>
+      <div class="list" id="cl">${codeRows.length ? codeRows.map((r, i) => `<div class="item" data-i="${i}">${codeSel ? `<input type="checkbox" data-ck="${r.id}" ${codePick.has(r.id) ? 'checked' : ''} style="width:22px;height:22px;margin-right:10px;flex:none">` : ''}<div class="tx"><b class="code">${esc(r.code)}</b>
         <span>${esc(r.label)} · ${r.sold_at ? 'vendu ' + dt(r.sold_at) : r.channel === 'paper' ? 'papier ' + esc(r.lot || '') : 'en stock'}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div>
         <div class="rt">${codeState(r)}</div></div>`).join('') : emptyBox('ticket', 'Aucun code ne correspond.')}</div>
-      ${codeRows.length < (c.matching || 0) ? '<button class="btn ghost sm more-btn" id="cm">Afficher plus</button>' : ''}`;
+      ${codeRows.length < (c.matching || 0) ? '<button class="btn ghost sm more-btn" id="cm">Afficher plus</button>' : ''}
+      ${codeSel ? `<div id="cbar" style="position:sticky;bottom:0;background:var(--card,#fff);padding:10px 0;box-shadow:0 -6px 14px rgba(0,0,0,.08);border-radius:14px 14px 0 0">
+        <div class="sub" id="cn" style="text-align:center;margin-bottom:8px">${codePick.size} code(s) sélectionné(s)</div>
+        <div class="grid2"><button class="btn danger sm" data-a="off">⛔ Suspendre</button><button class="btn soft sm" data-a="on">✅ Réactiver</button>
+          <button class="btn ghost sm" data-a="delay">⏱ Délai</button><button class="btn danger sm" data-a="del">🗑 Supprimer</button></div></div>` : ''}`;
     let t; $('#cq', v).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { codeQ = e.target.value.trim(); VIEWS.codes(v); }, 400); };
     $$('.chips', v).forEach((c) => { c.onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { codeFilter = b.dataset.f; VIEWS.codes(v); } }; });
     if ($('#cm', v)) $('#cm', v).onclick = () => VIEWS.codes(v, true);
     if ($('#cpx', v)) $('#cpx', v).onclick = () => { codePricing = ''; VIEWS.codes(v); };
-    $('#cl', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) codeSheet(codeRows[+it.dataset.i], v); };
+    $('#cl', v).onclick = (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const r = codeRows[+it.dataset.i];
+      if (!codeSel) return codeSheet(r, v);
+      const ck = it.querySelector('[data-ck]'); if (e.target !== ck) ck.checked = !ck.checked;
+      ck.checked ? codePick.add(r.id) : codePick.delete(r.id); $('#cn', v).textContent = codePick.size + ' code(s) sélectionné(s)';
+    };
+    $('#csel', v).onclick = () => { codeSel = !codeSel; codePick.clear(); VIEWS.codes(v); };
+    if ($('#call', v)) $('#call', v).onclick = () => { codeRows.forEach((r) => codePick.add(r.id)); VIEWS.codes(v); };
+    if ($('#cbar', v)) $('#cbar', v).onclick = async (e) => {
+      const b = e.target.closest('[data-a]'); if (!b) return;
+      const ids = [...codePick]; if (!ids.length) return toast('Coche d\u2019abord des codes');
+      try {
+        if (b.dataset.a === 'del') {
+          if (!await confirmSheet(`Supprimer ${ids.length} code(s) ?`, 'Le routeur les efface et coupe les clients connectés avec ces codes. Les ventes restent dans l\u2019historique.', 'Supprimer', true)) return;
+          const x = await api('/tickets/delete', { body: { zone: S.zone, ids } }); toast(x.deleted + ' code(s) supprimé(s) ✓');
+        } else if (b.dataset.a === 'delay') {
+          const h = await promptSheet('Délai d\'utilisation', 'En heures, compté depuis la 1re connexion (vide = celui du forfait)', { inputmode: 'decimal' });
+          if (h === null) return;
+          const x = await api('/tickets/validity', { body: { zone: S.zone, ids, validity_h: h || null } }); toast(`Délai modifié pour ${x.changed} code(s) ✓`);
+        } else {
+          const dis = b.dataset.a === 'off';
+          if (dis && !await confirmSheet(`Suspendre ${ids.length} code(s) ?`, 'Les clients concernés sont déconnectés.', 'Suspendre', true)) return;
+          const x = await api('/tickets/disable', { body: { zone: S.zone, ids, disabled: dis } }); toast(`${x.changed} code(s) ${dis ? 'suspendu(s)' : 'réactivé(s)'} ✓`);
+        }
+        codePick.clear(); codeSel = false; VIEWS.codes(v);
+      } catch (x) { oops(x); }
+    };
   };
   function codeSheet(r, v) {
     const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
@@ -419,7 +453,12 @@
         <span>Client</span><b>${esc(r.phone || '—')}</b></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
         ${r.disabled || r.expired ? `<button class="btn" data-on>✅ Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>⛔ Suspendre</button>'}
-        <button class="btn ghost" data-d>⏱ Changer le délai d'utilisation</button></div>`, (el, close) => {
+        <button class="btn ghost" data-d>⏱ Changer le délai d'utilisation</button>
+        <button class="btn ghost" data-x style="color:var(--bad)">🗑 Supprimer ce code</button></div>`, (el, close) => {
+      $('[data-x]', el).onclick = async () => {
+        close(); if (!await confirmSheet('Supprimer ce code ?', 'Le routeur l\u2019efface' + (r.online ? ' et coupe le client connecté' : '') + '. La vente reste dans l\u2019historique.', 'Supprimer', true)) return;
+        try { await api('/tickets/delete', { body: { zone: S.zone, ids: [r.id] } }); toast('Code supprimé ✓'); VIEWS.codes(v); } catch (x) { oops(x); }
+      };
       $('[data-c]', el).onclick = () => copy(msg);
       $('[data-w]', el).onclick = () => shareWA(msg, r.phone);
       const tog = async (dis) => { try { const x = await api('/tickets/disable', { body: { zone: S.zone, ids: [r.id], disabled: dis } }); close(); toast(dis ? 'Code suspendu ✓' : x.renewed ? 'Code remis à neuf ✓' : 'Code réactivé ✓'); VIEWS.codes(v); } catch (x) { oops(x); } };

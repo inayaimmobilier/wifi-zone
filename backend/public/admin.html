@@ -188,6 +188,8 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--c1s)}
           <button class="ghost small" id="cSusp" type="button">⛔ Suspendre la sélection</button>
           <button class="ghost small" id="cReact" type="button">✅ Réactiver la sélection</button>
           <button class="ghost small" id="cDelay" type="button">⏱ Délai de la sélection</button>
+          <button class="ghost small" id="cDel" type="button" style="color:var(--bad)">🗑 Supprimer la sélection</button>
+          <span class="muted" id="cSel" style="font-size:13px"></span>
         </div>
         <div class="scroll"><table id="codes"></table></div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button>
@@ -1177,13 +1179,25 @@ $('cDelay').onclick = async () => {
     await loadCodes(); $('cInfo').textContent = `Délai modifié pour ${r.changed} code(s). Un code expiré encore dans son nouveau délai est réactivé à la prochaine synchro.`; }
   catch (err) { oops(err); }
 };
+$('cDel').onclick = async () => {
+  const ids = checked(); if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
+  const rows = ids.map((id) => cRows.find((x) => x.id === id) || {});
+  const live = rows.filter((r) => r.online).length, sold = rows.filter((r) => r.status === 'sold' && !r.expired).length;
+  if (!confirm(`Supprimer ${ids.length} code(s) ?` + (sold ? `\n⚠️ ${sold} code(s) vendu(s) encore valable(s) : le client perd son accès.` : '') +
+    (live ? `\n⚠️ ${live} client(s) connecté(s) seront coupés.` : '') + '\nLes ventes restent dans l\'historique. Cette suppression est définitive.')) return;
+  try { const r = await api('/tickets/delete', { method:'POST', body: JSON.stringify({ zone: ZID, ids }) });
+    await loadCodes(); $('cInfo').textContent = `${r.deleted} code(s) supprimé(s) — effacés du routeur en quelques secondes.`; }
+  catch (err) { oops(err); }
+};
+// compteur de la sélection
+$('codes').addEventListener('change', () => { const n = checked().length; $('cSel').textContent = n ? n + ' sélectionné(s)' : ''; });
 $('cMore').onclick = () => loadCodes(true).catch(oops);
 $('cq').oninput = () => { clearTimeout(cTimer); cTimer = setTimeout(() => loadCodes().catch(() => {}), 350); };
 $('cPricing').onchange = () => loadCodes().catch(() => {});
 $('codesCard').addEventListener('click', (e) => {
   const f = e.target.closest('[data-cf]'); if (f) { cFilter = f.dataset.cf; loadCodes().catch(() => {}); return; }
   const t = e.target.closest('[data-ctoggle]'); if (t) setDisabled([+t.dataset.ctoggle], t.dataset.dis === '1');
-  if (e.target.id === 'cAll') document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = e.target.checked; });
+  if (e.target.id === 'cAll') { document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = e.target.checked; }); $('cSel').textContent = e.target.checked ? checked().length + ' sélectionné(s)' : ''; }
 });
 $('cPrint').onclick = () => {
   if (!cRows.length) return alert('Aucun code à imprimer.');

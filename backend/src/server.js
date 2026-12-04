@@ -924,7 +924,7 @@ app.get('/api/router/sync', async (req, res) => {
         `:log info "sync-tickets : portail mis a jour" } on-error={ :log warning "sync-tickets : portail non mis a jour" }`);
     }
     for (const t of purge) {
-      if (/^[A-Z0-9]{4,8}$/.test(t.code)) lines.push(`:do { /ip hotspot user remove [find name="${t.code}"]; /ip hotspot cookie remove [find user="${t.code}"] } on-error={}`);
+      if (/^[A-Z0-9]{4,8}$/.test(t.code)) lines.push(`:do { /ip hotspot active remove [find user="${t.code}"]; /ip hotspot user remove [find name="${t.code}"]; /ip hotspot cookie remove [find user="${t.code}"] } on-error={}`);
     }
     if (list.length || flags.length || accts.length || purge.length) {
       const ack = `${PUBLIC_URL}/api/router/ack?zone=${z.id}&token=${z.router_token}&batch=${batch}`;
@@ -3292,6 +3292,23 @@ app.post('/api/admin/tickets/disable', async (req, res) => {
     renewed = r.rowCount;
   }
   res.json({ changed: rowCount + renewed, renewed });
+});
+
+// Supprimer des codes : ils quittent la liste et la vente, le routeur les efface (connexion en cours coupée).
+// Les ventes déjà encaissées restent dans l'historique des ventes.
+app.post('/api/admin/tickets/delete', async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);
+  if (!ids.length) return res.status(400).json({ error: 'Aucun code choisi' });
+  try {
+    // jamais arrivés sur le routeur : rien à y effacer
+    const a = await db.query(`update tickets set retire=true, disabled=true, flag_pending=false, removed_at=now()
+       where id = any($1) and zone_id=$2 and not retire and status='pending_router'`, [ids, req.body.zone]);
+    // sur le routeur : effacés à la prochaine synchro
+    const b = await db.query(`update tickets set retire=true, disabled=true, flag_pending=false, flag_batch=null, purge_batch=null
+       where id = any($1) and zone_id=$2 and not retire`, [ids, req.body.zone]);
+    if (b.rowCount) wake(req.body.zone);
+    res.json({ deleted: a.rowCount + b.rowCount });
+  } catch (e) { console.error('tickets/delete', e.message); res.status(400).json({ error: 'Suppression impossible' }); }
 });
 
 // Export comptable CSV (s'ouvre dans Excel)
