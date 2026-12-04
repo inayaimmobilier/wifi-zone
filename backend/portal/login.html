@@ -664,7 +664,12 @@ function promoClaim(p, btn, msg) {
     function next() { left -= 3; if (left <= 0) go(); else setTimeout(poll, 3000); }
     poll();
   };
-  x.onerror = x.ontimeout = function () { btn.disabled = false; say('⚠️ Réseau occupé, réessaie dans un instant.'); };
+  // le portail n'a pas pu joindre le serveur directement : on passe par la page du serveur (même chemin que « Acheter »),
+  // qui prend le code puis renvoie le client se connecter ici
+  x.onerror = x.ontimeout = function () {
+    say('Un instant…');
+    location.href = SITE + '/promo.html?zone=' + ZONE + '&promo=' + p.id + '&mac=' + MAC + '&login=' + LOGIN;
+  };
   x.send(JSON.stringify({ zone: ZONE, promo: p.id, mac: mac }));
 }
 
