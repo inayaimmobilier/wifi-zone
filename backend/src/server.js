@@ -229,6 +229,9 @@ const migrated = (async () => {
     "alter table zones add column if not exists branches jsonb not null default '{}'::jsonb",
     // Adresse MAC d'un équipement : le routeur lui réserve son adresse IP (bail DHCP fixe)
     'alter table equipments add column if not exists mac text',
+    // Points d'accès trouvés tout seuls sur le réseau ; ceux que le gérant a retirés ne reviennent pas
+    'alter table equipments add column if not exists auto boolean not null default false',
+    "alter table zones add column if not exists equip_ignore jsonb not null default '[]'::jsonb",
     'alter table zones add column if not exists leases_hash text',
     'alter table zones add column if not exists branches_hash text',
     // Portail personnalisé (couleurs, logo, textes) et empreinte de la version installée sur le routeur
@@ -978,6 +981,11 @@ app.get('/api/router/sync', async (req, res) => {
       ' :local i [/interface bridge host get $b on-interface];' +
       ' :if (($bc < 20) && ([:pick $i 0 5] = "ether") && ([:len [/ip dhcp-server lease find mac-address=$m]] = 0) && ([:len [/ip hotspot active find mac-address=$m]] = 0)) do={' +
       ' :set bc ($bc + 1); :set d ($d . "\\nb=" . $m . ";" . $i) } } } on-error={};' +
+      // voisins réseau (points d'accès qui s'annoncent : TP-Link Omada, Ubiquiti, MikroTik…) : mac ; ip ; nom ; plateforme ; modèle ; port
+      ' :do { :local nc 0; :foreach x in=[/ip neighbor find] do={ :if ($nc < 20) do={ :set nc ($nc + 1); :local m ""; :local a ""; :local id ""; :local pf ""; :local bd ""; :local it "";' +
+      ' :do { :set m [/ip neighbor get $x mac-address] } on-error={}; :do { :set a [/ip neighbor get $x address] } on-error={}; :do { :set id [/ip neighbor get $x identity] } on-error={};' +
+      ' :do { :set pf [/ip neighbor get $x platform] } on-error={}; :do { :set bd [/ip neighbor get $x board] } on-error={}; :do { :set it [:tostr [/ip neighbor get $x interface]] } on-error={};' +
+      ' :set d ($d . "\\nn=" . $m . ";" . $a . ";" . $id . ";" . $pf . ";" . $bd . ";" . $it) } } } on-error={};' +
       // points d'accès / antennes de la zone : répondent-ils ? (2 pings chacun)
       (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={ :local r 0; :do { :set r [/ping $ip count=2 interval=300ms] } on-error={}; :set d ($d . "\\ne=" . $ip . ";" . $r) };` : '') +
       ` :set d ($d . "\\nactive=" . $n); /tool fetch url="${rep}" mode=https check-certificate=yes http-method=post` +
@@ -1239,6 +1247,53 @@ app.get('/api/router/cmd-ack', async (req, res) => {
   res.type('text/plain').send('# ok\n');
 });
 
+// ---- Points d'accès trouvés tout seuls : ils apparaissent dans « Réseau » sans rien saisir.
+// Retenus : les voisins réseau (l'appareil s'annonce : LLDP / MNDP / CDP), les appareils branchés en câble sans DHCP,
+// et les bails DHCP d'un fabricant de points d'accès (ou au nom d'un point d'accès). Jamais un téléphone (adresse MAC
+// aléatoire ou nom de téléphone), jamais un appareil que le gérant a retiré.
+const AP_OUI = new Set(['7C:B5:9B', '50:C7:BF', '60:E3:27', '98:DA:C4', 'A4:2B:B0', 'C0:4A:00', 'EC:08:6B', 'F4:F2:6D', '14:CC:20', '18:A6:F7',
+  '30:B5:C2', '54:AF:97', '74:DA:88', '84:16:F9', 'AC:84:C6', 'B0:4E:26', 'C4:6E:1F', 'D8:07:B6', 'E8:48:B8', '5C:A6:E6',   // TP-Link
+  '24:A4:3C', '44:D9:E7', '68:72:51', '78:8A:20', '80:2A:A8', 'B4:FB:E4', 'DC:9F:DB', 'F0:9F:C2', 'FC:EC:DA', '74:83:C2', 'E0:63:DA', '18:E8:29', '70:A7:41', // Ubiquiti
+  '4C:5E:0C', '6C:3B:6B', 'D4:CA:6D', 'E4:8D:8C', '48:8F:5A', '74:4D:28', 'CC:2D:E0', 'B8:69:F4', '2C:C8:1B', 'DC:2C:6E', '18:FD:74', '64:D1:54']); // MikroTik
+const PHONE_RE = /iphone|ipad|android|galaxy|redmi|xiaomi|tecno|infinix|itel|oppo|vivo|huawei|honor|realme|pixel|nokia|samsung|^s\d\d|^a\d\d|desktop|laptop|^pc|macbook|windows/i;
+const AP_NAME_RE = /^(eap|tl-|archer|deco|cpe|wa\d|wl\d|omada|uap|u6|nano|loco|tenda|cudy|mercusys|re\d|ap[-_ ]?\d|access.?point|mikrotik|cap|hap|wap|ubnt|reyee|ruijie)/i;
+const randomMac = (m) => /^.[26AE]/i.test(m);
+async function autoEquip(z, nbs, leases) {
+  if (!nbs.length && !leases.length) return;
+  const { rows: eq } = await db.query('select ip, mac from equipments where zone_id=$1', [z.id]);
+  const { rows: [zz] } = await db.query('select equip_ignore from zones where id=$1', [z.id]);
+  const known = new Set(eq.map((e) => e.mac).filter(Boolean)), ign = new Set(zz?.equip_ignore || []), used = new Set(eq.map((e) => e.ip));
+  const ouis = new Set([...AP_OUI, ...eq.filter((e) => e.mac).map((e) => e.mac.slice(0, 8))]);
+  const lease = new Map(leases.filter((l) => !l.nodhcp).map((l) => [l.mac, l]));
+  const cands = new Map();
+  for (const n of nbs) {
+    if (/^ether1(,|$)/.test(n.port)) continue;                       // côté Starlink : pas un équipement de la zone
+    cands.set(n.mac, { mac: n.mac, ip: lease.get(n.mac)?.ip || n.ip, name: n.name, model: n.model });
+  }
+  for (const l of leases) {
+    if (cands.has(l.mac) || randomMac(l.mac)) continue;
+    const nm = l.nodhcp ? '' : l.name;
+    if (PHONE_RE.test(nm)) continue;
+    if (l.nodhcp || ouis.has(l.mac.slice(0, 8)) || AP_NAME_RE.test(nm)) cands.set(l.mac, { mac: l.mac, ip: l.nodhcp ? '' : l.ip, name: nm, model: '' });
+  }
+  let added = 0;
+  for (const c of cands.values()) {
+    if (known.has(c.mac) || ign.has(c.mac) || added >= 5) continue;
+    // adresse : celle qu'il a déjà dans le réseau des clients (le routeur la lui réserve) ; sinon il est en adresse fixe ailleurs
+    let ip = /^10\.10\.\d+\.\d+$/.test(c.ip) && c.ip !== '10.10.0.1' && !used.has(c.ip) ? c.ip : '';
+    const fixed = !ip;
+    if (fixed) ip = 'adresse fixe ' + c.mac.slice(-5);
+    const vendor = c.mac.slice(0, 8) === '7C:B5:9B' || /tp-?link|eap|archer|deco/i.test(c.model + c.name) ? 'TP-Link' : '';
+    const name = (c.name && !/^[0-9A-F:]+$/i.test(c.name) ? c.name : 'Point d\'accès ' + (vendor ? vendor + ' ' : '') + c.mac.slice(-5)).slice(0, 40);
+    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,mac,auto) values($1,$2,'ap',$3,$4,$5,true)
+       on conflict (zone_id, ip) do nothing returning id`, [z.id, name, (c.model || vendor || null), ip, c.mac]);
+    if (!e) continue;
+    added++; known.add(c.mac); used.add(ip);
+    await raise(z, 'eq_new:' + c.mac, 'warn', `nouveau point d'accès détecté sur le réseau : « ${name} » (${c.mac}${fixed ? ', en adresse fixe : mets-le en DHCP pour le surveiller' : ', ' + ip}). Il apparaît dans Réseau ; retire-le s'il ne fait pas partie de la zone.`, true).catch(() => {});
+  }
+  if (added) wake(z.id);   // le routeur réserve tout de suite leur adresse
+}
+
 // Bail DHCP fixe pour chaque équipement déclaré avec son adresse MAC : il reçoit toujours son adresse IP.
 // Seuls les bails créés par la plateforme (commentaire wz-eq) sont remplacés.
 async function leasesScript(zoneId) {
@@ -1347,11 +1402,15 @@ async function recordUsage(z, sessions) {
 app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
-      if (k === 'b') {                                   // appareil branché sans bail DHCP : mac ; port
+      if (k === 'n') {                                   // voisin réseau : mac ; ip ; nom ; plateforme ; modèle ; port
+        const [mac, ip, id, pf, bd, it] = v.split(';');
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && nbs.length < 20)
+          nbs.push({ mac: mac.toUpperCase(), ip: IPV4.test(ip || '') ? ip : '', name: txt(id, 40), model: txt(bd || pf, 40), port: txt(it, 30) });
+      } else if (k === 'b') {                                   // appareil branché sans bail DHCP : mac ; port
         const [mac, port] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && leases.length < 60)
           leases.push({ mac: mac.toUpperCase(), ip: 'adresse fixe (pas de DHCP)', name: 'Appareil sans nom sur ' + txt(port, 12), nodhcp: true });
@@ -1397,6 +1456,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
     await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at), wan=$7 where zone_id=$1',
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
        ['0', '1', '2'].includes(kv.wan) ? kv.wan : null]);
+    await autoEquip(z, nbs, leases).catch((e) => console.error('autoEquip', e.message));
     // Bascule Starlink <-> 4G : le gérant est prévenu
     if (kv.wan === '2') await raise(z, 'failover', 'warn', 'Starlink n\'a plus internet : la zone fonctionne sur la 4G de secours (données mobiles).').catch(() => {});
     if (kv.wan === '1') await clear(z, 'failover', 'Starlink est revenu : la zone repasse sur Starlink.').catch(() => {});
@@ -2263,7 +2323,7 @@ function eqFields(b, z) {
 }
 app.get('/api/admin/equipments', async (req, res) => {
   const [{ rows }, { rows: [st] }, { rows: [z] }] = await Promise.all([
-    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since
+    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since, auto
       from equipments where zone_id=$1 order by branch nulls last, ip`, [req.query.zone]).catch(() => ({ rows: [] })),
     db.query('select leases from router_status where zone_id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
     db.query('select leases_hash from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
@@ -2300,6 +2360,8 @@ app.patch('/api/admin/equipments/:id', async (req, res) => {
   } catch (e) { res.status(400).json({ error: /unique/.test(e.message) ? 'Adresse IP déjà utilisée' : e.message }); }
 });
 app.delete('/api/admin/equipments/:id', async (req, res) => {
+  const { rows: [gone] } = await db.query('select mac, auto, name, ip from equipments where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rows: [] }));
+  if (gone?.auto && gone.mac) await db.query("update zones set equip_ignore = equip_ignore || to_jsonb($2::text) where id=$1 and not equip_ignore ? $2", [req.query.zone, gone.mac]).catch(() => {});
   const { rowCount } = await db.query('delete from equipments where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   await db.query("update alerts set resolved_at=now() where zone_id=$1 and kind=$2 and resolved_at is null", [req.query.zone, 'eq:' + req.params.id]).catch(() => {});
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });

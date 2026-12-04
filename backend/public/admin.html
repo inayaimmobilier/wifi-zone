@@ -1421,10 +1421,10 @@ async function loadNetwork(auto) {
   if (!$('eqBranch').options.length) $('eqBranch').innerHTML = '<option value="">—</option>' + BR.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   $('eqTbl').innerHTML = eq.length ? `<tr><th>État</th><th>Nom</th><th>Type</th><th>Modèle</th><th>Adresse IP</th><th>Branché sur</th><th>Dernière réponse</th><th></th></tr>` +
     eq.map((e) => `<tr><td>${e.up == null ? '<span class="chip grey">pas encore vérifié</span>' : e.up ? '<span class="chip ok">🟢 répond</span>' : `<span class="chip bad">🔴 muet${e.down_since ? ' depuis ' + dt(e.down_since) : ''}</span>`}</td>
-      <td><b>${esc(e.name)}</b></td><td>${KINDS[e.kind] || esc(e.kind)}</td><td class="muted">${esc(e.model || '—')}</td>
+      <td><b>${esc(e.name)}</b>${e.auto ? `<div class="muted" style="font-size:11px">🔎 trouvé tout seul sur le réseau</div>` : ''}</td><td>${KINDS[e.kind] || esc(e.kind)}</td><td class="muted">${esc(e.model || '—')}</td>
       <td><span class="code" style="font-size:14px">${esc(e.ip)}</span>${e.mac ? `<div class="muted" style="font-size:11px">📌 ${esc(e.mac)}</div>` : ''}</td><td>${esc((BR.find(([k]) => k === e.branch) || [, '—'])[1])}</td>
       <td class="muted">${dt(e.last_ok_at)}</td>
-      <td style="white-space:nowrap"><button type="button" class="small ghost" data-eqmac="${e.id}" title="Réserver son adresse IP par son adresse MAC">📌 MAC</button>
+      <td style="white-space:nowrap"><button type="button" class="small ghost" data-eqren="${e.id}" title="Renommer">✏️</button> <button type="button" class="small ghost" data-eqmac="${e.id}" title="Réserver son adresse IP par son adresse MAC">📌 MAC</button>
         <button type="button" class="small ghost" data-eqdel="${e.id}">Retirer</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun équipement déclaré pour cette zone.</td></tr>';
   $('brState').className = 'chip ' + (br.applied ? 'ok' : 'pending');
@@ -1458,6 +1458,13 @@ $('eqSeen').onchange = () => {
   }
 };
 $('eqTbl').addEventListener('click', async (e) => {
+  const rn = e.target.closest('[data-eqren]');
+  if (rn) {
+    const q = EQ.find((x) => String(x.id) === rn.dataset.eqren); if (!q) return;
+    const v = prompt('Nom de cet équipement (ex. Maquis, Maison Koffi) :', q.name); if (v === null || !v.trim()) return;
+    try { await api(`/equipments/${q.id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, name: v }) }); loadNetwork(); } catch (err) { oops(err); }
+    return;
+  }
   const m = e.target.closest('[data-eqmac]');
   if (m) {
     const q = EQ.find((x) => String(x.id) === m.dataset.eqmac);
