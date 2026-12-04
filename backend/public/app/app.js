@@ -500,21 +500,23 @@
     if (S.role === 'admin') {
       setTitle('Plus', zoneObj().name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
-      v.innerHTML = `<div class="sec-title">Gestion</div><div class="list">
+      v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
-          ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}
-          ${it('plans', 'tag', 'Forfaits & prix', 'Prix, mise en vente')}
-          ${it('devices', 'shield', 'Accès libres & appareils bloqués', 'Sans code, ou interdits')}
-          ${it('ads', 'tag', 'Publicités', 'Portail : bannières, plein écran, statistiques')}
+          ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
+        <div class="sec-title">Offre</div><div class="list">
+          ${it('plans', 'tag', 'Forfaits', 'Prix, débit, mise en vente')}
           ${it('promos', 'ticket', 'Promos gratuites', 'Accès offerts : 24 h, 3 jours… sur le portail')}
+          ${it('ads', 'tag', 'Portail & publicités', 'Bannières, plein écran, vidéos, statistiques')}
           ${it('qrwifi', 'wifi', 'QR code Wi-Fi à imprimer', 'Le client scanne : connecté au Wi-Fi, portail ouvert')}</div>
         <div class="sec-title">Réseau</div><div class="list">
-          ${it('usage', 'chart', 'Consommation de données', 'Par heure, jour, mois · classement des clients')}
-          ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}
-          ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
           ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
+          ${it('devices', 'shield', 'Accès libres', 'Appareils sans code, ou bloqués')}
+          ${it('usage', 'chart', 'Consommation', 'Par heure, jour, mois · classement des clients')}
+          ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}</div>
+        <div class="sec-title">Administration</div><div class="list">
+          ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
           ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
-          ${it('full', 'globe', 'Tableau de bord complet', 'Portail, équipements, réglages avancés')}</div>
+          ${it('full', 'globe', 'Tableau de bord complet', 'Équipements, portail, réglages avancés')}</div>
         <div class="sec-title">Sécurité</div><div class="list">
           ${it('security', 'lock', 'Sécurité', (pin ? 'Code PIN actif' : 'Code PIN non activé') + ' · appareils connectés')}
           <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
