@@ -681,7 +681,10 @@ if (CFG.trial > 0) {   // essai gratuit activé pour cette zone
 /* Personnalisation (Tableau de bord > Portail) : logo et message d'annonce */
 if (CFG.logo) {
   var lg = document.createElement('img');
-  lg.src = CFG.logo; lg.alt = ''; lg.style.cssText = 'display:block;max-width:120px;max-height:60px;margin:0 auto 6px;border-radius:12px;object-fit:contain';
+  lg.alt = ''; lg.style.cssText = 'display:block;max-width:min(250px,72vw);max-height:64px;margin:0 auto 6px;border-radius:12px;object-fit:contain';
+  // logo en largeur (il porte déjà le nom de la zone) : le titre en dessous ferait doublon
+  lg.onload = function () { if (lg.naturalWidth > lg.naturalHeight * 2.2) { var h = byId('zname'); h.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)'; lg.style.marginBottom = '10px'; } };
+  lg.src = CFG.logo;
   var sv = document.querySelector('.hero .wifi'); sv.parentNode.replaceChild(lg, sv);
 }
 if (CFG.notice) {

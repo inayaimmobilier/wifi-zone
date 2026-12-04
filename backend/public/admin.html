@@ -1636,16 +1636,21 @@ $('adTbl').addEventListener('click', async (e) => {
     await loadAds(); loadPortal(true);
   } catch (err) { oops(err); }
 });
-// Logo : réduit dans le navigateur (300 px max) pour rester léger sur le routeur
+// Logo : réduit dans le navigateur (640 px max, net sur les écrans de téléphone) pour rester léger sur le routeur
 $('ptLogoFile').onchange = () => {
   const f = $('ptLogoFile').files[0]; if (!f) return;
   const img = new Image(), url = URL.createObjectURL(f);
   img.onload = () => {
-    const k = Math.min(1, 300 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    const k = Math.min(1, 640 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
     cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
     cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
     let data = cv.toDataURL('image/png');
     if (data.length > 110000) data = cv.toDataURL('image/jpeg', 0.82);   // photo : JPEG plus léger
+    if (data.length > 120000 && k * Math.max(img.width, img.height) > 300) {   // trop lourd : on retombe à 300 px
+      const k2 = 300 / Math.max(img.width, img.height); cv.width = Math.round(img.width * k2); cv.height = Math.round(img.height * k2);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); data = cv.toDataURL('image/png');
+      if (data.length > 110000) data = cv.toDataURL('image/jpeg', 0.82);
+    }
     if (data.length > 120000) { alert('Image trop lourde même réduite : choisis un logo plus simple.'); return; }
     PT.logo = data; showLogo(); preview(); URL.revokeObjectURL(url);
   };
