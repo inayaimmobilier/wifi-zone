@@ -88,6 +88,11 @@
   .promo p { margin:4px 0 10px; font-size:13.5px; line-height:1.35; }
   .promo .btn { background:var(--brand); color:#fff; }
   .promo .pm { font-size:13px; margin-top:8px; font-weight:700; }
+  .promo .pcode { background:#fff; color:var(--brand); border:2px dashed var(--brand); border-radius:12px; padding:10px; margin:0 0 10px;
+    font:800 26px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing:3px; user-select:all; -webkit-user-select:all; }
+  .promo .pbtns { display:flex; gap:8px; }
+  .promo .pbtns .btn { flex:1; }
+  .promo .ghostb { background:#fff !important; color:var(--brand) !important; border:2px solid var(--brand); }
   .err-raw { font-size:11px; font-weight:400; opacity:.55; margin-top:10px; word-break:break-word; }
 
   .offers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -658,6 +663,26 @@ function adFull(a, done) {
   var box = byId('promos');
   list.forEach(function (p) {
     var d = document.createElement('div'); d.className = 'promo';
+    if (p.c) {   // code partagé : affiché ici, le client le copie ou touche « Me connecter »
+      d.innerHTML = '<b></b><p></p><div class="pcode"></div><div class="pbtns"><button type="button" class="btn ghostb">📋 Copier</button><button type="button" class="btn">Connecter</button></div><div class="pm" hidden></div>';
+      d.querySelector('b').textContent = '🎉 ' + p.t;
+      var fin = ''; try { if (p.e) { var e = new Date(p.e); fin = ' · jusqu’au ' + e.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' ' + e.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); } } catch (er) {}
+      d.querySelector('p').textContent = p.d + fin;
+      d.querySelector('.pcode').textContent = p.c;
+      var bs = d.querySelectorAll('.pbtns button'), pm = d.querySelector('.pm');
+      bs[0].onclick = function () {
+        codeEl.value = p.c;
+        var ok = false; try { var t = document.createElement('textarea'); t.value = p.c; document.body.appendChild(t); t.select(); ok = document.execCommand('copy'); document.body.removeChild(t); } catch (er) {}
+        try { if (navigator.clipboard) navigator.clipboard.writeText(p.c); } catch (er) {}
+        pm.hidden = false; pm.textContent = 'Code copié et collé dans la case « Code ». Touche « Connecter ».';
+      };
+      bs[1].onclick = function () {
+        var go = function () { codeEl.value = p.c; pm.hidden = false; pm.textContent = 'Connexion…'; if (seConnecter()) document.login.submit(); };
+        var ads = ADS.filter(function (a) { return a.a === 'trial'; });   // pub prévue pour les accès gratuits
+        if (ads.length) adFull(adPick(ads), go); else go();
+      };
+      box.appendChild(d); return;
+    }
     d.innerHTML = '<b></b><p></p><button type="button" class="btn">🎁 J’en profite</button><div class="pm" hidden></div>';
     d.querySelector('b').textContent = '🎉 ' + p.t;
     d.querySelector('p').textContent = p.d + (p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone');

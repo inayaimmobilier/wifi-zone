@@ -162,6 +162,9 @@ const migrated = (async () => {
     `create table if not exists promo_claims (
        id bigserial primary key, promo_id integer not null references promos(id) on delete cascade, mac text not null,
        day date not null default current_date, code text not null, created_at timestamptz not null default now(), unique (promo_id, mac, day))`,
+    // Promo « code partagé » : UN code affiché sur le portail, utilisable par N personnes en même temps, valable X h/jours
+    'alter table promos add column if not exists shared boolean not null default false',
+    'alter table promos add column if not exists code text',
     // Consommation de données : par heure (gardée 62 jours) et par jour (gardée), par code / compte client.
     // usage_last = derniers compteurs vus pour chaque session (on n'enregistre que la différence)
     `create table if not exists usage_hourly (
@@ -744,11 +747,16 @@ async function withAds(z) {
      where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
      order by id limit ${MAX_LIVE_ADS}`, [z.id]).catch(() => ({ rows: [] }));
   // promos gratuites en cours (bouton 🎁 du portail) ; le portail se met à jour au début et à la fin de chaque promo
-  const { rows: promos } = await db.query(`select o.id, o.title, o.repeat, p.uptime, p.validity_s, p.data_mb from promos o join pricings p on p.id=o.pricing_id
+  // Code partagé : affiché seulement quand il existe sur le routeur et qu'il est encore valable
+  const { rows: promos } = await db.query(`select o.id, o.title, o.repeat, o.shared, o.code, o.ends_at, p.uptime, p.validity_s, p.data_mb, p.shared_users from promos o join pricings p on p.id=o.pricing_id
      where o.zone_id=$1 and o.active and (o.starts_at is null or o.starts_at <= now()) and (o.ends_at is null or o.ends_at > now())
-       and (o.max_claims is null or (select count(*) from promo_claims c where c.promo_id=o.id) < o.max_claims)
+       and (o.shared or o.max_claims is null or (select count(*) from promo_claims c where c.promo_id=o.id) < o.max_claims)
+       and (not o.shared or exists(select 1 from tickets t where t.zone_id=o.zone_id and t.code=o.code and t.promo_id=o.id
+                                    and t.status in ('free','sold') and not t.disabled and not t.expired))
      order by o.id limit 3`, [z.id]).catch(() => ({ rows: [] }));
-  return { ...z, ads: rows, promos: promos.map((o) => ({ id: o.id, t: o.title, d: promoDesc(o), r: o.repeat })) };
+  return { ...z, ads: rows, promos: promos.map((o) => o.shared
+    ? { id: o.id, t: o.title, d: 'Internet gratuit, code valable ' + durTxt(o.uptime), c: o.code, e: o.ends_at, n: o.shared_users }
+    : { id: o.id, t: o.title, d: promoDesc(o), r: o.repeat }) };
 }
 
 // Le routeur récupère ici un script .rsc qui crée les nouveaux tickets.
@@ -781,7 +789,7 @@ app.get('/api/router/sync', async (req, res) => {
         from pricings p
        where t.pricing_id=p.id and t.zone_id=$1 and t.status = any($2)
          and t.id in (select id from tickets where zone_id=$1 and status = any($2) order by id limit 300)
-      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb`, [z.id, statuses, batch]);
+      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb, (p.promo and p.shared_users > 1) as shared`, [z.id, statuses, batch]);
     // Codes suspendus / réactivés depuis le tableau de bord, pas encore appliqués par le routeur
     const { rows: flags } = await client.query(`
       update tickets t set flag_batch=$2 from pricings p
@@ -856,7 +864,7 @@ app.get('/api/router/sync', async (req, res) => {
     }
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
-        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.uptime}${t.data_mb > 0 ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
+        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.shared ? '0s' : t.uptime}${t.data_mb > 0 && !t.shared ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
     }
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
@@ -1580,7 +1588,7 @@ async function clear(z, kind, message) {
   if (rowCount && message) await notify(`🟢 ${z.name} : ${message}`, z.id);
 }
 
-const OFFLINE_MIN = Number(process.env.ALERT_OFFLINE_MIN || 10);
+const OFFLINE_MIN = Number(process.env.ALERT_OFFLINE_MIN || 5);
 const LOW_STOCK = Number(process.env.ALERT_LOW_STOCK || 5);
 async function monitor() {
   await expireDue(null);   // délais d'utilisation dépassés (toutes les zones)
@@ -2691,7 +2699,8 @@ app.delete('/api/admin/ads/:id/video', async (req, res) => {
 
 // ---------------------------------------------------------------- PROMOS GRATUITES (gérant)
 app.get('/api/admin/promos', async (req, res) => {
-  const { rows } = await db.query(`select o.id, o.title, o.starts_at, o.ends_at, o.max_claims, o.repeat, o.active, o.created_at,
+  const { rows } = await db.query(`select o.id, o.title, o.starts_at, o.ends_at, o.max_claims, o.repeat, o.active, o.created_at, o.shared, o.code, p.shared_users,
+       (select t.status from tickets t where t.zone_id=o.zone_id and t.promo_id=o.id and t.code=o.code) as code_status,
        p.uptime, p.validity_s, p.data_mb, p.rate_down_k, p.rate_up_k,
        (select count(*) from promo_claims c where c.promo_id=o.id)::int as claims,
        (select count(*) from promo_claims c where c.promo_id=o.id and c.day=current_date)::int as claims_today,
@@ -2733,18 +2742,49 @@ app.post('/api/admin/promos', async (req, res) => {
     const down = Math.round(Number(b.rate_down_m || 2) * 1000), up = b.rate_up_m ? Math.round(Number(b.rate_up_m) * 1000) : down;
     if (!(down >= 64 && down <= 1000000 && up >= 64 && up <= 1000000)) throw new Error('Débit : 0,064 à 1000 Mbit/s');
     let data = null;
-    if (b.data_mb !== undefined && b.data_mb !== null && b.data_mb !== '') {
+    if (b.mode !== 'shared' && b.data_mb !== undefined && b.data_mb !== null && b.data_mb !== '') {
       data = Number(b.data_mb); if (!Number.isInteger(data) || data < 50 || data > 1000000) throw new Error('Volume : 50 Mo à 1 000 Go');
+    }
+    // Code partagé : un seul code affiché sur le portail, N personnes connectées en même temps avec,
+    // valable « durée » à partir du début de la promo (pas de compteur par personne, pas de volume commun)
+    const shared = b.mode === 'shared';
+    let users = 1, code = null;
+    if (shared) {
+      users = Number(b.users);
+      if (!Number.isInteger(users) || users < 2 || users > 1000) throw new Error('Nombre de personnes en même temps : 2 à 1000');
+      code = String(b.code || '').trim().toUpperCase();
+      if (code && !/^[A-Z0-9]{4,16}$/.test(code)) throw new Error('Code : 4 à 16 lettres ou chiffres, sans espace');
+      const start = f.starts_at || new Date(), end = new Date(start.getTime() + durSec(uptime) * 1000);
+      f.starts_at = start;
+      if (!f.ends_at || f.ends_at > end) f.ends_at = end;
+      if (f.ends_at <= start) throw new Error('La fin doit être après le début');
+      f.max_claims = null; f.repeat = 'once'; data = null;
     }
     const c = await db.connect();
     try {
       await c.query('begin');
       const { rows: [p] } = await c.query(`insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb,active,promo)
-         values($1,'tmp',$2,0,$3,999,'smartphone',$4,$5,1,$6,$7,false,true) returning id`, [z.id, ('🎁 ' + f.title).slice(0, 30), uptime, up, down, validity, data]);
+         values($1,'tmp',$2,0,$3,999,'smartphone',$4,$5,$8,$6,$7,false,true) returning id`, [z.id, ('🎁 ' + f.title).slice(0, 30), uptime, up, down, shared ? durSec(uptime) : validity, data, users]);
       await c.query("update pricings set profile='F' || id where id=$1", [p.id]);
       const keys = Object.keys(f), ph = keys.map((_, i) => '$' + (i + 3)).join(',');
       const { rows: [o] } = await c.query('insert into promos(zone_id,pricing_id,' + keys.join(',') + ') values($1,$2,' + ph + ') returning id', [z.id, p.id, ...keys.map((k) => f[k])]);
+      if (shared) {
+        if (code) {
+          const { rows: dup } = await c.query('select 1 from tickets where zone_id=$1 and code=$2 union all select 1 from accounts where zone_id=$1 and upper(login)=$2', [z.id, code]);
+          if (dup.length) throw new Error('Ce code existe déjà dans la zone : choisis-en un autre (ou laisse vide)');
+        }
+        let made = null;
+        for (let i = 0; i < 6 && !made; i++) {
+          // first_used_at = début de la promo : le délai court pour tout le monde à partir de là
+          const r = await c.query(`insert into tickets(zone_id,pricing_id,code,validity_s,promo_id,first_used_at) values($1,$2,$3,$4,$5,$6)
+             on conflict do nothing returning code`, [z.id, p.id, code || newCode(), durSec(uptime), o.id, f.starts_at]);
+          if (r.rowCount) made = r.rows[0].code; else if (code) throw new Error('Ce code existe déjà dans la zone : choisis-en un autre');
+        }
+        if (!made) throw new Error('Réessaie');
+        await c.query('update promos set shared=true, code=$2 where id=$1', [o.id, made]);
+      }
       await c.query('commit');
+      if (shared) wake(z.id);
       res.json({ id: o.id });
     } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -2754,12 +2794,23 @@ app.patch('/api/admin/promos/:id', async (req, res) => {
     const f = promoFields(req.body || {}, false), keys = Object.keys(f);
     if (!keys.length) return res.json({ ok: true });
     const sets = keys.map((k, i) => k + '=$' + (i + 3)).join(',');
-    const { rowCount } = await db.query('update promos set ' + sets + ' where id=$1 and zone_id=$2', [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);
-    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Promo inconnue' });
+    const { rows: [o] } = await db.query('update promos set ' + sets + ' where id=$1 and zone_id=$2 returning id, zone_id, shared, code, active', [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);
+    if (!o) return res.status(404).json({ error: 'Promo inconnue' });
+    if (o.shared && f.active !== undefined) {
+      await db.query('update tickets set disabled=$3, flag_pending=true, flag_batch=null where zone_id=$1 and promo_id=$2 and code=$4 and not retire', [o.zone_id, o.id, !o.active, o.code]);
+      wake(o.zone_id);
+    }
+    res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 // Supprimer une promo : les codes déjà donnés restent valables jusqu'à leur fin
 app.delete('/api/admin/promos/:id', async (req, res) => {
+  // code partagé : retiré du routeur (sinon il resterait affiché ailleurs et utilisable par tout le monde)
+  const { rows: [sh] } = await db.query('select id, code from promos where id=$1 and zone_id=$2 and shared', [req.params.id, req.query.zone]).catch(() => ({ rows: [] }));
+  if (sh) {
+    await db.query("update tickets set retire=true, disabled=true, flag_pending=false, flag_batch=null, purge_batch=null where zone_id=$1 and promo_id=$2 and code=$3", [req.query.zone, sh.id, sh.code]).catch(() => {});
+    wake(req.query.zone);
+  }
   const { rowCount } = await db.query('delete from promos where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Promo inconnue' });
 });
