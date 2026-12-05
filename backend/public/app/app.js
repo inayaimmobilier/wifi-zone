@@ -905,7 +905,7 @@
     sheet(`<h2>${o ? 'Modifier la promo' : 'Nouvelle promo gratuite'}</h2>
       ${o ? '' : `<label class="f">Type de promo</label><select class="in" id="pk"><option value="shared">Code partagé affiché sur le portail</option><option value="perso">Un code par téléphone (🎁 J'en profite)</option></select>
       <div id="psh"><label class="f">Personnes connectées en même temps</label><input class="in" id="pn" type="number" inputmode="numeric" value="100">
-      <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="16" placeholder="vide = créé tout seul" style="text-transform:uppercase">
+      <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="8" placeholder="vide = créé tout seul" style="text-transform:uppercase">
       <p class="note">Le code s'affiche en grand sur le portail : le client le copie ou touche « Me connecter ». Valable pour tout le monde jusqu'à la fin du délai, compté dès le début de la promo.</p></div>`}
       <label class="f">Nom affiché aux clients</label><input class="in" id="pt" maxlength="40" value="${esc(o?.title || '')}" placeholder="Ex : Fête de l'indépendance">
       <label class="f">Durée d'internet offerte</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" value="${m[1] || 24}" ${fixed} style="flex:1">

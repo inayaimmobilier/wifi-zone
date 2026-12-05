@@ -2753,7 +2753,7 @@ app.post('/api/admin/promos', async (req, res) => {
       users = Number(b.users);
       if (!Number.isInteger(users) || users < 2 || users > 1000) throw new Error('Nombre de personnes en même temps : 2 à 1000');
       code = String(b.code || '').trim().toUpperCase();
-      if (code && !/^[A-Z0-9]{4,16}$/.test(code)) throw new Error('Code : 4 à 16 lettres ou chiffres, sans espace');
+      if (code && !/^[A-Z0-9]{4,8}$/.test(code)) throw new Error("Code : 4 à 8 lettres ou chiffres, sans espace");
       const start = f.starts_at || new Date(), end = new Date(start.getTime() + durSec(uptime) * 1000);
       f.starts_at = start;
       if (!f.ends_at || f.ends_at > end) f.ends_at = end;
