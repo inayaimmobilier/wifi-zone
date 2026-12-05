@@ -986,10 +986,11 @@ app.get('/api/router/sync', async (req, res) => {
       // heure synchronisée ? date de la dernière sauvegarde automatique ?
       ' :do { :set d ($d . "\\nntp=" . [:tostr [/system ntp client get status]]) } on-error={};' +
       ' :do { :local f [/file find name="wz-auto.backup"]; :if ([:len $f]>0) do={ :local t ""; :do { :set t [:tostr [/file get $f last-modified]] } on-error={ :do { :set t [:tostr [/file get $f creation-time]] } on-error={} }; :set d ($d . "\\nbk=" . $t) } } on-error={};' +
-      ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 150) do={ :local tl "";' +
+      ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 300) do={ :local tl ""; :local hn "";' +
+      ` :do { :set hn [/ip dhcp-server lease get [find mac-address=${ag('mac-address')}] host-name] } on-error={};` +
       ` :do { :set tl ${ag('session-time-left')} } on-error={}; :local lb ""; :do { :set lb ${ag('limit-bytes-total')} } on-error={};` +
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
-      ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl . ";" . $lb) } };` +
+      ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl . ";" . $lb . ";" . $hn) } };` +
       // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
       ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' +
       // appareils connectés au Wi-Fi mais sans code (pour les « autoriser » d'un clic dans le tableau de bord)
@@ -1423,7 +1424,25 @@ async function recordUsage(z, sessions) {
 }
 
 // Le routeur envoie son état toutes les 2 minutes (texte "clé=valeur", une ligne "s=" par client)
-app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
+// Type et marque d'un appareil, d'après le nom qu'il donne au réseau (DHCP) : « Galaxy-A14 », « iPhone-de-Awa »,
+// « DESKTOP-4F2K », « Redmi-Note-12 »… Sans nom : seulement « téléphone (adresse privée) » si l'adresse MAC est aléatoire.
+const DEV_BRANDS = [
+  [/iphone/i, 'Apple', 'phone', 'iPhone'], [/ipad/i, 'Apple', 'tablet', 'iPad'], [/macbook|imac|\bmac\b/i, 'Apple', 'pc', 'Mac'],
+  [/galaxy[-_ ]?tab|\bsm-t\d/i, 'Samsung', 'tablet'], [/galaxy|samsung|\bsm-[a-z]\d/i, 'Samsung', 'phone'],
+  [/redmi|xiaomi|\bpoco|\bmi[-_ ]\d/i, 'Xiaomi', 'phone'], [/tecno|camon|\bspark[-_ ]?\d|\bpova|\bpop[-_ ]?\d/i, 'Tecno', 'phone'],
+  [/infinix|\bhot[-_ ]?\d|\bzero[-_ ]?\d/i, 'Infinix', 'phone'], [/\bitel\b|^itel/i, 'itel', 'phone'],
+  [/huawei|honor|\bnova[-_ ]?\d/i, 'Huawei', 'phone'], [/oppo|\breno\d|realme|oneplus/i, 'Oppo / Realme', 'phone'], [/vivo/i, 'Vivo', 'phone'],
+  [/nokia/i, 'Nokia', 'phone'], [/motorola|\bmoto[-_ ]/i, 'Motorola', 'phone'], [/pixel/i, 'Google', 'phone'],
+  [/^desktop-|^laptop-|^win(dows)?[-_]|^pc[-_]/i, 'Windows', 'pc'], [/thinkpad|lenovo/i, 'Lenovo', 'pc'], [/^hp[-_]|elitebook|probook/i, 'HP', 'pc'],
+  [/dell|latitude|inspiron/i, 'Dell', 'pc'], [/\btv\b|bravia|roku|chromecast|firestick/i, '', 'tv'], [/^android/i, 'Android', 'phone'],
+];
+function devInfo(hn, mac) {
+  const name = txt(hn, 40);
+  const priv = /^.[26AE]/i.test(String(mac || ''));
+  for (const [re, brand, type, model] of DEV_BRANDS) if (re.test(name)) return { host: name, dt: type, db: brand + (model && !name.toLowerCase().startsWith(model.toLowerCase()) ? ' ' + model : '') };
+  return name ? { host: name, dt: priv ? 'phone' : '', db: '' } : { dt: priv ? 'phone' : '', db: '', priv };
+}
+app.post('/api/router/report', express.text({ type: () => true, limit: '160kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
     const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [];
@@ -1454,8 +1473,8 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '64kb' })
         const [login, up] = v.split(';');
         if (LOGIN_RE.test(login || '') && used.length < 2000) used.push([login, durS(up) || 0]);
       } else if (k === 's') {
-        const [user, ip, mac, up, bin, bout, left, lb] = v.split(';');
-        if (sessions.length < 150) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17),
+        const [user, ip, mac, up, bin, bout, left, lb, hn] = v.split(';');
+        if (sessions.length < 300) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17), ...devInfo(hn, mac),
           up: durS(up), dl: int(bout), ul: int(bin), left: durS(left),   // bytes-out = ce que le client télécharge
           ...(int(lb) > 0 ? { lb: int(lb) } : {}) });                     // volume permis pour cette session (forfaits en Go)
       } else kv[k] = v;

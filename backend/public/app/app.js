@@ -348,6 +348,7 @@
   }
 
   // ====================================================================== GÉRANT : EN DIRECT
+  let liveQ = '';   // recherche dans les clients connectés (gardée pendant les actualisations)
   VIEWS.live = async (v) => {
     if (!S.zones.length) await loadZones();
     setTitle('En direct', zoneObj().name);
@@ -358,16 +359,31 @@
       <div class="card"><h3>Clients sur 24 h</h3><div class="bars">${(d.hours || []).map((h) => `<div title="${h.h} h : ${h.max}" style="height:${Math.round(h.max / mx * 100)}%"></div>`).join('')}</div>
         <div class="bars-l"><span>${esc(d.hours?.[0]?.h || '')} h</span><span>maintenant</span></div></div>
       <div class="sec-title">Clients connectés</div>
-      <div class="list">${list.length ? list.map((c, i) => { const trial = /^T-/.test(c.user || '');
-        return `<div class="item" data-i="${i}"><div class="av">${trial ? '🎁' : I('user')}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`}</b>
+      ${list.length > 3 ? `<div class="searchbar"><input class="in" id="lq" type="search" placeholder="🔎 Code, appareil, marque, MAC ou IP" value="${esc(liveQ)}" autocomplete="off"></div>` : ''}
+      <div class="list" id="llist"></div>`;
+    // Appareil : type + marque d'après le nom qu'il donne au réseau ; adresse MAC aléatoire = téléphone récent
+    const priv = (c) => c.priv ?? /^.[26AE]/i.test(c.mac || '');
+    const devName = (c) => [c.db, c.host].filter(Boolean).join(' · ') || (priv(c) ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
+    const devIco = (c) => ({ phone: '📱', tablet: '📟', pc: '💻', tv: '📺' })[c.dt || (priv(c) ? 'phone' : '')] || '❔';
+    const hay = (c) => [c.user, c.label, c.db, c.host, c.mac, String(c.mac || '').replace(/[:-]/g, ''), c.ip, devName(c),
+      ({ phone: 'téléphone', pc: 'ordinateur pc', tablet: 'tablette', tv: 'télé tv' })[c.dt || (priv(c) ? 'phone' : '')] || ''].join(' ').toLowerCase();
+    let shown = list;
+    const draw = () => {
+      const q = liveQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      shown = q.length ? list.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : list;
+      $('#llist', v).innerHTML = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || '');
+        return `<div class="item" data-i="${i}"><div class="av" style="font-size:20px">${trial ? '🎁' : devIco(c)}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`} <span style="font-weight:500">${esc(devName(c))}</span></b>
           <span>${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
-        : emptyBox('live', 'Personne n\'est connecté pour l\'instant.')}</div>`;
+        : emptyBox('live', list.length ? 'Aucun client ne correspond à la recherche.' : 'Personne n\'est connecté pour l\'instant.');
+    };
+    draw();
+    if ($('#lq', v)) $('#lq', v).oninput = (e) => { liveQ = e.target.value; draw(); };
     $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
-    $('.list:last-of-type', v).onclick = (e) => {
+    $('#llist', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
-      const c = list[+it.dataset.i];
+      const c = shown[+it.dataset.i];
       sheet(`<h2>${/^T-/.test(c.user) ? 'Essai gratuit' : esc(c.user)}</h2><div class="sub">${esc(c.label || '')}</div>
-        <div class="kv"><span>Appareil</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
+        <div class="kv"><span>Appareil</span><b>${devIco(c)} ${esc(devName(c))}</b><span>Adresse MAC</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
           <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left ? dur(c.left) : '—'}</b></div>
         <div class="stack">${/^T-/.test(c.user) ? '' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}<button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
         if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.user); };
@@ -1321,7 +1337,7 @@
     if (S.role === 'admin') await loadZones().catch(oops);
     render();
     clearInterval(S.timer);
-    S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub) render(true); }, 10_000);
+    S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub && document.activeElement?.id !== 'lq') render(true); }, 10_000);
     if (store.get(PIN_KEY)) lockScreen();
   }
   // bouton « retour » d'Android : ferme la feuille ouverte, puis revient au menu

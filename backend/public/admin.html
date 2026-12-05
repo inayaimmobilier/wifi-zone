@@ -218,7 +218,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--c1);padding:0}
     <section class="page" id="p-live">
       <div class="pagehead"><h2>En direct <span id="liveAge" class="muted" style="font-size:14px;font-weight:400"></span></h2></div>
       <div class="card"><div class="grid minis" id="liveKpis"></div><div id="liveChart" style="margin-top:14px"></div></div>
-      <div class="card"><h3>Clients connectés</h3><div class="scroll"><table id="sessions"></table></div></div>
+      <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+          <h3 style="margin:0;flex:1">Clients connectés <span id="lqn" class="muted" style="font-weight:600;text-transform:none;letter-spacing:0"></span></h3>
+          <input id="lq" type="search" placeholder="🔎 Chercher : code, appareil, marque, MAC, adresse IP…" autocomplete="off" style="flex:1 1 320px;max-width:460px">
+        </div><div class="scroll"><table id="sessions"></table></div></div>
     </section>
 
     <!-- ===================== CODES & TICKETS ===================== -->
@@ -727,7 +730,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--c1);padding:0}
         <p class="note">Chaque ligne est un réseau séparé avec son propre MikroTik, ses codes, ses ventes et ses alertes. Clique une zone pour l'ouvrir.</p></div>
     </section>
 
-    <p class="muted" style="text-align:center;font-size:12px;margin-top:20px">Actualisation automatique toutes les 60 s · <span id="upd"></span></p>
+    <p class="muted" style="text-align:center;font-size:12px;margin-top:20px">Actualisation automatique toutes les 10 s · <span id="upd"></span></p>
   </main>
 </div>
 </div>
@@ -1217,16 +1220,35 @@ function renderLive() {
     ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
   ].map(([t, v, x, g]) => `<div class="mini"${g ? ` data-go="${g}" tabindex="0" title="Voir le détail"` : ''}><div class="s">${t}${g ? ' ›' : ''}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
   $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
-  const list = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
-  $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
+  LIVE_ROWS = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
+  LIVE_FRESH = fresh;
+  renderSessions();
+}
+// Appareil : type + marque d'après le nom qu'il donne au réseau (« Galaxy-A14 », « DESKTOP-… »)
+const DEV_ICO = { phone: '📱', tablet: '📟', pc: '💻', tv: '📺' };
+function devCell(c) {
+  const priv = c.priv ?? /^.[26AE]/i.test(c.mac || '');   // adresse MAC aléatoire = téléphone récent
+  const name = [c.db, c.host].filter(Boolean).join(' · ') || (priv ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
+  return `<span style="font-size:18px;vertical-align:middle">${DEV_ICO[c.dt || (priv ? 'phone' : '')] || '❔'}</span> <b>${esc(name)}</b><div class="muted" style="font-size:12px">${esc(c.mac)}</div>`;
+}
+let LIVE_ROWS = [], LIVE_FRESH = false;
+// Recherche : tous les mots doivent se retrouver (code, forfait, marque, nom, MAC avec ou sans « : », IP)
+function renderSessions() {
+  const q = ($('lq').value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = (c) => [c.user, c.label, c.db, c.host, c.mac, String(c.mac || '').replace(/[:-]/g, ''), c.ip, (c.priv ?? /^.[26AE]/i.test(c.mac || '')) ? 'téléphone adresse privée' : '', { phone: 'téléphone', pc: 'ordinateur pc', tablet: 'tablette', tv: 'télé tv' }[c.dt] || ''].join(' ').toLowerCase();
+  const list = q.length ? LIVE_ROWS.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : LIVE_ROWS;
+  $('lqn').textContent = LIVE_ROWS.length ? (q.length ? `· ${list.length} sur ${LIVE_ROWS.length}` : `· ${LIVE_ROWS.length}`) : '';
+  const fresh = LIVE_FRESH;
+  $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
     list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">🎁 Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}</td>
-      <td class="muted">${esc(c.mac)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
+      <td>${devCell(c)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
       <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td>
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client">⏏</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil">✅</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil">⛔</button></td></tr>`).join('')
-    : `<tr><td class="empty">${fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
+    : `<tr><td class="empty">${LIVE_ROWS.length ? 'Aucun client ne correspond à la recherche.' : fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
 }
+$('lq').addEventListener('input', renderSessions);
 
 // ---------------------------------------------------------------- codes
 const CF = [['all','Tous'],['available','Disponibles en ligne'],['sold','Vendus'],['used','Déjà utilisés'],['expired','Expirés'],['paper','Papier'],['waiting','En route'],['disabled','Suspendus']];
