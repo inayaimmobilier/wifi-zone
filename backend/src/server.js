@@ -3314,7 +3314,7 @@ app.get('/api/admin/tickets', async (req, res) => {
     const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
     const [{ rows }, { rows: [count] }, { rows: [st] }] = await Promise.all([
       db.query(`
-        select t.id, t.code, t.status, t.channel, t.lot, t.disabled, t.flag_pending, t.created_at, t.sold_at,
+        select t.id, t.code, t.status, t.channel, t.lot, t.promo_id, t.disabled, t.flag_pending, t.created_at, t.sold_at,
                t.first_used_at, t.last_used_at, t.expired, t.removed_at, t.validity_s as own_validity_s,
                coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
                p.label, p.price, p.uptime, pay.phone

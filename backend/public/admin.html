@@ -137,6 +137,38 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--c1);padding:0}
 .info span{font-size:12px;color:var(--muted)}
 .code{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:15px;letter-spacing:.06em;font-weight:800}
 .empty{padding:32px;text-align:center;color:var(--muted)}
+/* ---------- codes & tickets ---------- */
+.cstats{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin-bottom:14px}
+@media (max-width:1100px){.cstats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:700px){
+  .cstats{gap:6px}.cstats button{padding:8px 9px}.cstats button b{font-size:17px}.cstats button span{font-size:11px}
+  .ctbl tr:first-child{display:none}
+  .ctbl tr{display:grid;grid-template-columns:24px 1fr auto;gap:3px 8px;padding:10px 8px;border-bottom:1px solid var(--line)}
+  .ctbl tr:last-child{border-bottom:0}
+  .ctbl td{border:0;padding:0;background:none!important}
+  .ctbl td:nth-child(3),.ctbl td:nth-child(4),.ctbl td:nth-child(5){grid-column:2/4}
+  .ctbl td:last-child{grid-column:3;grid-row:1}
+  .ctbl .sub{white-space:normal}
+  .ctbl tr.sel{background:var(--c1s)}
+}
+.cstats button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--sh);position:relative;overflow:hidden}
+.cstats button::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--k,var(--c1))}
+.cstats button b{font-size:21px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.15}
+.cstats button span{font-size:12px;color:var(--muted);font-weight:650}
+.cstats button:hover{border-color:var(--c1)}
+.cstats button.on{border-color:var(--c1);background:var(--c1s);box-shadow:0 0 0 1px var(--c1) inset}
+.cstats button.on span{color:var(--c1)}
+.ctool{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.ctool input{flex:1 1 260px}
+.cbar{position:sticky;top:8px;z-index:3;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--c1s);border:1px solid var(--c1);border-radius:11px;padding:8px 12px;margin-bottom:12px}
+.cbar b{color:var(--c1);margin-right:6px}
+.ctbl td{white-space:normal}
+.ctbl td:first-child,.ctbl th:first-child{width:28px}
+.ctbl .sub{font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap}
+.ctbl tr.sel td{background:var(--c1s)}
+.cfoot{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:10px;font-size:13px}
+details.note summary{cursor:pointer;font-weight:650}
+#cView button .muted{font-weight:600}
 .err{color:var(--bad);font-weight:600;margin-top:8px}
 #mtop{display:none}
 
@@ -226,37 +258,64 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--c1);padding:0}
 
     <!-- ===================== CODES & TICKETS ===================== -->
     <section class="page" id="p-codes">
-      <div class="pagehead"><h2>Codes de connexion</h2>
-        <div class="tools"><button class="ghost" type="button" id="cPrint">🖨 Imprimer la liste</button></div></div>
-      <div class="card" id="codesCard">
-        <div class="seg" id="cTabs"></div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center">
-          <input id="cq" type="search" placeholder="🔎 Code, lot ou numéro du client" style="flex:1;min-width:220px">
-          <select id="cPricing" aria-label="Forfait"></select>
-          <button class="ghost small" id="cSusp" type="button">⛔ Suspendre la sélection</button>
-          <button class="ghost small" id="cReact" type="button">✅ Réactiver la sélection</button>
-          <button class="ghost small" id="cDelay" type="button">⏱ Délai de la sélection</button>
-          <button class="ghost small" id="cDel" type="button" style="color:var(--bad)">🗑 Supprimer la sélection</button>
-          <span class="muted" id="cSel" style="font-size:13px"></span>
+      <div class="pagehead"><h2>Codes &amp; tickets</h2>
+        <div class="tools"><div class="seg" id="cView" role="tablist">
+          <button type="button" data-cv="codes" class="on">🔑 Codes de connexion <span id="cvN1" class="muted"></span></button>
+          <button type="button" data-cv="paper">🎫 Tickets papier <span id="cvN2" class="muted"></span></button>
+          <button type="button" data-cv="print">🪧 Affiche &amp; QR</button></div></div></div>
+
+      <div id="cv-codes">
+        <div class="cstats" id="cTabs"></div>
+        <div class="card" id="codesCard">
+          <div class="ctool">
+            <input id="cq" type="search" placeholder="🔎 Chercher un code, un lot ou le numéro du client" autocomplete="off">
+            <select id="cPricing" aria-label="Forfait"></select>
+            <button class="ghost" id="cPrint" type="button">🖨 Imprimer la liste</button>
+          </div>
+          <div class="cbar" id="cBar" hidden>
+            <b id="cSel"></b>
+            <button class="ghost small" id="cSusp" type="button">⛔ Suspendre</button>
+            <button class="ghost small" id="cReact" type="button">✅ Réactiver</button>
+            <button class="ghost small" id="cDelay" type="button">⏱ Changer le délai</button>
+            <button class="ghost small" id="cDel" type="button" style="color:var(--bad)">🗑 Supprimer</button>
+            <button class="ghost small" id="cNone" type="button" style="margin-left:auto">✕ Désélectionner</button>
+          </div>
+          <div class="scroll"><table id="codes" class="ctbl"></table></div>
+          <div class="cfoot"><span class="muted" id="cInfo"></span><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button></div>
+          <details class="note"><summary>Suspendre, réactiver, délai : comment ça marche ?</summary>
+            Un code suspendu est bloqué par le routeur en quelques secondes et la connexion en cours est coupée.
+            Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait
+            (un code expiré réactivé repart à zéro). Le délai d'utilisation se compte à partir de la 1ʳᵉ connexion.</details>
         </div>
-        <div class="scroll"><table id="codes"></table></div>
-        <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button>
-          <span class="muted" id="cInfo" style="font-size:13px"></span></div>
-        <p class="note">Un code suspendu est bloqué par le routeur à sa prochaine synchro et la connexion en cours est coupée.
-          Un code disponible suspendu n'est plus vendu en ligne. Réactiver le rend utilisable avec le temps qui lui restait.</p>
       </div>
-      <div class="pagehead" style="margin-top:22px"><h2>Tickets papier (revendeurs)</h2>
-        <div class="tools"><a id="aff" href="affiche.html" target="_blank"><button class="ghost" type="button">🪧 Créer l'affiche</button></a> <a id="qrw" href="qr-wifi.html" target="_blank"><button class="ghost" type="button">📶 Grand QR code Wi-Fi</button></a></div></div>
-      <div class="card">
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-          <select id="pPricing" aria-label="Forfait"></select>
-          <input id="pQty" type="number" min="1" max="400" value="40" style="width:90px" aria-label="Quantité">
-          <input id="pVal" type="number" min="0.25" step="0.25" style="width:200px" placeholder="Délai (h) · vide = forfait" aria-label="Délai d'utilisation du lot en heures">
-          <button id="pMake" type="button">Créer le lot</button>
+
+      <div id="cv-paper" hidden>
+        <div class="card">
+          <h3>Nouveau lot de tickets</h3>
+          <div class="form" style="margin-top:12px">
+            <label>Forfait<select id="pPricing" aria-label="Forfait"></select></label>
+            <label>Nombre de tickets<input id="pQty" type="number" min="1" max="400" value="40"></label>
+            <label>Délai d'utilisation (heures)<input id="pVal" type="number" min="0.25" step="0.25" placeholder="vide = celui du forfait"></label>
+            <div class="formact"><button id="pMake" type="button">🎫 Créer le lot</button>
+              <span class="muted" style="font-size:13px">40 tickets par page A4 · codes réservés au papier, jamais vendus en ligne.</span></div>
+          </div>
         </div>
-        <p class="note">40 tickets par page A4. Les codes partent sur le routeur de CETTE zone à la prochaine synchro ;
-          ils ne sont jamais vendus en ligne. Imprime, découpe, confie-les aux revendeurs.</p>
-        <div class="scroll" style="margin-top:8px"><table id="lots"></table></div>
+        <div class="card" style="margin-top:16px">
+          <h3>Lots créés</h3>
+          <div class="scroll" style="margin-top:10px"><table id="lots"></table></div>
+          <p class="note">Les codes partent sur le routeur de CETTE zone en quelques secondes. Quand le lot est « prêt », imprime, découpe et confie les tickets aux revendeurs.</p>
+        </div>
+      </div>
+
+      <div id="cv-print" hidden>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">
+          <div class="card"><h3>🪧 Affiche des prix</h3>
+            <p class="note">Une affiche A4 avec les forfaits, les prix et comment payer, à coller dans le point de vente.</p>
+            <a id="aff" href="affiche.html" target="_blank"><button type="button" style="margin-top:12px">Créer l'affiche</button></a></div>
+          <div class="card"><h3>📶 Grand QR code Wi-Fi</h3>
+            <p class="note">Les clients scannent pour se connecter au Wi-Fi et arriver directement sur la page d'achat.</p>
+            <a id="qrw" href="qr-wifi.html" target="_blank"><button type="button" style="margin-top:12px">Ouvrir le QR code</button></a></div>
+        </div>
       </div>
     </section>
 
@@ -842,7 +901,7 @@ window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 // Cartes cliquables : data-go="page|élément|option" (option = filtre des codes, ou période des ventes en jours)
 async function goTo(spec) {
   const [p, el, opt] = String(spec).split('|');
-  if (p === 'codes' && opt) { cFilter = opt; $('cq').value = ''; }
+  if (p === 'codes') { codesView('codes'); if (opt) { cFilter = opt; $('cq').value = ''; } }
   if (p === 'sales' && opt && [...$('days').options].some((o) => o.value === opt)) $('days').value = opt;
   if (location.hash.slice(1) !== p) { history.pushState(null, '', '#' + p); }
   show(p, true);
@@ -1271,7 +1330,10 @@ async function loadCodes(more) {
   if (zid !== ZID) return;
   cRows = more ? cRows.concat(d.rows) : d.rows; cOffset = cRows.length;
   const c = d.count;
-  $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="${k === cFilter ? 'on' : ''}" data-cf="${k}">${l} · ${k === 'all' ? c.total : c[k]}</button>`).join('');
+  const KC = { all:'var(--c1)', available:'#2FAE86', sold:'#3B82C4', used:'#8E5BD0', expired:'var(--bad)', paper:'var(--c2)', waiting:'var(--warn)', disabled:'#7A8781' };
+  $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="${k === cFilter ? 'on' : ''}" data-cf="${k}" style="--k:${KC[k]}" aria-pressed="${k === cFilter}">
+    <b>${(k === 'all' ? c.total : c[k]) || 0}</b><span>${k === 'all' ? 'Tous les codes' : l}</span></button>`).join('');
+  $('cvN1').textContent = '· ' + (c.total || 0);
   const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? '⏳ suspension en cours' : 'Suspendu'}</span>`
     : r.flag_pending ? '<span class="chip pending">⏳ réactivation en cours</span>'
     : r.removed_at ? `<span class="chip grey" title="Retiré du routeur le ${dt(r.removed_at)} (gardé dans l'historique)">Expiré · retiré du routeur</span>`
@@ -1281,21 +1343,37 @@ async function loadCodes(more) {
     : r.status === 'sold' ? '<span class="chip success">Vendu</span>'
     : r.status === 'free' ? `<span class="chip ok">${r.channel === 'paper' ? 'Prêt (papier)' : 'Disponible'}</span>`
     : '<span class="chip pending">En route vers le routeur</span>';
-  $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code</th><th>Forfait</th><th>Origine</th><th>État</th><th>Client</th><th>1ʳᵉ connexion</th><th>Délai · expiration</th><th>Créé / vendu</th><th></th></tr>` +
-    cRows.map((r) => `<tr><td><input type="checkbox" data-cid="${r.id}"></td>
-      <td><span class="code">${esc(r.code)}</span></td>
-      <td>${esc(r.label)} <span class="muted">· ${F(r.price)}</span></td>
-      <td class="muted">${r.channel === 'paper' ? 'Papier · ' + esc(r.lot || '') : 'Vente en ligne'}</td>
-      <td>${state(r)}</td><td>${esc(r.phone || '—')}</td>
-      <td class="muted">${dt(r.first_used_at)}</td>
-      <td><span title="Compté à partir de la 1re connexion">${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''}</span>
-        <div class="muted" style="font-size:12px">${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1re connexion'}</div></td>
-      <td class="muted">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</td>
-      <td><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
+  const keep = new Set(checked());
+  $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code · forfait</th><th>État · délai</th><th>Origine · client</th><th>Dates</th><th></th></tr>` +
+    cRows.map((r) => `<tr class="${keep.has(r.id) ? 'sel' : ''}"><td><input type="checkbox" data-cid="${r.id}" ${keep.has(r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.code)}"></td>
+      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}</div></td>
+      <td>${state(r)}<div class="sub" title="Compté à partir de la 1re connexion">⏱ ${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''} · ${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1ʳᵉ connexion'}</div></td>
+      <td>${r.channel === 'paper' ? '🎫 Papier' : r.promo_id ? '🎁 Promo' : '🛒 Vente en ligne'}<div class="sub">${r.channel === 'paper' ? 'lot ' + esc(r.lot || '—') : r.phone ? '📞 ' + esc(r.phone) : '—'}</div></td>
+      <td><span class="muted" style="font-size:13px">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</span>
+        <div class="sub">${r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté'}</div></td>
+      <td class="n"><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun code ne correspond.</td></tr>';
   $('cMore').hidden = cRows.length >= c.matching;
-  $('cInfo').textContent = `${cRows.length} affiché(s) sur ${c.matching}`;
+  $('cMore').textContent = `Voir plus (${Math.min(100, c.matching - cRows.length)} de plus)`;
+  $('cInfo').textContent = c.matching ? `${cRows.length} affiché(s) sur ${c.matching}` : '';
+  selUpd();
 }
+// barre d'actions : n'apparaît que si des codes sont cochés
+function selUpd() {
+  const n = checked().length, all = document.querySelectorAll('input[data-cid]');
+  $('cBar').hidden = !n; $('cSel').textContent = n + ' code(s) sélectionné(s)';
+  document.querySelectorAll('input[data-cid]').forEach((x) => x.closest('tr').classList.toggle('sel', x.checked));
+  if ($('cAll')) { $('cAll').checked = n > 0 && n === all.length; $('cAll').indeterminate = n > 0 && n < all.length; }
+}
+// onglets de la page : codes / tickets papier / affiche & QR
+function codesView(v) {
+  if (!['codes', 'paper', 'print'].includes(v)) v = 'codes';
+  sessionStorage.setItem('cv', v);
+  document.querySelectorAll('#cView [data-cv]').forEach((b) => { b.classList.toggle('on', b.dataset.cv === v); b.setAttribute('aria-selected', b.dataset.cv === v); });
+  ['codes', 'paper', 'print'].forEach((k) => { $('cv-' + k).hidden = k !== v; });
+}
+$('cView').addEventListener('click', (e) => { const b = e.target.closest('[data-cv]'); if (b) codesView(b.dataset.cv); });
+codesView(sessionStorage.getItem('cv'));
 async function setDisabled(ids, disabled) {
   if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
   if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro.`)) return;
@@ -1326,14 +1404,14 @@ $('cDel').onclick = async () => {
   catch (err) { oops(err); }
 };
 // compteur de la sélection
-$('codes').addEventListener('change', () => { const n = checked().length; $('cSel').textContent = n ? n + ' sélectionné(s)' : ''; });
+$('codes').addEventListener('change', (e) => { if (e.target.id === 'cAll') document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = e.target.checked; }); selUpd(); });
+$('cNone').onclick = () => { document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = false; }); selUpd(); };
 $('cMore').onclick = () => loadCodes(true).catch(oops);
 $('cq').oninput = () => { clearTimeout(cTimer); cTimer = setTimeout(() => loadCodes().catch(() => {}), 350); };
 $('cPricing').onchange = () => loadCodes().catch(() => {});
-$('codesCard').addEventListener('click', (e) => {
-  const f = e.target.closest('[data-cf]'); if (f) { cFilter = f.dataset.cf; loadCodes().catch(() => {}); return; }
+$('cv-codes').addEventListener('click', (e) => {
+  const f = e.target.closest('[data-cf]'); if (f) { cFilter = f.dataset.cf; $('cNone').click(); loadCodes().catch(() => {}); return; }
   const t = e.target.closest('[data-ctoggle]'); if (t) setDisabled([+t.dataset.ctoggle], t.dataset.dis === '1');
-  if (e.target.id === 'cAll') { document.querySelectorAll('input[data-cid]').forEach((x) => { x.checked = e.target.checked; }); $('cSel').textContent = e.target.checked ? checked().length + ' sélectionné(s)' : ''; }
 });
 $('cPrint').onclick = () => {
   if (!cRows.length) return alert('Aucun code à imprimer.');
@@ -1351,6 +1429,7 @@ $('cPrint').onclick = () => {
 async function loadLots(zid) {
   const lots = await api('/paper?zone=' + encodeURIComponent(zid)).catch(() => []);
   if (zid !== ZID) return;
+  $('cvN2').textContent = lots.length ? '· ' + lots.length : '';
   $('lots').innerHTML = lots.length ? `<tr><th>Créé le</th><th>Lot</th><th>Forfait</th><th class="n">Tickets</th><th class="n">Valeur</th><th>Routeur</th><th></th></tr>` +
     lots.map((l) => `<tr><td>${dt(l.created_at)}</td><td class="muted">${esc(l.lot)}</td><td>${esc(l.label)}</td>
       <td class="n">${l.qty}</td><td class="n">${F(l.qty * l.price)}</td>
@@ -1360,7 +1439,7 @@ async function loadLots(zid) {
     : '<tr><td class="empty">Aucun lot papier pour cette zone.</td></tr>';
 }
 $('lots').addEventListener('click', (e) => { const b = e.target.closest('[data-lot]'); if (!b) return;
-  cFilter = 'paper'; $('cq').value = b.dataset.lot; loadCodes().catch(oops); $('codesCard').scrollIntoView({ behavior:'smooth' }); });
+  cFilter = 'paper'; $('cq').value = b.dataset.lot; codesView('codes'); loadCodes().catch(oops); $('codesCard').scrollIntoView({ behavior:'smooth' }); });
 $('pMake').onclick = async () => {
   const qty = parseInt($('pQty').value, 10);
   const label = $('pPricing').selectedOptions[0]?.textContent || '';
