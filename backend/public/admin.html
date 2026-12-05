@@ -76,6 +76,11 @@ main{padding:0 28px 48px;min-width:0;max-width:1280px;width:100%}
 .card + .card,.grid + .card,.card + .grid{margin-top:14px}
 .card h3{font-size:12px;margin:0 0 14px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;gap:8px}
 .kpi{position:relative;overflow:hidden}
+[data-go]{cursor:pointer;transition:transform .12s,box-shadow .12s,border-color .12s}
+[data-go]:hover{border-color:var(--c1);box-shadow:0 6px 18px rgba(14,90,73,.14);transform:translateY(-1px)}
+[data-go]:focus-visible{outline:3px solid var(--c1);outline-offset:2px}
+.kpi[data-go]::after{content:'›';position:absolute;right:14px;top:12px;font-size:22px;color:var(--muted);opacity:.55}
+.mini[data-go]:hover{background:rgba(14,90,73,.05)}
 .kpi::after{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c1);opacity:.85}
 .kpi:nth-child(2)::after{background:var(--c2)}.kpi:nth-child(3)::after{background:#3B82C4}.kpi:nth-child(4)::after{background:#8E5BD0}
 .kpi .v{font-size:27px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
@@ -203,10 +208,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--c1);padding:0}
       <div id="alerts"></div>
       <div class="grid kpis" id="kpis"></div>
       <div class="grid two" style="margin-top:12px">
-        <div class="card"><h3>Codes disponibles à la vente</h3><div id="homeStock"></div></div>
-        <div class="card"><h3>Connectés, heure par heure (24 h)</h3><div id="homeChart"></div></div>
+        <div class="card" data-go="codes|codesCard|available" tabindex="0" title="Voir les codes"><h3>Codes disponibles à la vente ›</h3><div id="homeStock"></div></div>
+        <div class="card" data-go="live|sessions" tabindex="0" title="Voir qui est connecté"><h3>Connectés, heure par heure (24 h) ›</h3><div id="homeChart"></div></div>
       </div>
-      <div class="card"><h3>Derniers paiements</h3><div class="scroll"><table id="homeRecent"></table></div></div>
+      <div class="card"><h3>Derniers paiements <a href="#sales" data-go="sales|recent" class="muted" style="font-size:12px;font-weight:600;text-transform:none;letter-spacing:0">tout voir ›</a></h3><div class="scroll"><table id="homeRecent"></table></div></div>
     </section>
 
     <!-- ===================== EN DIRECT ===================== -->
@@ -831,6 +836,23 @@ function show(p, noLoad) {
   if (!noLoad) loadPage();
 }
 window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+// Cartes cliquables : data-go="page|élément|option" (option = filtre des codes, ou période des ventes en jours)
+async function goTo(spec) {
+  const [p, el, opt] = String(spec).split('|');
+  if (p === 'codes' && opt) { cFilter = opt; $('cq').value = ''; }
+  if (p === 'sales' && opt && [...$('days').options].some((o) => o.value === opt)) $('days').value = opt;
+  if (location.hash.slice(1) !== p) { history.pushState(null, '', '#' + p); }
+  show(p, true);
+  try { await loadPage(); } catch (e) {}
+  const t = el && $(el);
+  if (t) setTimeout(() => (t.closest('.card') || t).scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  else window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+document.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-go]'); if (!g || e.target.closest('button:not([data-go]), input, select, [data-resolve]')) return;
+  e.preventDefault(); goTo(g.dataset.go);
+});
+document.addEventListener('keydown', (e) => { const g = e.target.closest?.('[data-go]'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); goTo(g.dataset.go); } });
 
 // ---------------------------------------------------------------- zones
 function zoneLabel(z) { return esc(z.name) + (z.locality ? ' — ' + esc(z.locality) : ''); }
@@ -945,11 +967,11 @@ function renderHome() {
   $('alerts').innerHTML = al.map(([t, h]) => `<div class="alert ${t}">${t === 'bad' ? '⚠️ ' : ''}${h}</div>`).join('');
   const k = d.kpi, st = L?.status, fresh = st && st.age <= (L.offline_min || 10) * 60;
   $('kpis').innerHTML = [
-    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`],
-    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`],
-    ['Connectés maintenant', fresh ? st.active : '—', L ? `pic aujourd'hui : ${L.peak_today}` : ''],
-    ['Codes disponibles', d.stock.filter((s) => s.active).reduce((a, s) => a + s.free, 0), 'en vente en ligne'],
-  ].map(([t, v, s]) => `<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`, 'sales|recent'],
+    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`, 'sales|svg|30'],
+    ['Connectés maintenant', fresh ? st.active : '—', L ? `pic aujourd'hui : ${L.peak_today}` : '', 'live|sessions'],
+    ['Codes disponibles', d.stock.filter((s) => s.active).reduce((a, s) => a + s.free, 0), 'en vente en ligne', 'codes|codesCard|available'],
+  ].map(([t, v, s, g]) => `<div class="card kpi" data-go="${g}" tabindex="0" title="Voir le détail"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   const max = Math.max(1, ...d.stock.map((s) => s.free));
   $('homeStock').innerHTML = d.stock.filter((s) => s.active).map((s) => `<div class="bar"><div class="lab" title="${esc(s.label)}">${esc(s.label)}</div>
     <div class="trk"><div class="fill" style="width:${Math.max(2, s.free / max * 100)}%;background:var(--${s.free === 0 ? 'bad' : s.free < 10 ? 'warn' : 'c1'})"></div></div>
@@ -1188,12 +1210,12 @@ function renderLive() {
   }
   const memPct = s.total_mem ? Math.round((1 - s.free_mem / s.total_mem) * 100) : null;
   $('liveKpis').innerHTML = [
-    ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`],
-    ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot'],
+    ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
+    ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
     ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
     ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? '⚠️ très chargé' : 'charge actuelle'],
     ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
-  ].map(([t, v, x]) => `<div class="mini"><div class="s">${t}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
+  ].map(([t, v, x, g]) => `<div class="mini"${g ? ` data-go="${g}" tabindex="0" title="Voir le détail"` : ''}><div class="s">${t}${g ? ' ›' : ''}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
   $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
   const list = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
   $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil (MAC)</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
@@ -1920,11 +1942,11 @@ function renderSales() {
   const d = STATS; if (!d) return;
   const k = d.kpi;
   $('saleKpis').innerHTML = [
-    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`],
-    ['7 derniers jours', F(k.week_gross), 'chiffre d\'affaires brut'],
-    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`],
-    ['Depuis le début', F(k.all_gross), `commission comptée : ${d.fee_percent} %`],
-  ].map(([t, v, s]) => `<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+    ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`, 'sales|recent'],
+    ['7 derniers jours', F(k.week_gross), 'chiffre d\'affaires brut', 'sales|svg|7'],
+    ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`, 'sales|svg|30'],
+    ['Depuis le début', F(k.all_gross), `commission comptée : ${d.fee_percent} %`, 'sales|svg|90'],
+  ].map(([t, v, s, g]) => `<div class="card kpi" data-go="${g}" tabindex="0" title="Voir le détail"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   chart(d.daily);
   bars('byChannel', (d.byChannel || []).map((r) => [CHANNELS[r.channel] || r.channel, r.gross, r.tickets]));
   bars('byPricing', d.byPricing.map((r) => [r.label, r.gross, r.tickets]));
