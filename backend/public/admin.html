@@ -327,7 +327,7 @@ details.note summary{cursor:pointer;font-weight:650}
           <label>Nom du client<input id="kName" maxlength="60" required placeholder="Ex : Mohamed Koné"></label>
           <label>Téléphone<input id="kPhone" inputmode="tel" placeholder="Ex : 07 07 84 04 31"></label>
           <label>Identifiant de connexion<input id="kLogin" maxlength="20" placeholder="Vide = son numéro (0707840431)" autocapitalize="none"></label>
-          <label>Mot de passe<input id="kPass" maxlength="20" placeholder="Vide = 4 chiffres au hasard" autocapitalize="none"></label>
+          <label>Mot de passe<input id="kPass" maxlength="20" placeholder="Vide = 6 chiffres au hasard (6 caractères min.)" autocapitalize="none"></label>
           <label>Première recharge<select id="kPlan"></select></label>
           <label>Paiement reçu<select id="kMethod"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu sur mon numéro</option></select></label>
           <div class="formact"><button id="kGo">Créer le compte</button>
@@ -1534,7 +1534,7 @@ $('accTbl').addEventListener('click', async (e) => {
       if (dis && !confirm(`Suspendre le compte ${a.login} ? Le client sera déconnecté à la prochaine synchro. Son crédit est conservé.`)) return;
       await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, disabled: dis }) });
     } else if (b.dataset.kpw) {
-      const pw = prompt(`Nouveau mot de passe pour ${a.login} (4 à 20 lettres ou chiffres).\nLaisse vide pour 4 chiffres au hasard :`, '');
+      const pw = prompt(`Nouveau mot de passe pour ${a.login} (6 à 20 lettres ou chiffres).\nLaisse vide pour 6 chiffres au hasard :`, '');
       if (pw === null) return;
       const r = await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
       alert(`Nouveau mot de passe de ${a.login} : ${r.password}\nActif sur le routeur à la prochaine synchro.`);

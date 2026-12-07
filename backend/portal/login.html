@@ -496,7 +496,7 @@ function seConnecter() {
 function buyUrl(id) {
   return SITE + '/acheter.html?zone=' + ZONE + (id ? '&offer=' + id : '') + '&mac=' + MAC + '&login=' + LOGIN;
 }
-byId('lnk-found').href = SITE + '/retrouver.html?zone=' + ZONE;
+byId('lnk-found').href = SITE + '/retrouver.html?zone=' + ZONE + '&mac=' + MAC;
 byId('lnk-recharge').onclick = function (e) {   // page d'achat en mode « recharger mon compte »
   e.preventDefault();
   location.href = SITE + '/acheter.html?zone=' + ZONE + '&compte=' + encodeURIComponent(byId('acc-user').value.trim().toLowerCase()) + '&mac=' + MAC + '&login=' + LOGIN;

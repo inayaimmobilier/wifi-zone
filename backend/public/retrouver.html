@@ -13,7 +13,8 @@
   </div>
 </div>
 <script>
-const zoneId = new URLSearchParams(location.search).get('zone');
+const qs = new URLSearchParams(location.search), zoneId = qs.get('zone');
+let mine = null; try { mine = localStorage.getItem('lastPayment'); } catch (e) {}
 const res = document.getElementById('res');
 try { document.getElementById('phone').value = localStorage.getItem('tel') || ''; } catch (e) {}
 document.getElementById('go').onclick = async () => {
@@ -22,7 +23,7 @@ document.getElementById('go').onclick = async () => {
     const r = await fetch('/api/recover', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ zoneId, phone: document.getElementById('phone').value,
-                             amount: document.getElementById('amount').value })
+                             amount: document.getElementById('amount').value, mac: qs.get('mac') || undefined, pay: mine || undefined })
     });
     const d = await r.json();
     if (!r.ok) { res.textContent = d.error || 'Erreur'; return; }
@@ -33,6 +34,8 @@ document.getElementById('go').onclick = async () => {
       const p = document.createElement('p'); p.className = 'center muted';
       p.textContent = t.label + ' — ' + new Date(t.date).toLocaleString('fr-FR');
       res.append(c, p);
+      if (t.masked) { const m = document.createElement('p'); m.className = 'center muted'; m.style.fontSize = '14px';
+        m.textContent = 'Ce code est déjà utilisé : il s’affiche en entier seulement sur le téléphone qui a payé. Sinon, appelle le service client.'; res.append(m); }
     });
   } catch (e) { res.textContent = 'Connexion impossible.'; }
 };

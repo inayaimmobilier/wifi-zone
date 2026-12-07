@@ -108,7 +108,7 @@ el('pay').onclick = async () => {
   try {
     const r = await fetch('/api/pay', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, account: account || undefined })
+      body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, account: account || undefined, mac: q.get('mac') || undefined })
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Erreur');

@@ -268,6 +268,11 @@ const migrated = (async () => {
     // Sécurité : les codes en stock (jamais vendus, jamais utilisés) de moins de 8 caractères sont retirés du routeur
     // et remplacés automatiquement par des codes de 8 caractères. Codes vendus, papier ou déjà utilisés : inchangés.
     'alter table tickets add column if not exists retire boolean not null default false',
+    // code promo « un par téléphone » : utilisable seulement par l'appareil qui l'a pris (sinon de fausses adresses MAC donnent des codes à volonté)
+    'alter table tickets add column if not exists bind_mac text',
+    // paiement : appareil qui a payé (pour « J'ai payé : mon code ») ; comptes : verrouillage après des mots de passe faux
+    'alter table payments add column if not exists mac text',
+    'alter table accounts add column if not exists locked_until timestamptz',
     `update tickets set retire=true, disabled=true where channel='online' and status='free' and first_used_at is null
        and length(code) < 8 and removed_at is null and not retire`,
     `create or replace function assign_ticket(p_payment uuid, p_method text)
@@ -345,6 +350,10 @@ function failed(key) { const now = Date.now(), l = (FAILS.get(key) || []).filter
 function lockedOut(key, max = 10) { const now = Date.now(), l = (FAILS.get(key) || []).filter((t) => now - t < 30 * 60_000); FAILS.set(key, l); return l.length >= max; }
 setInterval(() => { const now = Date.now(); for (const [k, l] of FAILS) if (!l.some((t) => now - t < 30 * 60_000)) FAILS.delete(k); }, 10 * 60_000).unref();
 const BF_MAX = 8;   // codes faux tolérés par appareil en 30 min avant blocage
+const ACC_MAX = 6;  // mots de passe faux tolérés par compte client en 30 min (tous appareils confondus) avant verrouillage
+// Nouveaux mots de passe des comptes : 6 caractères minimum (les anciens à 4 chiffres continuent de marcher)
+const NEW_PASS_RE = /^[A-Za-z0-9]{6,20}$/;
+const payMac = (m) => { const x = String(m || '').trim().toUpperCase().replace(/-/g, ':'); return MAC_RE.test(x) ? x : null; };
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sans 0/O, 1/I/L
 // 8 caractères parmi 31 = 852 milliards de combinaisons : impossible à deviner, même avec des milliers d'essais par seconde.
 // crypto.randomInt : tirage uniforme et imprévisible (pas de biais, pas de suite devinable).
@@ -587,8 +596,8 @@ app.post('/api/promo/claim', rateLimit({ windowMs: 10 * 60_000, max: 200 }), pro
     }
     let code = null;
     for (let i = 0; i < 6 && !code; i++) {
-      const r = await c.query('insert into tickets(zone_id,pricing_id,code,validity_s,promo_id) values($1,$2,$3,$4,$5) on conflict do nothing returning code',
-        [o.zone_id, o.pricing_id, newCode(), o.validity_s, o.id]);
+      const r = await c.query('insert into tickets(zone_id,pricing_id,code,validity_s,promo_id,bind_mac) values($1,$2,$3,$4,$5,$6) on conflict do nothing returning code',
+        [o.zone_id, o.pricing_id, newCode(), o.validity_s, o.id, mac]);
       if (r.rowCount) code = r.rows[0].code;
     }
     if (!code) throw new Error('aucun code libre');
@@ -669,9 +678,9 @@ app.post('/api/pay', payLimiter, async (req, res) => {
     // Référence courte et imprévisible (CinetPay : 30 caractères max) — sert aussi de clé à la page ticket
     const ref = 'WZ' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const { rows: [pay] } = await db.query(
-      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id)
-       values($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-      [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null]);
+      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+      [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
 
     const back = `${PUBLIC_URL}/ticket.html?r=${ref}`;
     const cp = await cinetpay.initPayment({
@@ -717,18 +726,23 @@ app.get('/api/payment/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (re
 // Retrouver ses tickets (numéro de téléphone + montant payé, pour limiter les abus)
 const recoverZoneLimit = rateLimit({ windowMs: 60 * 60_000, max: 100, keyGenerator: (req) => 'z:' + String(req.body?.zoneId || '') });
 app.post('/api/recover', rateLimit({ windowMs: 60_000, max: 5 }), recoverZoneLimit, async (req, res) => {
-  const { zoneId, phone, amount } = req.body || {};
+  const { zoneId, phone, amount } = req.body || {}, mac = payMac(req.body?.mac), mine = UUID.test(String(req.body?.pay || '')) ? req.body.pay : null;
   try {
     const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [zoneId]);
     const tel = z && normalizePhone(phone, z.dial_code);
     if (!tel) return res.status(400).json({ error: 'Numéro invalide' });
     const { rows } = await db.query(`
-      select t.code, p.pricing_label as label, p.completed_at as date
+      select t.code, p.pricing_label as label, p.completed_at as date, t.first_used_at, p.mac, p.id
         from payments p join tickets t on t.id=p.ticket_id
        where p.zone_id=$1 and p.phone=$2 and p.amount=$3 and p.status='success'
          and p.completed_at > now() - interval '35 days'
        order by p.completed_at desc limit 5`, [zoneId, tel, Number(amount)]);
-    res.json({ tickets: rows });
+    // Code entier : s'il n'a jamais servi, ou pour l'appareil / le navigateur qui a payé.
+    // Sinon masqué : connaître le numéro de quelqu'un ne suffit plus pour utiliser son temps.
+    res.json({ tickets: rows.map((r) => {
+      const ok = !r.first_used_at || (mac && r.mac === mac) || (mine && r.id === mine);
+      return { code: ok ? r.code : r.code.slice(0, 2) + '••••' + r.code.slice(-2), masked: !ok, label: r.label, date: r.date };
+    }) });
   } catch { res.status(400).json({ error: 'Requête invalide' }); }
 });
 
@@ -789,7 +803,7 @@ app.get('/api/router/sync', async (req, res) => {
         from pricings p
        where t.pricing_id=p.id and t.zone_id=$1 and t.status = any($2)
          and t.id in (select id from tickets where zone_id=$1 and status = any($2) order by id limit 300)
-      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb, (p.promo and p.shared_users > 1) as shared`, [z.id, statuses, batch]);
+      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb, (p.promo and p.shared_users > 1) as shared, t.bind_mac`, [z.id, statuses, batch]);
     // Codes suspendus / réactivés depuis le tableau de bord, pas encore appliqués par le routeur
     const { rows: flags } = await client.query(`
       update tickets t set flag_batch=$2 from pricings p
@@ -806,7 +820,7 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: accts } = await client.query(`
       update accounts set sync_batch=$2
        where id in (select id from accounts where zone_id=$1 and sync_pending order by id limit 200)
-      returning id, login, password, profile, credit_s, disabled, expired`, [z.id, batch]);
+      returning id, login, password, profile, credit_s, disabled, expired, coalesce(locked_until > now(), false) as locked`, [z.id, batch]);
     await client.query('commit');
 
     // Débit, appareils et reconnexion automatique de chaque forfait, réglés dans le tableau de bord.
@@ -818,7 +832,10 @@ app.get('/api/router/sync', async (req, res) => {
     // achat en ligne, « utiliser mon code ici ». Si la règle manque sur le routeur, on la remet.
     const host = (() => { try { return new URL(PUBLIC_URL).hostname; } catch (e) { return ''; } })();
     if (/^[a-z0-9.-]+$/i.test(host)) {
-      pre.push(`:do { :if ([:len [/ip hotspot walled-garden ip find dst-host="${host}" action=accept disabled=no]]=0) do={ /ip hotspot walled-garden ip add action=accept dst-host="${host}" comment="wz : serveur (promos, pubs, achat)"; :log info "sync-tickets : serveur autorise avant connexion" } } on-error={ :log warning "sync-tickets : walled garden ip non modifie" }`);
+      // HTTPS seulement (port 443) : l'adresse du serveur est partagée avec d'autres sites hébergés au même endroit ;
+      // ouverte sur tous les ports, elle servirait de passage pour naviguer sans ticket. L'ancienne règle sans port est remplacée.
+      pre.push(`:do { :foreach r in=[/ip hotspot walled-garden ip find dst-host="${host}" action=accept] do={ :if ([/ip hotspot walled-garden ip get $r dst-port] != "443") do={ /ip hotspot walled-garden ip remove $r } }; ` +
+        `:if ([:len [/ip hotspot walled-garden ip find dst-host="${host}" action=accept dst-port="443" disabled=no]]=0) do={ /ip hotspot walled-garden ip add action=accept dst-host="${host}" protocol=tcp dst-port=443 comment="wz : serveur (promos, pubs, achat)"; :log info "sync-tickets : serveur autorise avant connexion (HTTPS)" } } on-error={ :log warning "sync-tickets : walled garden ip non modifie" }`);
       pre.push(`:do { :if ([:len [/ip hotspot walled-garden find dst-host="${host}" action=allow disabled=no]]=0) do={ /ip hotspot walled-garden add action=allow dst-host="${host}" comment="wz : serveur (promos, pubs, achat)" } } on-error={ :log warning "sync-tickets : walled garden non modifie" }`);
     }
     // Connexion d'un client : le routeur prévient le serveur tout de suite -> début exact du délai d'utilisation
@@ -864,7 +881,7 @@ app.get('/api/router/sync', async (req, res) => {
     }
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
-        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.shared ? '0s' : t.uptime}${t.data_mb > 0 && !t.shared ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${t.disabled ? ' disabled=yes' : ''}}`);
+        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.shared ? '0s' : t.uptime}${t.data_mb > 0 && !t.shared ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${MAC_RE.test(t.bind_mac || '') ? ` mac-address=${t.bind_mac}` : ''}${t.disabled ? ' disabled=yes' : ''}}`);
     }
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
@@ -909,7 +926,8 @@ app.get('/api/router/sync', async (req, res) => {
       const prof = limited.get(a.login) || a.profile || defProfile;
       if (!LOGIN_RE.test(a.login) || !PASS_RE.test(a.password) || !PROFILE_RE.test(prof || '')) continue;
       const off = a.disabled || a.expired || Number(a.credit_s) <= 0;   // sans crédit : bloqué (limit-uptime=0 voudrait dire illimité)
-      const set = `password="${a.password}" profile="${prof}" limit-uptime=${Math.max(1, Number(a.credit_s))}s comment="acct:${a.id}" disabled=${off ? 'yes' : 'no'}`;
+      // verrouillé (trop de mots de passe faux) : plus de nouvelle connexion, mais le client déjà connecté n'est pas coupé
+      const set = `password="${a.password}" profile="${prof}" limit-uptime=${Math.max(1, Number(a.credit_s))}s comment="acct:${a.id}" disabled=${off || a.locked ? 'yes' : 'no'}`;
       lines.push(`:do { :local u [/ip hotspot user find name="${a.login}"]; :if ([:len $u]=0) do={ /ip hotspot user add server=all name="${a.login}" ${set} } else={ /ip hotspot user set $u ${set} }` +
         (off ? `; /ip hotspot active remove [find user="${a.login}"]; /ip hotspot cookie remove [find user="${a.login}"]` : '') +
         ` } on-error={ :log warning "sync-tickets : compte ${a.login} non mis a jour" }`);
@@ -1504,6 +1522,16 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '160kb' }
     if (kv.wan === '2') await raise(z, 'failover', 'warn', 'Starlink n\'a plus internet : la zone fonctionne sur la 4G de secours (données mobiles).').catch(() => {});
     if (kv.wan === '1') await clear(z, 'failover', 'Starlink est revenu : la zone repasse sur Starlink.').catch(() => {});
     // Force brute : un appareil qui enchaîne les codes faux est bloqué 30 minutes, le gérant est prévenu
+    // Compte client : mots de passe faux à répétition (même en changeant d'appareil) -> verrouillé 30 minutes
+    for (const fl of fails) {
+      const login = String(fl.user || '').trim().toLowerCase();
+      if (!LOGIN_RE.test(login) || /^t-/.test(login)) continue;
+      if (failed('acc:' + z.id + ':' + login) !== ACC_MAX) continue;
+      const { rows: [a] } = await db.query(`update accounts set locked_until=now() + interval '30 minutes', sync_pending=true, sync_batch=null
+          where zone_id=$1 and lower(login)=$2 and (locked_until is null or locked_until < now()) returning login`, [z.id, login]).catch(() => ({ rows: [] }));
+      if (a) { wake(z.id); await raise(z, 'acclock', 'warn', `compte « ${a.login} » : ${ACC_MAX} mots de passe faux en moins de 30 min, verrouillé 30 minutes (quelqu'un essaie de deviner le mot de passe ?)`, true).catch(() => {}); }
+    }
+    await db.query(`update accounts set locked_until=null, sync_pending=true, sync_batch=null where zone_id=$1 and locked_until <= now()`, [z.id]).catch(() => {});
     for (const fl of fails) {
       if (!MAC_RE.test(fl.mac) || /^T-/i.test(fl.user || '')) continue;   // essais gratuits : pas des codes devinés
       const n = failed('bf:' + z.id + ':' + fl.mac);
@@ -2999,7 +3027,7 @@ app.post('/api/admin/sell', async (req, res) => {
 });
 
 // ---------------------------------------------------------------- COMPTES CLIENTS (rechargeables)
-const newPin = () => String(crypto.randomInt(1000, 10000));   // mot de passe à 4 chiffres, facile à donner au téléphone
+const newPin = () => String(crypto.randomInt(100000, 1000000));   // mot de passe à 6 chiffres, facile à donner au téléphone
 async function accountOr404(req, res) {
   const { rows: [a] } = await db.query('select * from accounts where id=$1 and zone_id=$2', [req.params.id, req.body?.zone || req.query.zone])
     .catch(() => ({ rows: [] }));
@@ -3053,7 +3081,7 @@ app.post('/api/admin/accounts', async (req, res) => {
     const login = String(b.login || '').trim().toLowerCase() || (phone ? phone.slice(z.dial_code.length) : '');
     if (!LOGIN_RE.test(login)) throw new Error('Identifiant : 3 à 20 caractères (minuscules, chiffres, . _ -)');
     const password = String(b.password || '').trim() || newPin();
-    if (!PASS_RE.test(password)) throw new Error('Mot de passe : 4 à 20 lettres ou chiffres');
+    if (!NEW_PASS_RE.test(password)) throw new Error('Mot de passe : 6 à 20 lettres ou chiffres');
     const { rows: [clash] } = await db.query('select 1 from tickets where zone_id=$1 and code=$2', [z.id, login]);
     if (clash) throw new Error('Cet identifiant existe déjà comme code de ticket');
     const { rows: [a] } = await db.query(
@@ -3071,7 +3099,7 @@ app.patch('/api/admin/accounts/:id', async (req, res) => {
     const a = await accountOr404(req, res); if (!a) return;
     const b = req.body, set = {};
     if (b.name !== undefined) { set.name = String(b.name).trim().slice(0, 60); if (set.name.length < 2) throw new Error('Nom : 2 caractères minimum'); }
-    if (b.password !== undefined) { set.password = String(b.password).trim() || newPin(); if (!PASS_RE.test(set.password)) throw new Error('Mot de passe : 4 à 20 lettres ou chiffres'); }
+    if (b.password !== undefined) { set.password = String(b.password).trim() || newPin(); if (!NEW_PASS_RE.test(set.password)) throw new Error('Mot de passe : 6 à 20 lettres ou chiffres'); }
     if (b.disabled !== undefined) set.disabled = Boolean(b.disabled);
     if (b.validity_h !== undefined) {   // délai propre à ce compte (vide = celui du dernier forfait acheté)
       set.validity_override_s = b.validity_h === null || b.validity_h === '' ? null : validityS(b.validity_h);
