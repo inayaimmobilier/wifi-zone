@@ -277,6 +277,13 @@ const migrated = (async () => {
     'alter table tickets add column if not exists note text',
     'alter table tickets add column if not exists old_code text',
     'alter table tickets add column if not exists edit_pending boolean not null default false',
+    // Prolongation automatique (comptes clients) : si à la fin du délai le client a utilisé MOINS de ext_min_mb Mo,
+    // son délai est prolongé de ext_h heures (une fois par recharge). ext_s = secondes ajoutées (auto + gérant).
+    'alter table pricings add column if not exists ext_min_mb integer',
+    'alter table pricings add column if not exists ext_h integer',
+    'alter table accounts add column if not exists ext_s integer not null default 0',
+    'alter table accounts add column if not exists ext_at timestamptz',
+    'alter table accounts add column if not exists ext_mb integer',
     `update tickets set retire=true, disabled=true where channel='online' and status='free' and first_used_at is null
        and length(code) < 8 and removed_at is null and not retire`,
     `create or replace function assign_ticket(p_payment uuid, p_method text)
@@ -396,7 +403,7 @@ async function creditPayment(paymentId, method, outer) {
       const { rows: [pr] } = await c.query('select profile, uptime, validity_s from pricings where id=$1', [p.pricing_id]);
       // Le temps s'ajoute ; un crédit déjà expiré est perdu. Le délai d'utilisation repart à la prochaine connexion.
       await c.query(`update accounts set credit_s = case when expired then used_s else credit_s end + $2,
-          profile=$3, validity_s=$4, validity_override_s=null, started_at=null, expired=false, sync_pending=true, sync_batch=null where id=$1`,
+          profile=$3, validity_s=$4, validity_override_s=null, started_at=null, expired=false, ext_s=0, ext_at=null, ext_mb=null, sync_pending=true, sync_batch=null where id=$1`,
         [p.account_id, durSec(pr.uptime), pr.profile, pr.validity_s || durSec(pr.uptime)]);
     }
     if (!outer) await c.query('commit');
@@ -1144,11 +1151,27 @@ async function countPaperSales(zoneId) {
 
 // Fin du délai d'utilisation (t = tickets, p = pricings, a = accounts)
 const T_EXPIRES = 't.first_used_at + make_interval(secs => coalesce(t.validity_s, p.validity_s))';
-const A_VALIDITY = 'coalesce(a.validity_override_s, a.validity_s)';
+const A_VALIDITY = '(coalesce(a.validity_override_s, a.validity_s) + a.ext_s)';
 const A_EXPIRES = `a.started_at + make_interval(secs => ${A_VALIDITY})`;
 
 // Délai dépassé : le code / le compte est marqué expiré et le routeur le bloque à la synchro
+// Données consommées par un compte depuis le début de son délai (octets, comptées par heure)
+const A_DATA = `(select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=a.zone_id and u.login=a.login and u.hour >= date_trunc('hour', a.started_at))`;
+async function extendDue(zoneId) {
+  const { rows } = await db.query(`
+    update accounts a set ext_s = a.ext_s + p.ext_h * 3600, ext_at = now(), ext_mb = (${A_DATA} / 1048576)::int,
+           expired = false, sync_pending = sync_pending or a.expired, sync_batch = case when a.expired then null else a.sync_batch end
+      from pricings p
+     where p.zone_id=a.zone_id and p.profile=a.profile and p.ext_h > 0 and p.ext_min_mb > 0
+       and a.ext_at is null and not a.disabled and a.started_at is not null and ${A_VALIDITY} is not null
+       and ${A_EXPIRES} <= now() + interval '180 seconds' and ${A_EXPIRES} > now() - interval '1 hour'
+       and ${A_DATA} < p.ext_min_mb::bigint * 1048576
+       and ($1::uuid is null or a.zone_id=$1)
+    returning a.zone_id, a.login, a.name, p.ext_h, p.ext_min_mb, a.ext_mb`, [zoneId]);
+  for (const r of rows) console.log(`prolongation : compte ${r.login} +${r.ext_h} h (${r.ext_mb} Mo utilisés < ${r.ext_min_mb} Mo)`);
+}
 async function expireDue(zoneId) {
+  await extendDue(zoneId).catch((e) => console.error('prolongation', e.message));
   await db.query(`
     update tickets t set expired=true, flag_pending=true, flag_batch=null from pricings p
      where p.id=t.pricing_id and not t.expired and t.first_used_at is not null and ${T_EXPIRES} <= now()
@@ -2295,7 +2318,7 @@ app.get('/api/admin/stats', async (req, res) => {
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),
       q(`select p.id, p.label, p.price, p.profile, p.active, p.category, p.uptime,
-                p.rate_up_k, p.rate_down_k, p.shared_users, p.validity_s, p.data_mb,
+                p.rate_up_k, p.rate_down_k, p.shared_users, p.validity_s, p.data_mb, p.ext_min_mb, p.ext_h,
                 count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free,
                 count(t.id) filter (where t.status in ('pending_router','pushing') and t.channel='online')::int as waiting,
                 count(t.id) filter (where t.status='sold')::int as sold,
@@ -3059,7 +3082,10 @@ app.get('/api/admin/accounts', async (req, res) => {
     const zone = req.query.zone, q = String(req.query.q || '').trim().toLowerCase().slice(0, 40);
     const { rows } = await db.query(`
       select a.id, a.login, a.password, a.name, a.phone, a.profile, a.disabled, a.sync_pending, a.last_seen_at, a.created_at,
-             a.expired, a.started_at, ${A_VALIDITY} as validity_s, a.validity_override_s,
+             a.expired, a.started_at, ${A_VALIDITY} as validity_s, a.validity_override_s, a.ext_s, a.ext_at, a.ext_mb,
+             case when a.started_at is not null then ${A_DATA} else 0 end::float8 as data_b,
+             (select p.ext_min_mb from pricings p where p.zone_id=a.zone_id and p.profile=a.profile limit 1) as ext_min_mb,
+             (select p.ext_h from pricings p where p.zone_id=a.zone_id and p.profile=a.profile limit 1) as ext_h,
              case when a.started_at is not null then ${A_EXPIRES} end as expires_at,
              a.credit_s::bigint::float8 as credit_s, a.used_s::bigint::float8 as used_s,
              greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
@@ -3111,7 +3137,7 @@ app.patch('/api/admin/accounts/:id', async (req, res) => {
     if (b.disabled !== undefined) set.disabled = Boolean(b.disabled);
     if (b.validity_h !== undefined) {   // délai propre à ce compte (vide = celui du dernier forfait acheté)
       set.validity_override_s = b.validity_h === null || b.validity_h === '' ? null : validityS(b.validity_h);
-      const v = set.validity_override_s ?? a.validity_s;
+      const v = (set.validity_override_s ?? a.validity_s) + (a.ext_s || 0);
       // délai rallongé et pas encore dépassé : le compte expiré revit avec son crédit restant
       if (a.expired && a.started_at && v && new Date(a.started_at).getTime() + v * 1000 > Date.now()) set.expired = false;
     }
@@ -3120,6 +3146,20 @@ app.patch('/api/admin/accounts/:id', async (req, res) => {
     await db.query(`update accounts set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')}, sync_pending=true, sync_batch=null where id=$1`,
       [a.id, ...keys.map((k) => set[k])]);
     res.json({ ok: true, password: set.password });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Prolonger le délai d'un compte à la main (heures) ; un compte expiré revit avec son crédit restant
+app.post('/api/admin/accounts/:id/extend', async (req, res) => {
+  try {
+    const a = await accountOr404(req, res); if (!a) return;
+    const h = Number(String(req.body.hours ?? '').replace(',', '.'));
+    if (!Number.isFinite(h) || h < 0.25 || h > 8760) throw new Error('Prolongation : de 0,25 heure à 1 an (en heures)');
+    const { rows: [r] } = await db.query(`
+      update accounts a set ext_s = a.ext_s + $2, sync_pending=true, sync_batch=null,
+             expired = case when a.started_at is null then a.expired else not (${A_EXPIRES} + make_interval(secs => $2) > now()) end
+       where a.id=$1 returning a.expired, case when a.started_at is not null then ${A_EXPIRES} end as expires_at`, [a.id, Math.round(h * 3600)]);
+    res.json({ ok: true, expired: r.expired, expires_at: r.expires_at });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -3266,6 +3306,11 @@ function pricingFields(b, creating) {
   if (b.shared_users !== undefined || creating) out.shared_users = int(b.shared_users, 1, 20, 'Appareils : 1 à 20');
   if (b.sort !== undefined) out.sort = int(b.sort, 0, 999, 'Ordre invalide');
   if (b.validity_h !== undefined && b.validity_h !== null && b.validity_h !== '') out.validity_s = validityS(b.validity_h);
+  // Prolongation si peu de données (comptes clients) : vide = pas de prolongation
+  if (b.ext_min_mb !== undefined) out.ext_min_mb = b.ext_min_mb === null || b.ext_min_mb === '' || Number(b.ext_min_mb) === 0 ? null : int(b.ext_min_mb, 1, 1000000, 'Prolongation : seuil de 1 Mo à 1 000 Go');
+  if (b.ext_h !== undefined) out.ext_h = b.ext_h === null || b.ext_h === '' || Number(b.ext_h) === 0 ? null : int(b.ext_h, 1, 8760, 'Prolongation : de 1 heure à 1 an (en heures)');
+  if ((out.ext_min_mb && b.ext_h !== undefined && !out.ext_h) || (out.ext_h && b.ext_min_mb !== undefined && !out.ext_min_mb))
+    throw new Error('Prolongation : indique le seuil de données ET la durée de prolongation (ou aucun des deux)');
   // Volume (Mo) : fixé à la création, comme la durée (les codes déjà sur le routeur le portent)
   if (creating && b.data_mb !== undefined && b.data_mb !== null && b.data_mb !== '') out.data_mb = int(b.data_mb, 50, 1000000, 'Volume : 50 Mo à 1 000 Go');
   return out;
@@ -3355,10 +3400,10 @@ app.post('/api/admin/pricing', async (req, res) => {
     if (!z) throw new Error('Zone inconnue');
     const { rows: [{ m }] } = await db.query('select coalesce(max(sort),0)+1 as m from pricings where zone_id=$1', [z.id]);
     const { rows: [p] } = await db.query(
-      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb)
-       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb,ext_min_mb,ext_h)
+       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
       [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users,
-       f.validity_s || durSec(`${n}${unit}`), f.data_mb || null]);   // par défaut : délai = durée du forfait
+       f.validity_s || durSec(`${n}${unit}`), f.data_mb || null, f.ext_min_mb || null, f.ext_h || null]);   // par défaut : délai = durée du forfait
     await db.query("update pricings set profile='F' || id where id=$1", [p.id]);   // profil MikroTik : F12, F13...
     res.json({ id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }

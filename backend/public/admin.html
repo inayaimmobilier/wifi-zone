@@ -209,6 +209,20 @@ details.note summary{cursor:pointer;font-weight:650}
 .cedlg .cebtns{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
 .ctbl .cnote{font-size:12px;color:var(--c1d);margin-top:3px}
 @media (prefers-color-scheme:dark){.ctbl .cnote{color:var(--c1)}}
+/* comptes clients */
+.acctbl td{vertical-align:top}
+.kbar{height:5px;border-radius:9px;background:var(--line);margin:5px 0 3px;overflow:hidden;max-width:140px}
+.kbar div{height:100%;background:var(--c1);border-radius:9px}
+.kgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0 4px}
+.kgrid div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.kgrid span{font-size:11.5px;color:var(--muted);font-weight:650}.kgrid b{font-size:15px}.kgrid small{font-size:11.5px;color:var(--muted)}
+@media (max-width:560px){.kgrid{grid-template-columns:1fr 1fr}}
+.ksec{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.ksec h4{margin:0 0 8px;font-size:14px}
+.krow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.krow input,.krow select{width:auto}
+#kStats button{cursor:default}
+@media (max-width:1100px){#kStats{grid-template-columns:repeat(3,1fr)!important}}
 /* forfaits */
 #plDlg{width:min(560px,95vw)}
 .plgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
@@ -379,16 +393,48 @@ details.note summary{cursor:pointer;font-weight:650}
         <div id="accRes" hidden style="margin-top:14px;padding:14px;border-radius:12px;background:var(--okbg)"></div>
       </div>
       <div class="card">
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+        <div class="cstats" id="kStats" style="grid-template-columns:repeat(6,1fr)"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 10px">
           <input id="kq" type="search" placeholder="🔎 Nom, identifiant ou numéro" style="flex:1;min-width:220px">
           <span class="muted" id="kInfo" style="font-size:13px"></span>
         </div>
-        <div class="scroll"><table id="accTbl"></table></div>
-        <p class="note">Chaque recharge <b>ajoute</b> la durée du forfait au crédit du compte et applique le débit de ce forfait.
-          Le temps n'est décompté que lorsque le client est connecté. Le client se connecte avec son identifiant et son mot de passe
-          dans l'onglet « Compte » du portail, et peut aussi recharger en ligne depuis la page d'achat.</p>
+        <div class="scroll"><table id="accTbl" class="acctbl"></table></div>
+        <p class="muted" id="kMsg" style="margin:10px 0 0;font-weight:600"></p>
+        <details class="note"><summary>Comment marchent les comptes ?</summary>
+          Chaque recharge <b>ajoute</b> la durée du forfait au crédit du compte et applique le débit de ce forfait.
+          Le temps n'est décompté que lorsque le client est connecté. Le délai d'utilisation démarre à la 1ʳᵉ connexion après la recharge.
+          <b>Prolongation automatique</b> : si le forfait le prévoit (Forfaits → ✎ Modifier), un client qui a utilisé moins de données que le seuil
+          à la fin de son délai reçoit automatiquement le délai supplémentaire, une fois par recharge.
+          Le client se connecte avec son identifiant et son mot de passe dans l'onglet « Compte » du portail, et peut recharger en ligne depuis la page d'achat.</details>
       </div>
-      <div class="card" id="accHist" hidden><h3 id="accHistT">Historique</h3><div class="scroll"><table id="accHistTbl"></table></div></div>
+      <dialog id="kDlg" class="cedlg" aria-labelledby="kT" style="width:min(600px,95vw)">
+        <div>
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+            <div><h3 id="kT" style="margin:0">Compte</h3><p class="muted" id="kSub" style="margin:2px 0 0;font-size:13px"></p></div>
+            <button type="button" class="ghost small" id="kClose" aria-label="Fermer">✕</button></div>
+          <div class="kgrid" id="kInfoGrid"></div>
+          <div class="ksec"><h4>💳 Recharger</h4>
+            <div class="krow"><select id="kdPlan" style="flex:1"></select>
+              <select id="kdMeth" style="width:auto"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu</option></select>
+              <button type="button" id="kdRech">Recharger</button></div></div>
+          <div class="ksec"><h4>⏩ Prolonger le délai</h4>
+            <div class="krow"><button type="button" class="ghost small" data-kext="24">+1 jour</button><button type="button" class="ghost small" data-kext="72">+3 jours</button>
+              <button type="button" class="ghost small" data-kext="168">+7 jours</button>
+              <input id="kdExtH" type="number" min="0.25" step="0.25" placeholder="heures" style="width:90px"><button type="button" class="small" id="kdExt">Prolonger</button></div>
+            <p class="hint" id="kdExtHint"></p></div>
+          <div class="ksec"><h4>⏱ Délai d'utilisation propre à ce compte</h4>
+            <div class="krow"><input id="kdVal" type="number" min="0.25" step="0.25" placeholder="Vide = celui du forfait" style="flex:1"><span class="muted">heures</span>
+              <button type="button" class="small ghost" id="kdValSave">Enregistrer</button></div></div>
+          <div class="ksec"><h4>👤 Client</h4>
+            <div class="krow"><input id="kdName" maxlength="60" placeholder="Nom" style="flex:1"><button type="button" class="small ghost" id="kdNameSave">Enregistrer</button></div>
+            <div class="krow"><input id="kdPass" maxlength="20" placeholder="Nouveau mot de passe (vide = 6 chiffres au hasard)" autocapitalize="none" style="flex:1">
+              <button type="button" class="small ghost" id="kdPassSave">🔑 Changer</button></div>
+            <div class="krow"><button type="button" class="small ghost" id="kdSend">💬 Envoyer identifiant et mot de passe</button>
+              <button type="button" class="small ghost" id="kdDis"></button></div></div>
+          <div class="ksec"><h4>📜 Recharges</h4><div class="scroll"><table id="kdHist"></table></div></div>
+          <p class="err" id="kdErr" hidden></p>
+        </div>
+      </dialog>
     </section>
 
     <!-- ===================== REVENDEURS ===================== -->
@@ -490,6 +536,10 @@ details.note summary{cursor:pointer;font-weight:650}
             <div><label for="plUp">Débit ↑ par client (Mbit/s)</label><input id="plUp" type="number" min="0.1" step="0.1" required></div>
             <div><label for="plDev">Appareils en même temps</label><input id="plDev" type="number" min="1" max="20" required></div>
             <div><label for="plVal">Délai d'utilisation (heures)</label><input id="plVal" type="number" min="0.25" step="0.25" placeholder="= durée du forfait"></div>
+            <div class="full" style="border-top:1px solid var(--line);margin-top:12px;padding-top:2px"><label style="color:var(--txt);font-size:13.5px">⏩ Prolongation automatique (comptes clients)</label>
+              <p class="hint" style="margin:0 0 6px">Si à la fin de son délai le client a utilisé <b>moins</b> que ce volume, son délai est prolongé (une fois par recharge). Vide = pas de prolongation.</p></div>
+            <div><label for="plExtMb">Si moins de (Mo) utilisés</label><input id="plExtMb" type="number" min="1" step="1" placeholder="Ex : 100"></div>
+            <div><label for="plExtH">Prolonger de (heures)</label><input id="plExtH" type="number" min="1" max="8760" step="1" placeholder="Ex : 24"></div>
             <div class="full"><label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="plActive" style="width:auto;margin:0"> En vente (visible sur le portail et la page d'achat)</label></div>
           </div>
           <p class="hint" id="plWarn"></p>
@@ -1019,11 +1069,11 @@ function selectZone(id) {
   if (!id || id === ZID) return;
   ZID = id; ls.set('zone', id); STATS = null; LIVE = null;
   $('zone').value = id; $('zoneM').value = id;
-  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accHistTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl','dvWait','dvTbl','usKpis','usChart','usTbl','usWho','bwPlans','bwLim','bwLive','bwBr']
+  ['alerts','kpis','homeStock','homeChart','homeRecent','liveKpis','liveChart','sessions','codes','lots','saleKpis','byPricing','byMethod','recent','stock','chan','alertLog','routerInfo','accTbl','accRes','sellRes','rsTbl','rsHistTbl','rsRes','eqTbl','brTbl','dvWait','dvTbl','usKpis','usChart','usTbl','usWho','bwPlans','bwLim','bwLive','bwBr']
     .forEach((x) => { $(x).innerHTML = ''; });
   US.login = '';
   $('svg').innerHTML = ''; $('cq').value = ''; $('kq').value = ''; cFilter = 'all'; cRows = []; ACC = [];
-  $('accHist').hidden = true; $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; $('rsPerm').hidden = true; RS = [];
+  $('accRes').hidden = true; $('sellRes').hidden = true; $('rsHist').hidden = true; $('rsRes').hidden = true; $('rsPerm').hidden = true; RS = [];
   $('cPricing').innerHTML = ''; $('pPricing').innerHTML = '';
   if (creating) { creating = false; }
   renderContext(); loadPage();
@@ -1599,29 +1649,35 @@ async function loadAccounts() {
   const rows = await api(`/accounts?zone=${encodeURIComponent(zid)}&q=${encodeURIComponent($('kq').value)}`);
   if (zid !== ZID) return;
   ACC = rows;
-  $('kInfo').textContent = `${rows.length} compte(s)`;
-  const state = (a) => a.disabled ? '<span class="chip bad">Suspendu</span>'
-    : a.expired ? '<span class="chip bad">Délai dépassé</span>'
-    : a.online ? '<span class="chip ok">🟢 Connecté</span>'
-    : a.remaining_s <= 0 ? '<span class="chip warn">Sans crédit</span>' : '<span class="chip grey">Actif</span>';
-  $('accTbl').innerHTML = rows.length ? `<tr><th>Client</th><th>Identifiant</th><th>Mot de passe</th><th class="n">Crédit restant</th><th class="n">Consommé</th><th>Délai · expiration</th><th>Débit</th><th>État</th><th>Dernière connexion</th><th class="n">Total payé</th><th>Recharger</th><th></th></tr>` +
-    rows.map((a) => `<tr><td><b>${esc(a.name || '—')}</b><div class="muted" style="font-size:12px">${esc(a.phone || '')}</div></td>
-      <td><span class="code" style="font-size:14px">${esc(a.login)}</span></td>
-      <td><span class="code" style="font-size:14px">${esc(a.password)}</span></td>
-      <td class="n"><b>${a.expired ? '0 min' : dhm(a.remaining_s)}</b></td><td class="n muted">${dhm(a.used_s)}</td>
-      <td>${delai(a.validity_s)}${a.validity_override_s ? ' ✎' : ''}<div class="muted" style="font-size:12px">${a.expires_at ? (a.expired ? 'a expiré ' : 'expire ') + dt(a.expires_at) : a.validity_s ? 'démarre à la connexion' : ''}</div></td>
-      <td>${esc(a.plan || '—')}</td>
-      <td>${state(a)}${a.sync_pending ? ' <span class="chip pending" title="Pas encore appliqué par le routeur">⏳</span>' : ''}</td>
-      <td class="muted">${dt(a.last_seen_at)}</td><td class="n">${F(a.spent)}</td>
-      <td style="white-space:nowrap"><select data-kplan="${a.id}" style="max-width:150px">${planOpts(false)}</select>
-        <select data-kmeth="${a.id}"><option value="ESPECES">💵</option><option value="MOMO_DIRECT">📲</option></select>
-        <button class="small" type="button" data-krech="${a.id}">＋</button></td>
-      <td style="white-space:nowrap"><button class="small ghost" type="button" data-kdis="${a.id}" data-v="${a.disabled ? 0 : 1}">${a.disabled ? 'Réactiver' : 'Suspendre'}</button>
-        <button class="small ghost" type="button" data-kpw="${a.id}" title="Changer le mot de passe">🔑</button>
-        <button class="small ghost" type="button" data-kval="${a.id}" title="Délai d'utilisation">⏱</button>
-        <button class="small ghost" type="button" data-khist="${a.id}">📜</button></td></tr>`).join('')
+  const n = (f) => rows.filter(f).length;
+  const tiles = [['Comptes', rows.length, 'var(--c1)'], ['Connectés', n((a) => a.online), '#2FAE86'],
+    ['Actifs', n((a) => !a.disabled && !a.expired && a.remaining_s > 0), '#3B82C4'], ['Délai dépassé', n((a) => a.expired), 'var(--bad)'],
+    ['Prolongés', n((a) => a.ext_s > 0), '#8E5BD0'], ['Sans crédit', n((a) => !a.expired && a.remaining_s <= 0), 'var(--warn)']];
+  $('kStats').innerHTML = tiles.map(([l, v, k]) => `<button type="button" style="--k:${k}" tabindex="-1"><b>${v}</b><span>${l}</span></button>`).join('');
+  $('kInfo').textContent = $('kq').value ? `${rows.length} résultat(s)` : '';
+  $('accTbl').innerHTML = rows.length ? `<tr><th>Client</th><th>Connexion</th><th>Crédit</th><th>Données</th><th>Délai</th><th>État</th><th></th></tr>` +
+    rows.map((a) => {
+      const tot = a.remaining_s + a.used_s, pct = tot > 0 ? Math.round(a.used_s / tot * 100) : 0;
+      const dataPct = a.ext_min_mb ? Math.min(100, Math.round(a.data_b / (a.ext_min_mb * 1048576) * 100)) : 0;
+      return `<tr><td><b>${esc(a.name || '—')}</b><div class="sub">${esc(a.phone || '')}${a.plan ? ' · ' + esc(a.plan) : ''}</div></td>
+      <td><span class="code" style="font-size:13px">${esc(a.login)}</span><div class="sub">mdp <span class="code" style="font-size:12px">${esc(a.password)}</span></div></td>
+      <td style="min-width:120px"><b>${a.expired ? '0 min' : dhm(a.remaining_s)}</b> <span class="sub">restant</span>
+        <div class="kbar"><div style="width:${pct}%"></div></div><div class="sub">${dhm(a.used_s)} utilisé · ${F(a.spent)} payé</div></td>
+      <td style="min-width:110px"><b>${a.started_at ? bytes(a.data_b) : '—'}</b>${a.ext_min_mb ? `<div class="kbar"><div style="width:${dataPct}%;background:#8E5BD0"></div></div>
+        <div class="sub" title="Prolongation de ${a.ext_h} h si moins de ${a.ext_min_mb} Mo utilisés à la fin du délai">seuil ⏩ ${a.ext_min_mb >= 1024 ? +(a.ext_min_mb / 1024).toFixed(1) + ' Go' : a.ext_min_mb + ' Mo'}</div>` : '<div class="sub">depuis le début du délai</div>'}</td>
+      <td>${a.validity_s ? delai(a.validity_s) : '—'}${a.validity_override_s ? ' ✎' : ''}
+        <div class="sub">${a.expires_at ? (a.expired ? 'a expiré ' : 'expire ') + dt(a.expires_at) : a.validity_s ? 'démarre à la connexion' : ''}</div>
+        ${a.ext_s > 0 ? `<span class="chip" style="background:#F1E9FB;color:#6B3FA8" title="${a.ext_at ? `Automatique le ${dt(a.ext_at)} : ${a.ext_mb ?? 0} Mo utilisés` : 'Ajouté par toi'}">⏩ +${dhm(a.ext_s)}</span>` : ''}</td>
+      <td>${kState(a)}${a.sync_pending ? ' <span class="chip pending" title="Pas encore appliqué par le routeur">⏳</span>' : ''}<div class="sub">${a.last_seen_at ? 'vu ' + dt(a.last_seen_at) : 'jamais connecté'}</div></td>
+      <td class="n"><button class="small" type="button" data-kopen="${a.id}">⚙ Gérer</button></td></tr>`;
+    }).join('')
     : '<tr><td class="empty">Aucun compte client dans cette zone.</td></tr>';
+  if (KD && $('kDlg').open) { const a = ACC.find((x) => String(x.id) === String(KD.id)); if (a) kFill(a, true); }
 }
+const kState = (a) => a.disabled ? '<span class="chip bad">Suspendu</span>'
+  : a.expired ? '<span class="chip bad">Délai dépassé</span>'
+  : a.online ? '<span class="chip ok">🟢 Connecté</span>'
+  : a.remaining_s <= 0 ? '<span class="chip warn">Sans crédit</span>' : '<span class="chip grey">Actif</span>';
 $('kq').oninput = () => { clearTimeout(kTimer); kTimer = setTimeout(() => loadAccounts().catch(() => {}), 350); };
 $('accForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -1630,11 +1686,10 @@ $('accForm').onsubmit = async (e) => {
   try {
     const r = await api('/accounts', { method:'POST', body: JSON.stringify({ zoneId: zid, name: $('kName').value, phone: $('kPhone').value,
       login: $('kLogin').value, password: $('kPass').value, pricingId: $('kPlan').value ? parseInt($('kPlan').value, 10) : null, method: $('kMethod').value }) });
-    const msg = `Votre compte Wi-Fi ${z?.name || ''} : identifiant ${r.login}, mot de passe ${r.password}. Sur la page Wi-Fi, touchez « Compte » puis entrez-les.`;
-    const phone = $('kPhone').value.replace(/\D/g, ''), dial = z?.dial_code || '225';
-    const intl = phone ? (phone.startsWith(dial) ? phone : dial + phone) : '';
+    const msg = kMsgText(z, r.login, r.password);
+    const intl = kIntl(z, $('kPhone').value);
     $('accRes').hidden = false;
-    $('accRes').innerHTML = `<div class="muted" style="font-size:13px">Compte créé${r.plan ? ' et rechargé : ' + esc(r.plan) : ' (sans crédit : recharge-le ci-dessous)'}</div>
+    $('accRes').innerHTML = `<div class="muted" style="font-size:13px">Compte créé${r.plan ? ' et rechargé : ' + esc(r.plan) : ' (sans crédit : recharge-le avec ⚙ Gérer)'}</div>
       <div style="margin:8px 0;font-size:18px">Identifiant <span class="code">${esc(r.login)}</span> · Mot de passe <span class="code">${esc(r.password)}</span></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="kCopy">📋 Copier le message</button>
       ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>` : ''}</div>`;
@@ -1644,40 +1699,77 @@ $('accForm').onsubmit = async (e) => {
   } catch (err) { oops(err); }
   $('kGo').disabled = false;
 };
-$('accTbl').addEventListener('click', async (e) => {
-  const b = e.target.closest('button'); if (!b) return;
-  const id = b.dataset.krech || b.dataset.kdis || b.dataset.kpw || b.dataset.khist || b.dataset.kval; if (!id) return;
-  const a = ACC.find((x) => String(x.id) === id); if (!a) return;
-  try {
-    if (b.dataset.kval) {
-      const v = askDelay(`le compte ${a.login}`, a.validity_override_s); if (v === undefined) return;
-      await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, validity_h: v || null }) });
-    } else if (b.dataset.krech) {
-      const sel = document.querySelector(`[data-kplan="${id}"]`), meth = document.querySelector(`[data-kmeth="${id}"]`);
-      if (!confirm(`Recharger le compte ${a.login} (${a.name || ''}) avec « ${sel.selectedOptions[0]?.textContent} » ?\nPaiement : ${meth.value === 'ESPECES' ? 'espèces' : 'Mobile Money reçu'}`)) return;
-      b.disabled = true;
-      const r = await api(`/accounts/${id}/recharge`, { method:'POST', body: JSON.stringify({ zone: ZID, pricingId: parseInt(sel.value, 10), method: meth.value }) });
-      alert(`Compte ${a.login} rechargé : ${r.plan}.\nCrédit restant : ${dhm(r.remaining_s)}.\nLe routeur l'applique à la prochaine synchro.`);
-    } else if (b.dataset.kdis) {
-      const dis = b.dataset.v === '1';
-      if (dis && !confirm(`Suspendre le compte ${a.login} ? Le client sera déconnecté à la prochaine synchro. Son crédit est conservé.`)) return;
-      await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, disabled: dis }) });
-    } else if (b.dataset.kpw) {
-      const pw = prompt(`Nouveau mot de passe pour ${a.login} (6 à 20 lettres ou chiffres).\nLaisse vide pour 6 chiffres au hasard :`, '');
-      if (pw === null) return;
-      const r = await api(`/accounts/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
-      alert(`Nouveau mot de passe de ${a.login} : ${r.password}\nActif sur le routeur à la prochaine synchro.`);
-    } else if (b.dataset.khist) {
-      const h = await api(`/accounts/${id}/history?zone=${encodeURIComponent(ZID)}`);
-      $('accHist').hidden = false; $('accHistT').textContent = `Historique des recharges — ${a.name || a.login}`;
-      $('accHistTbl').innerHTML = h.length ? `<tr><th>Date</th><th>Recharge</th><th class="n">Montant</th><th>Paiement</th></tr>` +
-        h.map((x) => `<tr><td>${dt(x.completed_at)}</td><td>${esc(x.label)}</td><td class="n">${F(x.amount)}</td><td>${esc(OPS[x.method] || x.method || '—')}</td></tr>`).join('')
-        : '<tr><td class="empty">Aucune recharge.</td></tr>';
-      $('accHist').scrollIntoView({ behavior:'smooth' }); return;
-    }
-    loadAccounts();
-  } catch (err) { oops(err); b.disabled = false; }
-});
+const kMsgText = (z, login, pw) => `Votre compte Wi-Fi ${z?.name || ''} : identifiant ${login}, mot de passe ${pw}. Sur la page Wi-Fi, touchez « Compte » puis entrez-les.`;
+const kIntl = (z, ph) => { const p = String(ph || '').replace(/\D/g, ''), dial = z?.dial_code || '225'; return p ? (p.startsWith(dial) ? p : dial + p) : ''; };
+$('accTbl').addEventListener('click', (e) => { const b = e.target.closest('[data-kopen]'); if (b) kOpen(b.dataset.kopen); });
+
+// ---- Fenêtre « Gérer le compte »
+let KD = null;
+function kFill(a, keepInputs) {
+  KD = a;
+  $('kT').textContent = (a.name || a.login);
+  $('kSub').innerHTML = `${esc(a.login)} · mdp <span class="code" style="font-size:12px">${esc(a.password)}</span>${a.phone ? ' · 📞 ' + esc(a.phone) : ''} · ${kState(a)}`;
+  const box = (l, v, s) => `<div><span>${l}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`;
+  $('kInfoGrid').innerHTML = box('Crédit restant', a.expired ? '0 min' : dhm(a.remaining_s), dhm(a.used_s) + ' utilisé') +
+    box('Données', a.started_at ? bytes(a.data_b) : '—', a.ext_min_mb ? `seuil ${a.ext_min_mb} Mo → +${a.ext_h} h` : 'depuis le début du délai') +
+    box('Délai', a.validity_s ? delai(a.validity_s) : '—', a.expires_at ? (a.expired ? 'a expiré ' : 'expire ') + dt(a.expires_at) : 'démarre à la connexion') +
+    box('Forfait', esc(a.plan || '—'), F(a.spent) + ' payé au total');
+  $('kdExtHint').textContent = a.ext_s > 0 ? `Déjà prolongé de ${dhm(a.ext_s)}${a.ext_at ? ` (automatique le ${dt(a.ext_at)} : ${a.ext_mb ?? 0} Mo utilisés)` : ''}.`
+    : a.ext_min_mb ? `Automatique : +${a.ext_h} h si moins de ${a.ext_min_mb} Mo utilisés à la fin du délai (une fois par recharge).` : 'Pas de prolongation automatique sur ce forfait (Forfaits → ✎ Modifier).';
+  $('kdDis').textContent = a.disabled ? '▶ Réactiver le compte' : '⏸ Suspendre le compte';
+  if (!keepInputs) {
+    $('kdPlan').innerHTML = planOpts(false); $('kdExtH').value = ''; $('kdPass').value = '';
+    $('kdVal').value = a.validity_override_s ? +(a.validity_override_s / 3600).toFixed(2) : '';
+    $('kdName').value = a.name || ''; $('kdErr').hidden = true;
+  }
+}
+async function kOpen(id) {
+  const a = ACC.find((x) => String(x.id) === String(id)); if (!a) return;
+  kFill(a);
+  $('kdHist').innerHTML = '<tr><td class="empty">Chargement…</td></tr>';
+  $('kDlg').showModal();
+  const h = await api(`/accounts/${a.id}/history?zone=${encodeURIComponent(ZID)}`).catch(() => []);
+  $('kdHist').innerHTML = h.length ? `<tr><th>Date</th><th>Recharge</th><th class="n">Montant</th><th>Paiement</th></tr>` +
+    h.map((x) => `<tr><td>${dt(x.completed_at)}</td><td>${esc(x.label)}</td><td class="n">${F(x.amount)}</td><td>${esc(OPS[x.method] || x.method || '—')}</td></tr>`).join('')
+    : '<tr><td class="empty">Aucune recharge.</td></tr>';
+}
+$('kClose').onclick = () => $('kDlg').close();
+$('kDlg').addEventListener('close', () => { KD = null; });
+// action du gérant dans la fenêtre : message en bas de la page, fenêtre mise à jour
+async function kDo(btn, fn, done) {
+  const a = KD; if (!a) return;
+  btn.disabled = true; $('kdErr').hidden = true;
+  try { const r = await fn(a); await loadAccounts(); $('kMsg').textContent = '✅ ' + done(a, r); kFill(ACC.find((x) => String(x.id) === String(a.id)) || a); }
+  catch (err) { $('kdErr').textContent = err.message || 'Action impossible'; $('kdErr').hidden = false; }
+  btn.disabled = false;
+}
+$('kdRech').onclick = (e) => {
+  const sel = $('kdPlan'), m = $('kdMeth');
+  if (!sel.value) return;
+  if (!confirm(`Recharger ${KD.login} avec « ${sel.selectedOptions[0]?.textContent} » ?\nPaiement : ${m.value === 'ESPECES' ? 'espèces' : 'Mobile Money reçu'}`)) return;
+  kDo(e.target, (a) => api(`/accounts/${a.id}/recharge`, { method:'POST', body: JSON.stringify({ zone: ZID, pricingId: parseInt(sel.value, 10), method: m.value }) }),
+    (a, r) => `${a.login} rechargé : ${r.plan}. Crédit restant ${dhm(r.remaining_s)}.`).then(() => kOpen(KD?.id));
+};
+const kExt = (btn, h) => kDo(btn, (a) => api(`/accounts/${a.id}/extend`, { method:'POST', body: JSON.stringify({ zone: ZID, hours: h }) }),
+  (a, r) => `délai de ${a.login} prolongé de ${dhm(h * 3600)}` + (r.expires_at ? ` : expire ${dt(r.expires_at)}.` : ' (démarre à la connexion).'));
+document.querySelectorAll('[data-kext]').forEach((b) => { b.onclick = () => kExt(b, Number(b.dataset.kext)); });
+$('kdExt').onclick = (e) => { const h = Number(String($('kdExtH').value).replace(',', '.')); if (!(h > 0)) { $('kdExtH').focus(); return; } kExt(e.target, h); };
+$('kdValSave').onclick = (e) => kDo(e.target, (a) => api(`/accounts/${a.id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, validity_h: $('kdVal').value.trim() || null }) }),
+  (a) => `délai de ${a.login} enregistré.`);
+$('kdNameSave').onclick = (e) => kDo(e.target, (a) => api(`/accounts/${a.id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, name: $('kdName').value }) }),
+  (a) => `nom enregistré.`);
+$('kdPassSave').onclick = (e) => kDo(e.target, (a) => api(`/accounts/${a.id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: $('kdPass').value }) }),
+  (a, r) => `nouveau mot de passe de ${a.login} : ${r.password} (actif sur le routeur en quelques secondes).`);
+$('kdDis').onclick = (e) => {
+  const dis = !KD.disabled;
+  if (dis && !confirm(`Suspendre le compte ${KD.login} ? Le client sera déconnecté. Son crédit est conservé.`)) return;
+  kDo(e.target, (a) => api(`/accounts/${a.id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, disabled: dis }) }), (a) => `${a.login} ${dis ? 'suspendu' : 'réactivé'}.`);
+};
+$('kdSend').onclick = () => {
+  const z = ZONES.find((x) => x.id === ZID), a = KD, msg = kMsgText(z, a.login, a.password), intl = kIntl(z, a.phone);
+  if (intl) window.open(`https://wa.me/${intl}?text=${encodeURIComponent(msg)}`, '_blank');
+  else navigator.clipboard?.writeText(msg).then(() => { $('kMsg').textContent = '📋 Message copié (pas de numéro pour WhatsApp).'; });
+};
 
 // ---------------------------------------------------------------- accès libres / appareils bloqués
 let DV = { list: [], waiting: [] };
@@ -2266,7 +2358,7 @@ function renderPlans() {
       const own = s.validity_s && s.validity_s !== upS(s.uptime);
       return `<tr class="${s.active ? '' : 'off'}"><td><div class="pname">${esc((CATS[s.category] || '').split(' ')[0])} ${esc(s.label)}</div>
           <div class="pspec"><span>⏱ ${esc(dur(s.uptime))}</span><span>📦 ${vol(s.data_mb)}</span><span>↓ ${mbit(s.rate_down_k)} / ↑ ${mbit(s.rate_up_k)} Mb/s</span>
-          <span>📱 ${s.shared_users || 1} appareil${(s.shared_users || 1) > 1 ? 's' : ''}</span>${own ? `<span title="Compté à partir de la 1re connexion">⌛ délai ${delai(s.validity_s)}</span>` : ''}</div></td>
+          <span>📱 ${s.shared_users || 1} appareil${(s.shared_users || 1) > 1 ? 's' : ''}</span>${own ? `<span title="Compté à partir de la 1re connexion">⌛ délai ${delai(s.validity_s)}</span>` : ''}${s.ext_h && s.ext_min_mb ? `<span title="Comptes clients : prolongation automatique">⏩ +${s.ext_h} h si &lt; ${s.ext_min_mb} Mo</span>` : ''}</div></td>
         <td class="n"><b style="font-size:15px">${F(s.price)}</b></td>
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
         <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
@@ -2295,6 +2387,7 @@ function planEdit(id) {
   $('plDev').value = s.shared_users || 1;
   $('plVal').value = s.validity_s && s.validity_s !== upS(s.uptime) ? +(s.validity_s / 3600).toFixed(2) : '';
   $('plActive').checked = !!s.active;
+  $('plExtMb').value = s.ext_min_mb || ''; $('plExtH').value = s.ext_h || '';
   $('plErr').hidden = true; $('plSave').disabled = false; planWarn();
   $('plDlg').showModal(); setTimeout(() => $('plLabel').focus(), 30);
 }
@@ -2317,7 +2410,7 @@ $('plForm').onsubmit = async (e) => {
   const body = { zone: ZID, label: $('plLabel').value.trim(), category: $('plCat').value, price: parseInt($('plPrice').value, 10),
     duration: parseInt($('plDur').value, 10), unit: $('plUnit').value, data_mb: $('plData').value ? parseInt($('plData').value, 10) : null,
     rate_down_k: Math.round(down * 1000), rate_up_k: Math.round(up * 1000), shared_users: parseInt($('plDev').value, 10),
-    active: $('plActive').checked };
+    active: $('plActive').checked, ext_min_mb: $('plExtMb').value.trim() || null, ext_h: $('plExtH').value.trim() || null };
   // délai vide = durée du forfait
   body.validity_h = $('plVal').value.trim() === '' ? upS(body.duration + body.unit) / 3600 : Number($('plVal').value.replace(',', '.'));
   $('plSave').disabled = true; $('plErr').hidden = true;
