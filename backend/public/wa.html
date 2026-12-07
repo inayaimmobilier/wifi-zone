@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payer via WhatsApp</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="wrap">
+  <h1>💬 Payer via WhatsApp</h1>
+  <p class="sub" id="lead">Envoie ce message au gérant : il te répond pour le paiement et t'envoie ton code.</p>
+  <div class="card">
+    <textarea id="msg" readonly style="width:100%;min-height:110px;font:inherit;border-radius:10px;padding:10px"></textarea>
+    <a id="go" class="btn" href="#" style="display:block;text-align:center;text-decoration:none;background:#25D366;color:#fff;margin-top:10px">💬 Ouvrir WhatsApp</a>
+    <button id="copy" class="btn alt" type="button" style="margin-top:8px">📋 Copier le message</button>
+    <p class="muted" id="help" hidden style="margin:10px 0 0;font-size:14px">WhatsApp ne s'ouvre pas ? Ouvre-le toi-même, écris au <b id="num"></b> et colle le message.</p>
+  </div>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const n = String(q.get('n') || '').replace(/\D/g, ''), t = String(q.get('t') || '').slice(0, 600), trial = parseInt(q.get('trial'), 10) || 0;
+const el = (id) => document.getElementById(id);
+el('msg').value = t;
+el('num').textContent = '+' + n;
+if (trial > 0) el('lead').textContent = '🎁 Accès gratuit de ' + trial + ' min activé. Envoie ce message au gérant : il te répond pour le paiement et t\'envoie ton code.';
+const web = 'https://wa.me/' + n + '?text=' + encodeURIComponent(t), ua = navigator.userAgent || '';
+const app = /android/i.test(ua)
+  ? 'intent://send/?phone=' + n + '&text=' + encodeURIComponent(t) + '#Intent;scheme=whatsapp;S.browser_fallback_url=' + encodeURIComponent(web) + ';end'
+  : /iphone|ipad|ipod/i.test(ua) ? 'whatsapp://send?phone=' + n + '&text=' + encodeURIComponent(t) : web;
+el('go').href = app;
+el('go').onclick = () => setTimeout(() => { if (!document.hidden) el('help').hidden = false; }, 1800);
+el('copy').onclick = () => {
+  el('msg').select();
+  const done = () => { el('copy').textContent = '✅ Message copié'; };
+  if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => { document.execCommand('copy'); done(); });
+  else { document.execCommand('copy'); done(); }
+};
+if (n.length >= 8 && t) { try { location.href = app; } catch (e) {} setTimeout(() => { if (!document.hidden) el('help').hidden = false; }, 2500); }
+</script></body></html>

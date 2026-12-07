@@ -18,6 +18,8 @@
     <input id="phone" type="tel" inputmode="numeric" placeholder="07 00 00 00 00" autocomplete="tel">
     <button id="pay" class="btn alt" disabled>Choisissez un forfait</button>
     <div id="err"></div>
+    <button id="waPay" class="btn" type="button" hidden style="margin-top:10px;background:#25D366;color:#fff">💬 Payer via WhatsApp</button>
+    <p id="waNote" class="muted" hidden style="margin:6px 0 0;font-size:13.5px;text-align:center">WhatsApp s'ouvre avec ton forfait : le gérant te répond pour le paiement et t'envoie ton code.</p>
   </div>
   <p class="center muted">Vous recevrez une demande de confirmation sur votre téléphone.<br>
     <a id="rec" href="retrouver.html">Retrouver un ticket déjà payé</a></p>
@@ -36,7 +38,21 @@ function err(m) {
 try { const saved = localStorage.getItem('tel'); if (saved) el('phone').value = saved; } catch (e) {}
 el('rec').href = 'retrouver.html?zone=' + encodeURIComponent(zoneId || '');
 // Recharge de compte (lien « Recharger mon compte » du portail : ?compte=identifiant)
-let OFFERS = [];
+let OFFERS = [], ZONE = {};
+// Payer via WhatsApp : l'essai gratuit du routeur s'active (pour que le message parte), puis la page wa.html ouvre WhatsApp
+// avec le forfait et le prix déjà écrits. Sans essai gratuit, on va directement sur wa.html.
+el('waPay').onclick = () => {
+  if (!chosen) return err('Choisissez d\'abord un forfait.');
+  const where = ZONE.name ? ' (' + ZONE.name + (ZONE.locality ? ', ' + ZONE.locality : '') + ')' : '';
+  const acc = accMode() && el('acc').value.trim() ? ' pour recharger le compte « ' + el('acc').value.trim() + ' »' : '';
+  const text = 'Bonjour, je veux acheter le forfait Wi-Fi « ' + chosen.label + ' » à ' + fcfa(chosen.price) + where + acc +
+    '. Je paie par Mobile Money / Wave. Merci de me contacter pour finaliser.';
+  const page = location.origin + '/wa.html?n=' + el('waPay').dataset.n + '&t=' + encodeURIComponent(text) + '&trial=' + (ZONE.trial_min || 0);
+  const mac = q.get('mac') || '';
+  location.href = ZONE.trial_min > 0 && /^https?:\/\//.test(login) && mac
+    ? login + '?dst=' + encodeURIComponent(page) + '&username=' + encodeURIComponent('T-' + mac)
+    : page;
+};
 const accMode = () => el('isAcc').checked;
 if (q.has('compte')) { el('isAcc').checked = true; el('acc').value = q.get('compte') || ''; }
 el('accField').hidden = !accMode();
@@ -45,7 +61,10 @@ el('isAcc').onchange = () => { el('accField').hidden = !accMode(); renderOffers(
 fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => {
   if (d.error) return err(d.error);
   el('zname').textContent = d.zone.name; document.title = 'Acheter — ' + d.zone.name;
-  OFFERS = d.offers; renderOffers();
+  ZONE = d.zone; OFFERS = d.offers;
+  const wa = String(d.zone.support_phone || '').replace(/\D/g, '');
+  if (wa.length >= 8) { el('waPay').hidden = el('waNote').hidden = false; el('waPay').dataset.n = wa; }
+  renderOffers();
 }).catch(() => err('Connexion impossible. Réessayez.'));
 
 function renderOffers() {
@@ -54,7 +73,8 @@ function renderOffers() {
   OFFERS.forEach(o => {
     const ok = o.available || accMode();   // une recharge de compte ne consomme pas de code
     const b = document.createElement('button');
-    b.className = 'offer'; b.disabled = !ok;
+    b.className = 'offer'; b.disabled = !ok && el('waPay').hidden;   // épuisé : encore possible via WhatsApp
+    if (!ok) b.style.opacity = '.6';
     const ICON = { smartphone:'📱', ordinateur:'💻', tv:'📺', famille:'👨‍👩‍👧' };
     const name = document.createElement('span');
     name.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + (accMode() ? 'Recharge ' : '') + o.label + (ok ? '' : ' (épuisé)');
@@ -70,7 +90,7 @@ function renderOffers() {
       chosen = o;
       document.querySelectorAll('.offer').forEach(x => x.classList.remove('sel'));
       b.classList.add('sel');
-      el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(o.price);
+      el('pay').disabled = !ok; el('pay').textContent = ok ? 'Payer ' + fcfa(o.price) : 'Épuisé en ligne : passe par WhatsApp ↓';
     };
     el('offers').appendChild(b);
     if (ok && String(o.id) === q.get('offer')) b.click();  // forfait choisi sur le portail

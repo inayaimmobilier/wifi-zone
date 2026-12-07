@@ -473,7 +473,7 @@ app.get('/api/zones/:id', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { rows: [z] } = await db.query(
-      'select id,name,locality,ssid,country,dial_code,support_phone from zones where id=$1', [req.params.id]);
+      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min from zones where id=$1', [req.params.id]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
       select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,p.data_mb,

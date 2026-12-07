@@ -114,6 +114,13 @@
   .offer .badge { position:absolute; top:-10px; left:50%; transform:translateX(-50%); background:var(--accent);
                   color:var(--accent-ink); font-size:11px; font-weight:800; padding:3px 9px; border-radius:999px; white-space:nowrap; }
   .offer.out { opacity:.5; pointer-events:none; } .offer.out .cta { background:var(--line); color:var(--muted); }
+  .offer { cursor:pointer; }
+  .offer.out .wab { pointer-events:auto; }
+  .offer .cta { display:block; text-decoration:none; }
+  .offer .wab { display:block; width:100%; margin-top:6px; background:#25D366; color:#fff; border:0; border-radius:10px; padding:8px 4px;
+                font-weight:800; font-size:13px; cursor:pointer; font-family:inherit; }
+  .wa-st { background:#E8FBEF; color:#0F5132; border:1px solid #25D366; border-radius:12px; padding:10px 12px; font-size:13.5px;
+           font-weight:600; line-height:1.4; margin:0 0 12px; }
   .pay { display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin:14px 0 2px; }
   .pay span { font-size:12px; font-weight:800; padding:5px 10px; border-radius:999px; color:#fff; }
   .om { background:#FF7900 } .mtn { background:#FFCB05; color:#222 !important } .moov { background:#0066B3 } .wave { background:#1DC8F1 }
@@ -246,7 +253,9 @@
 
     <!-- ACHETER -->
     <section id="p-buy" class="pane">
-      <p class="hint">Choisis ton forfait, paie par Mobile Money : ton code s'affiche tout de suite.</p>
+      <p class="hint">Choisis ton forfait, paie par Mobile Money : ton code s'affiche tout de suite.
+        <span id="wa-hint" hidden>Ou touche « WhatsApp » : on te répond pour le paiement.</span></p>
+      <div class="wa-st" id="wa-st" hidden></div>
       <div class="cats" id="cats" hidden></div>
       <div class="offers" id="offers"></div>
       <div class="pay"><span class="om">Orange</span><span class="mtn">MTN</span><span class="moov">Moov</span><span class="wave">Wave</span></div>
@@ -473,8 +482,9 @@ function setPhone(intl, dial) {
   byId('dock-wa').onclick = byId('lnk-wa').onclick = openWhatsApp;
 }
 /* WhatsApp : ouvre directement l'application avec le message déjà écrit */
-var WA_NUM = '';
+var WA_NUM = '', WA_TEXT = '';
 function waText() {
+  if (WA_TEXT) return WA_TEXT;
   return 'Bonjour, je veux acheter un code Wi-Fi' + (CFG.name ? ' (' + CFG.name + (CFG.locality ? ', ' + CFG.locality : '') + ')' : '') + '. Merci !';
 }
 // Dans la fenêtre Wi-Fi d'Android (WebView : « ; wv) » dans l'identité du navigateur), WhatsApp ne s'ouvre qu'après
@@ -776,11 +786,13 @@ function render(list) {
 
   var box = byId('offers'); box.innerHTML = '';
   list.filter(function (o) { return !CAT || (o.category || 'smartphone') === CAT; }).forEach(function (o) {
-    var a = document.createElement('a');
+    var a = document.createElement('div'), url = buyUrl(o.id);
     a.className = 'offer' + (o.label === BEST ? ' best' : '') + (o.available ? '' : ' out');
-    a.href = buyUrl(o.id);
     a.innerHTML = (o.label === BEST && o.available ? '<span class="badge">⭐ Le plus choisi</span>' : '') +
-      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="spec"></div><div class="cta"></div>';
+      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="spec"></div><a class="cta"></a>' +
+      (WA_NUM ? '<button type="button" class="wab">💬 WhatsApp</button>' : '');
+    a.querySelector('.cta').href = url;
+    a.onclick = function (e) { if (e.target.closest('.wab')) { e.preventDefault(); waBuy(o); return; } if (o.available && !e.target.closest('.cta')) location.href = url; };
     var c = CATS[o.category] || null;
     a.querySelector('.lbl').textContent = (cats.length > 1 && c ? c[0] + ' ' : '') + o.label;
     a.querySelector('.px').innerHTML = fcfa(o.price) + ' <small>F</small>';
@@ -795,6 +807,28 @@ function render(list) {
     a.querySelector('.cta').textContent = o.available ? 'Acheter' : 'Épuisé';
     box.appendChild(a);
   });
+  byId('wa-hint').hidden = !WA_NUM;
+}
+/* Payer via WhatsApp : l'essai gratuit s'active tout seul (pour que le message parte), puis WhatsApp s'ouvre
+   avec le forfait et le prix déjà écrits. Le gérant répond pour le paiement et envoie le code. */
+function waBuy(o) {
+  var where = CFG.name ? ' (' + CFG.name + (CFG.locality ? ', ' + CFG.locality : '') + ')' : '';
+  WA_TEXT = 'Bonjour, je veux acheter le forfait Wi-Fi « ' + o.label + ' » à ' + fcfa(o.price) + ' F' + where +
+    '. Je paie par Mobile Money / Wave. Merci de me contacter pour finaliser.';
+  byId('wa-msg').value = WA_TEXT;
+  waTip(function () { trialThen(goWhatsApp); });
+}
+function trialThen(go) {
+  var st = byId('wa-st'), tb = byId('btn-trial'), href = tb && tb.getAttribute('href');
+  if (!(CFG.trial > 0) || !href || /\x24\(/.test(href)) {   // pas d'essai gratuit dans cette zone
+    st.hidden = false; st.textContent = '💬 Ouverture de WhatsApp… envoie le message, le gérant te répond pour le paiement.';
+    return go();
+  }
+  st.hidden = false;
+  st.textContent = '🎁 Accès gratuit de ' + CFG.trial + ' min activé pour envoyer ton message. Ouverture de WhatsApp…';
+  try { fetch(href, { mode: 'no-cors', credentials: 'include', redirect: 'follow' }).catch(function () {}); }
+  catch (e) { new Image().src = href; }
+  setTimeout(go, 1500);   // le temps que le routeur ouvre l'accès
 }
 render(FALLBACK);
 (function load() {
@@ -805,8 +839,8 @@ render(FALLBACK);
     .then(function (r) { return r.json(); })
     .then(function (d) {
       if (!d || !d.offers) return;
-      render(d.offers);
       if (d.zone) { setZone(d.zone.name, d.zone.locality); setPhone(d.zone.support_phone, d.zone.dial_code); }
+      render(d.offers);
       var n = d.offers.filter(function (o) { return o.available; }).length;
       byId('live').textContent = n ? 'Réseau en ligne · ' + n + ' forfaits dispo' : 'Réseau en ligne';
     }).catch(function () {});
