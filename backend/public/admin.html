@@ -199,6 +199,16 @@ details.note summary{cursor:pointer;font-weight:650}
   #ptGrid{grid-template-columns:1fr!important} #ptForm{grid-template-columns:1fr!important}
 }
 @media print{aside,#mtop,.ctx .router{display:none}.layout{display:block}.card{box-shadow:none}}
+/* fenêtre « Modifier le code » */
+.cedlg{border:none;border-radius:16px;padding:22px 24px;width:min(440px,94vw);background:var(--card);color:var(--txt);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.cedlg::backdrop{background:rgba(10,20,16,.45)}
+.cedlg h3{margin:0 0 8px}
+.cedlg label{display:block;font-size:12.5px;font-weight:650;color:var(--muted);margin:12px 0 5px}
+.cedlg input,.cedlg select{width:100%;box-sizing:border-box}
+.cedlg .hint{font-size:12px;color:var(--muted);margin:5px 0 0}
+.cedlg .cebtns{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+.ctbl .cnote{font-size:12px;color:var(--c1d);margin-top:3px}
+@media (prefers-color-scheme:dark){.ctbl .cnote{color:var(--c1)}}
 </style></head>
 <body>
 
@@ -281,6 +291,27 @@ details.note summary{cursor:pointer;font-weight:650}
             <button class="ghost small" id="cNone" type="button" style="margin-left:auto">✕ Désélectionner</button>
           </div>
           <div class="scroll"><table id="codes" class="ctbl"></table></div>
+          <dialog id="ceDlg" class="cedlg" aria-labelledby="ceT">
+            <form id="ceForm" method="dialog">
+              <h3 id="ceT">✎ Modifier le code</h3>
+              <p class="muted" id="ceSub" style="margin:-4px 0 12px;font-size:13px"></p>
+              <label for="ceCode">Code</label>
+              <div style="display:flex;gap:8px"><input id="ceCode" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1;font-family:Consolas,monospace;font-weight:700;letter-spacing:.08em;text-transform:uppercase">
+                <button type="button" class="ghost small" id="ceGen" title="Nouveau code au hasard">🎲 Nouveau</button></div>
+              <p class="hint" id="ceCodeHint">8 à 12 lettres ou chiffres. Si le code a déjà servi, le client connecté est coupé et doit taper le nouveau.</p>
+              <label for="cePricing">Forfait</label>
+              <select id="cePricing"></select>
+              <label for="ceVal">Délai d'utilisation (heures)</label>
+              <input id="ceVal" type="number" min="0.25" step="0.25" placeholder="Celui du forfait">
+              <p class="hint">Compté à partir de la 1ʳᵉ connexion. Vide = délai du forfait.</p>
+              <label for="ceNote">Note (visible seulement par toi)</label>
+              <input id="ceNote" maxlength="120" placeholder="Ex : offert à Koffi, échangé, vendu par Awa…">
+              <label for="ceState">État</label>
+              <select id="ceState"><option value="on">Actif</option><option value="off">Suspendu</option></select>
+              <p class="err" id="ceErr" hidden></p>
+              <div class="cebtns"><button type="button" class="ghost" id="ceCancel">Annuler</button><button type="submit" id="ceSave">💾 Enregistrer</button></div>
+            </form>
+          </dialog>
           <div class="cfoot"><span class="muted" id="cInfo"></span><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button></div>
           <details class="note"><summary>Suspendre, réactiver, délai : comment ça marche ?</summary>
             Un code suspendu est bloqué par le routeur en quelques secondes et la connexion en cours est coupée.
@@ -1347,13 +1378,13 @@ async function loadCodes(more) {
     : '<span class="chip pending">En route vers le routeur</span>';
   const keep = new Set(checked());
   $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code · forfait</th><th>État · délai</th><th>Origine · client</th><th>Dates</th><th></th></tr>` +
-    cRows.map((r) => `<tr class="${keep.has(r.id) ? 'sel' : ''}"><td><input type="checkbox" data-cid="${r.id}" ${keep.has(r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.code)}"></td>
-      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}</div></td>
+    cRows.map((r) => `<tr class="${keep.has(+r.id) ? 'sel' : ''}"><td><input type="checkbox" data-cid="${r.id}" ${keep.has(+r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.code)}"></td>
+      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}${r.edit_pending ? ' · <span title="Modification envoyée au routeur">⏳ modif. en cours</span>' : ''}</div>${r.note ? `<div class="cnote">📝 ${esc(r.note)}</div>` : ''}</td>
       <td>${state(r)}<div class="sub" title="Compté à partir de la 1re connexion">⏱ ${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''} · ${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1ʳᵉ connexion'}</div></td>
       <td>${r.channel === 'paper' ? '🎫 Papier' : r.promo_id ? '🎁 Promo' : '🛒 Vente en ligne'}<div class="sub">${r.channel === 'paper' ? 'lot ' + esc(r.lot || '—') : r.phone ? '📞 ' + esc(r.phone) : '—'}</div></td>
       <td><span class="muted" style="font-size:13px">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</span>
         <div class="sub">${r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté'}</div></td>
-      <td class="n"><button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
+      <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-cedit="${r.id}" title="Modifier ce code">✎ Modifier</button> <button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun code ne correspond.</td></tr>';
   $('cMore').hidden = cRows.length >= c.matching;
   $('cMore').textContent = `Voir plus (${Math.min(100, c.matching - cRows.length)} de plus)`;
@@ -1379,7 +1410,7 @@ codesView(sessionStorage.getItem('cv'));
 async function setDisabled(ids, disabled) {
   if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
   if (disabled && !confirm(`Suspendre ${ids.length} code(s) ?\nLes clients concernés seront déconnectés à la prochaine synchro.`)) return;
-  const exp = ids.filter((id) => (cRows.find((x) => x.id === id) || {}).expired).length;
+  const exp = ids.filter((id) => (cRows.find((x) => String(x.id) === String(id)) || {}).expired).length;
   if (!disabled && exp && !confirm(`${exp} code(s) expiré(s) dans la sélection.\nIls seront REMIS À NEUF : temps, données et délai d'utilisation repartent de zéro à la prochaine connexion. Continuer ?`)) return;
   try { const r = await api('/tickets/disable', { method:'POST', body: JSON.stringify({ zone: ZID, ids, disabled }) });
     await loadCodes(); $('cInfo').textContent = `${r.changed} code(s) ${disabled ? 'suspendu(s)' : 'réactivé(s)'}${r.renewed ? ` dont ${r.renewed} remis à neuf` : ''} — appliqué par le routeur en quelques secondes.`; }
@@ -1397,7 +1428,7 @@ $('cDelay').onclick = async () => {
 };
 $('cDel').onclick = async () => {
   const ids = checked(); if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
-  const rows = ids.map((id) => cRows.find((x) => x.id === id) || {});
+  const rows = ids.map((id) => cRows.find((x) => String(x.id) === String(id)) || {});
   const live = rows.filter((r) => r.online).length, sold = rows.filter((r) => r.status === 'sold' && !r.expired).length;
   if (!confirm(`Supprimer ${ids.length} code(s) ?` + (sold ? `\n⚠️ ${sold} code(s) vendu(s) encore valable(s) : le client perd son accès.` : '') +
     (live ? `\n⚠️ ${live} client(s) connecté(s) seront coupés.` : '') + '\nLes ventes restent dans l\'historique. Cette suppression est définitive.')) return;
@@ -1414,7 +1445,68 @@ $('cPricing').onchange = () => loadCodes().catch(() => {});
 $('cv-codes').addEventListener('click', (e) => {
   const f = e.target.closest('[data-cf]'); if (f) { cFilter = f.dataset.cf; $('cNone').click(); loadCodes().catch(() => {}); return; }
   const t = e.target.closest('[data-ctoggle]'); if (t) setDisabled([+t.dataset.ctoggle], t.dataset.dis === '1');
+  const ed = e.target.closest('[data-cedit]'); if (ed) codeEdit(+ed.dataset.cedit);
 });
+// ---- Modifier un code : code, forfait, délai, note, état. Enregistré, puis appliqué par le routeur en quelques secondes.
+let CE = null;
+function codeEdit(id) {
+  const r = cRows.find((x) => String(x.id) === String(id)); if (!r) return;
+  CE = r;
+  $('ceT').textContent = '✎ Modifier le code ' + r.code;
+  $('ceSub').textContent = (r.channel === 'paper' ? '🎫 Ticket papier' + (r.lot ? ' · lot ' + r.lot : '') : r.promo_id ? '🎁 Promo' : '🛒 Vente en ligne') +
+    (r.phone ? ' · 📞 ' + r.phone : '') + ' · ' + (r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté');
+  $('ceCode').value = r.code; $('ceCode').disabled = $('ceGen').disabled = !!r.promo_id;
+  $('ceCodeHint').textContent = r.promo_id ? 'Code d\'une promo : il se change dans « Promos gratuites ».'
+    : '8 à 12 lettres ou chiffres. ' + (r.first_used_at ? 'Le client connecté avec l\'ancien code est coupé et doit taper le nouveau.' : 'L\'ancien code ne marchera plus.');
+  const opts = (STATS?.stock || []).slice();
+  if (!opts.some((s) => s.id === r.pricing_id)) opts.unshift({ id: r.pricing_id, label: r.label, price: r.price });
+  $('cePricing').innerHTML = opts.map((s) => `<option value="${s.id}">${esc(s.label)} — ${F(s.price)}</option>`).join('');
+  $('cePricing').value = r.pricing_id; $('cePricing').disabled = !!r.promo_id;
+  $('ceVal').value = r.own_validity_s ? +(r.own_validity_s / 3600).toFixed(2) : '';
+  $('ceVal').placeholder = r.own_validity_s ? 'Celui du forfait' : 'Celui du forfait (' + delai(r.validity_s) + ')';
+  $('ceNote').value = r.note || '';
+  $('ceState').value = r.disabled || r.expired ? 'off' : 'on';
+  $('ceState').options[0].textContent = r.expired ? 'Actif (remis à neuf : temps et délai repartent de zéro)' : 'Actif';
+  $('ceState').options[1].textContent = r.expired && !r.disabled ? 'Expiré (laisser tel quel)' : 'Suspendu';
+  $('ceErr').hidden = true; $('ceSave').disabled = false;
+  $('ceDlg').showModal(); setTimeout(() => $('ceCode').disabled ? $('ceNote').focus() : $('ceCode').select(), 30);
+}
+$('ceCode').addEventListener('input', () => { const p = $('ceCode').selectionStart; $('ceCode').value = $('ceCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); $('ceCode').setSelectionRange(p, p); });
+$('ceGen').onclick = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', b = crypto.getRandomValues(new Uint32Array(8)); $('ceCode').value = [...b].map((x) => A[x % A.length]).join(''); };
+$('ceCancel').onclick = () => $('ceDlg').close();
+$('ceForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const r = CE; if (!r) return;
+  const body = { zone: ZID };
+  const code = $('ceCode').value.trim().toUpperCase();
+  if (!r.promo_id && code !== r.code) {
+    if (!/^[A-Z0-9]{8,12}$/.test(code)) { $('ceErr').textContent = 'Code : 8 à 12 lettres ou chiffres, sans espace.'; $('ceErr').hidden = false; return; }
+    body.code = code;
+  }
+  if (!r.promo_id && +$('cePricing').value !== r.pricing_id) body.pricing_id = +$('cePricing').value;
+  const v = $('ceVal').value.trim(), cur = r.own_validity_s ? String(+(r.own_validity_s / 3600).toFixed(2)) : '';
+  if (v !== cur) body.validity_h = v === '' ? null : Number(v.replace(',', '.'));
+  if (($('ceNote').value.trim() || '') !== (r.note || '')) body.note = $('ceNote').value.trim();
+  const wantOn = $('ceState').value === 'on', isOn = !(r.disabled || r.expired);
+  const stateChange = wantOn !== isOn && !(r.expired && !r.disabled && !wantOn);
+  if (Object.keys(body).length === 1 && !stateChange) { $('ceDlg').close(); return; }
+  if (body.code && r.online && !confirm(`Le client connecté avec ${r.code} va être coupé : il devra taper le nouveau code ${code}. Continuer ?`)) return;
+  $('ceSave').disabled = true; $('ceErr').hidden = true;
+  try {
+    let msg = [];
+    if (Object.keys(body).length > 1) {
+      const d = await api('/tickets/' + r.id, { method: 'PATCH', body: JSON.stringify(body) });
+      if (body.code) msg.push(`code ${r.code} → ${d.code}`);
+      if (body.pricing_id) msg.push('forfait changé');
+      if ('validity_h' in body) msg.push('délai changé');
+      if ('note' in body) msg.push('note enregistrée');
+    }
+    if (stateChange) { await api('/tickets/disable', { method: 'POST', body: JSON.stringify({ zone: ZID, ids: [r.id], disabled: !wantOn }) }); msg.push(wantOn ? 'réactivé' : 'suspendu'); }
+    $('ceDlg').close();
+    await loadCodes();
+    $('cInfo').textContent = '✅ Enregistré : ' + msg.join(', ') + ((body.code || body.pricing_id || stateChange) ? ' — appliqué par le routeur en quelques secondes.' : '.');
+  } catch (err) { $('ceErr').textContent = err.message || 'Enregistrement impossible'; $('ceErr').hidden = false; $('ceSave').disabled = false; }
+};
 $('cPrint').onclick = () => {
   if (!cRows.length) return alert('Aucun code à imprimer.');
   const w = window.open('', '_blank'); if (!w) return alert('Autorise les fenêtres pour imprimer.');

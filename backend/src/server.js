@@ -273,6 +273,10 @@ const migrated = (async () => {
     // paiement : appareil qui a payé (pour « J'ai payé : mon code ») ; comptes : verrouillage après des mots de passe faux
     'alter table payments add column if not exists mac text',
     'alter table accounts add column if not exists locked_until timestamptz',
+    // code modifié dans le tableau de bord : note du gérant ; ancien nom à renommer sur le routeur ; forfait à réappliquer
+    'alter table tickets add column if not exists note text',
+    'alter table tickets add column if not exists old_code text',
+    'alter table tickets add column if not exists edit_pending boolean not null default false',
     `update tickets set retire=true, disabled=true where channel='online' and status='free' and first_used_at is null
        and length(code) < 8 and removed_at is null and not retire`,
     `create or replace function assign_ticket(p_payment uuid, p_method text)
@@ -808,7 +812,7 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: flags } = await client.query(`
       update tickets t set flag_batch=$2 from pricings p
        where p.id=t.pricing_id and t.id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
-      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb`, [z.id, batch]);
+      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb, t.edit_pending, t.old_code`, [z.id, batch]);
     // Ménage : codes expirés depuis plus de 24 h retirés du routeur (il reste rapide), gardés dans l'historique
     const { rows: purge } = await client.query(`
       update tickets set purge_batch=$2
@@ -885,6 +889,10 @@ app.get('/api/router/sync', async (req, res) => {
     }
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
+      // code modifié dans le tableau de bord : renommé (ancien code coupé et oublié), forfait réappliqué
+      if (f.old_code && f.old_code !== f.code) lines.push(`:do { :if ([:len [/ip hotspot user find name="${f.old_code}"]]>0) do={ /ip hotspot user set [find name="${f.old_code}"] name="${f.code}" password="${f.code}" }; ` +
+        `:foreach a in=[/ip hotspot active find user="${f.old_code}"] do={ /ip hotspot active remove $a }; /ip hotspot cookie remove [find user="${f.old_code}"]; :log info "sync-tickets : code ${f.old_code} renomme ${f.code}" } on-error={}`);
+      if (f.edit_pending) lines.push(`:do { /ip hotspot user set [find name="${f.code}"] profile="${f.profile}" limit-uptime=${f.uptime} limit-bytes-total=${f.data_mb > 0 ? f.data_mb * 1048576 : 0} comment="auto:${f.pid}" } on-error={}`);
       lines.push(f.disabled || f.expired
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : f.reset_pending
@@ -1107,7 +1115,7 @@ app.get('/api/router/ack', async (req, res) => {
     "update tickets set status = case when promo_id is null then 'free' else 'sold' end, sold_at = case when promo_id is null then sold_at else now() end where zone_id=$1 and batch_id=$2 and status='pushing'",
     [z.id, req.query.batch]).catch(() => ({ rowCount: 0 }));
   // Suspensions appliquées (sauf si le gérant a encore changé d'avis entre-temps : flag_batch remis à null)
-  await db.query('update tickets set flag_pending=false, reset_pending=false where zone_id=$1 and flag_batch=$2 and flag_pending',
+  await db.query('update tickets set flag_pending=false, reset_pending=false, edit_pending=false, old_code=null where zone_id=$1 and flag_batch=$2 and flag_pending',
     [z.id, req.query.batch]).catch(() => {});
   await db.query('update accounts set sync_pending=false where zone_id=$1 and sync_batch=$2 and sync_pending',
     [z.id, req.query.batch]).catch(() => {});
@@ -3389,9 +3397,11 @@ app.get('/api/admin/tickets', async (req, res) => {
     const phone = String(req.query.q || '').replace(/\D/g, '');
     const params = [req.query.zone];
     let extra = '';
-    if (search || phone.length >= 4) {
+    if (search || phone.length >= 4 || String(req.query.q || '').trim().length >= 2) {
       params.push(search ? search + '%' : '', phone.length >= 4 ? '%' + phone + '%' : '');   // code / lot, ou morceau du numéro
-      extra = ` and ((length($2) > 0 and (t.code like $2 or t.lot ilike $2)) or (length($3) > 0 and pay.phone like $3))`;
+      const raw = String(req.query.q || '').trim().slice(0, 40).replace(/[%_\\]/g, '');   // ou morceau de la note
+      params.push(raw.length >= 2 ? '%' + raw + '%' : '');
+      extra = ` and ((length($2) > 0 and (t.code like $2 or t.lot ilike $2)) or (length($3) > 0 and pay.phone like $3) or (length($4) > 0 and t.note ilike $4))`;
     }
     const pid = parseInt(req.query.pricing, 10);
     if (pid) { params.push(pid); extra += ` and t.pricing_id=$${params.length}`; }
@@ -3400,7 +3410,7 @@ app.get('/api/admin/tickets', async (req, res) => {
     const [{ rows }, { rows: [count] }, { rows: [st] }] = await Promise.all([
       db.query(`
         select t.id, t.code, t.status, t.channel, t.lot, t.promo_id, t.disabled, t.flag_pending, t.created_at, t.sold_at,
-               t.first_used_at, t.last_used_at, t.expired, t.removed_at, t.validity_s as own_validity_s,
+               t.first_used_at, t.last_used_at, t.expired, t.removed_at, t.validity_s as own_validity_s, t.note, t.pricing_id, t.edit_pending,
                coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
                p.label, p.price, p.uptime, pay.phone
           from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
@@ -3423,6 +3433,61 @@ app.get('/api/admin/tickets', async (req, res) => {
     const online = new Set((st?.sessions || []).map((s) => s.user));
     res.json({ count, rows: rows.map((r) => ({ ...r, online: online.has(r.code) })) });
   } catch (e) { console.error('admin/tickets', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+
+// Modifier UN code : texte du code, forfait, délai d'utilisation, note du gérant.
+// Le routeur applique à la prochaine synchro (quelques secondes) : ancien code renommé (le client connecté avec
+// l'ancien code est coupé et doit taper le nouveau), nouveau forfait (débit, durée, volume) réappliqué.
+app.patch('/api/admin/tickets/:id', async (req, res) => {
+  const b = req.body || {}, id = parseInt(req.params.id, 10);
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [t] } = await c.query(`select t.*, p.promo from tickets t join pricings p on p.id=t.pricing_id
+       where t.id=$1 and t.zone_id=$2 and not t.retire for update of t`, [id, b.zone]);
+    if (!t) throw new Error('Code introuvable (supprimé ?)');
+    const set = {};
+    let routerEdit = false;
+    if (b.code !== undefined && b.code !== null && String(b.code).trim() !== t.code) {
+      if (t.promo_id) throw new Error('Code d\'une promo : change-le dans « Promos gratuites »');
+      let code = String(b.code).trim().toUpperCase();
+      if (code === 'AUTO') {
+        for (let i = 0; i < 20 && (code === 'AUTO' || (await c.query('select 1 from tickets where zone_id=$1 and code=$2', [b.zone, code])).rowCount); i++) code = newCode();
+      }
+      if (!/^[A-Z0-9]{8,12}$/.test(code)) throw new Error('Code : 8 à 12 lettres ou chiffres, sans espace');
+      const { rows: dup } = await c.query('select 1 from tickets where zone_id=$1 and code=$2 union all select 1 from accounts where zone_id=$1 and upper(login)=$2', [b.zone, code]);
+      if (dup.length) throw new Error('Ce code existe déjà dans la zone : choisis-en un autre');
+      set.code = code;
+      if (t.status !== 'pending_router') { set.old_code = t.old_code || t.code; routerEdit = true; }
+    }
+    if (b.pricing_id !== undefined && b.pricing_id !== null && Number(b.pricing_id) !== t.pricing_id) {
+      if (t.promo_id) throw new Error('Forfait d\'une promo : change-le dans « Promos gratuites »');
+      const { rows: [p] } = await c.query('select id from pricings where id=$1 and zone_id=$2 and not coalesce(promo,false)', [Number(b.pricing_id), b.zone]);
+      if (!p) throw new Error('Forfait inconnu dans cette zone');
+      set.pricing_id = p.id;
+      if (t.status !== 'pending_router') routerEdit = true;
+    }
+    if (b.note !== undefined) set.note = String(b.note || '').trim().slice(0, 120) || null;
+    const keys = Object.keys(set);
+    if (keys.length) await c.query(`update tickets set ${keys.map((k, i) => k + '=$' + (i + 2)).join(',')}${routerEdit ? ', edit_pending=true, flag_pending=true, flag_batch=null' : ''} where id=$1`,
+      [id, ...keys.map((k) => set[k])]);
+    // délai d'utilisation (vide = celui du forfait) : même règle que « Changer le délai »
+    if (b.validity_h !== undefined) {
+      const v = b.validity_h === null || b.validity_h === '' ? null : validityS(b.validity_h);
+      const revive = `(t.expired and t.removed_at is null and t.first_used_at + make_interval(secs => coalesce($2::int, p.validity_s)) > now())`;
+      await c.query(`update tickets t set validity_s=$2,
+             expired = case when ${revive} then false else t.expired end,
+             flag_pending = t.flag_pending or ${revive},
+             flag_batch = case when ${revive} then null else t.flag_batch end
+        from pricings p where p.id=t.pricing_id and t.id=$1`, [id, v]);
+    }
+    await c.query('commit');
+    if (routerEdit) wake(b.zone);
+    res.json({ ok: true, code: set.code || t.code, router: routerEdit });
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    res.status(400).json({ error: /duplicate|unique/i.test(e.message) ? 'Ce code existe déjà' : e.message });
+  } finally { c.release(); }
 });
 
 // Changer le délai d'utilisation d'un ou plusieurs codes (validity_h vide = celui du forfait).
