@@ -3277,16 +3277,54 @@ function validityS(h) {
   return s;
 }
 
+// Modifier un forfait (tous les champs, y compris durée et volume).
+// Durée / volume changés : les codes JAMAIS utilisés (stock en ligne, papier, vendus pas encore connectés) prennent les
+// nouvelles valeurs sur le routeur à la prochaine synchro ; un code déjà utilisé garde ce que le client a acheté.
 app.patch('/api/admin/pricing/:id', async (req, res) => {
+  const b = req.body || {};
+  const c = await db.connect();
   try {
-    const f = pricingFields(req.body || {}, false);
+    const f = pricingFields(b, false);
+    if (b.validity_h === '' || b.validity_h === null) delete f.validity_s;
+    await c.query('begin');
+    const { rows: [p] } = await c.query(`select * from pricings where id=$1 and not archived ${b.zone ? 'and zone_id=$2' : ''} for update`,
+      b.zone ? [req.params.id, b.zone] : [req.params.id]);
+    if (!p) throw Object.assign(new Error('Forfait inconnu'), { code404: true });
+    if (b.duration !== undefined && b.duration !== null && b.duration !== '') {
+      const n = Number(b.duration);
+      if (!Number.isInteger(n) || n < 1 || n > 365 || !['h', 'd'].includes(b.unit)) throw new Error('Durée : 1 à 365 heures ou jours');
+      if (`${n}${b.unit}` !== p.uptime) {
+        if (p.promo) throw new Error('Forfait d\'une promo : change la durée dans « Promos gratuites »');
+        f.uptime = `${n}${b.unit}`;
+        // délai d'utilisation resté sur « durée du forfait » (ou plus court que la nouvelle durée) : il suit la durée
+        if (f.validity_s === undefined && (!p.validity_s || p.validity_s === durSec(p.uptime) || p.validity_s < durSec(f.uptime))) f.validity_s = durSec(f.uptime);
+      }
+    }
+    if (b.data_mb !== undefined) {
+      const mb = b.data_mb === null || b.data_mb === '' || Number(b.data_mb) === 0 ? null : Number(b.data_mb);
+      if (mb !== null && (!Number.isInteger(mb) || mb < 50 || mb > 1000000)) throw new Error('Volume : 50 Mo à 1 000 Go');
+      if ((mb || null) !== (p.data_mb || null)) f.data_mb = mb;
+    }
+    if (f.validity_s !== undefined && f.validity_s < durSec(f.uptime || p.uptime))
+      throw new Error('Le délai d\'utilisation ne peut pas être plus court que la durée du forfait');
     const keys = Object.keys(f);
-    if (!keys.length) return res.json({ ok: true });
-    const { rowCount } = await db.query(
-      `update pricings set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`,
-      [req.params.id, ...keys.map((k) => f[k])]);
-    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Forfait inconnu' });
-  } catch (e) { res.status(400).json({ error: e.message }); }
+    let updated = 0;
+    if (keys.length) {
+      await c.query(`update pricings set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [p.id, ...keys.map((k) => f[k])]);
+      if ('uptime' in f || 'data_mb' in f) {
+        const r = await c.query(`update tickets set edit_pending=true, flag_pending=true, flag_batch=null
+           where pricing_id=$1 and not retire and not expired and first_used_at is null and removed_at is null
+             and status in ('free','sold','pushing')`, [p.id]);
+        updated = r.rowCount;
+      }
+    }
+    await c.query('commit');
+    if (keys.some((k) => ['uptime', 'data_mb', 'rate_down_k', 'rate_up_k', 'shared_users'].includes(k))) wake(p.zone_id);
+    res.json({ ok: true, changed: keys, tickets: updated });
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    res.status(e.code404 ? 404 : 400).json({ error: e.message });
+  } finally { c.release(); }
 });
 
 // Supprimer un forfait : il quitte la vente et les listes ; ses codes en stock (en ligne, jamais vendus) sont retirés du routeur.

@@ -209,6 +209,18 @@ details.note summary{cursor:pointer;font-weight:650}
 .cedlg .cebtns{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
 .ctbl .cnote{font-size:12px;color:var(--c1d);margin-top:3px}
 @media (prefers-color-scheme:dark){.ctbl .cnote{color:var(--c1)}}
+/* forfaits */
+#plDlg{width:min(560px,95vw)}
+.plgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.plgrid .full{grid-column:1/-1}
+@media (max-width:520px){.plgrid{grid-template-columns:1fr}}
+.pltbl td{vertical-align:middle}
+.pltbl .pname{font-weight:800;font-size:15px}
+.pltbl .pspec{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.pltbl .pspec span{background:var(--c1s);color:var(--c1d);border-radius:99px;padding:1px 9px;font-size:12px;font-weight:650;white-space:nowrap}
+@media (prefers-color-scheme:dark){.pltbl .pspec span{color:var(--txt)}}
+.pltbl tr.off td{opacity:.55}
+.pltbl tr.off td:last-child,.pltbl tr.off td:nth-last-child(2){opacity:1}
 </style></head>
 <body>
 
@@ -456,10 +468,35 @@ details.note summary{cursor:pointer;font-weight:650}
     <section class="page" id="p-plans">
       <div class="pagehead"><h2>Forfaits, débits &amp; stock</h2></div>
       <div class="card">
-        <div class="scroll"><table id="stock"></table></div>
-        <p class="note">Chaque modification est enregistrée dès que tu quittes la case. Débit et appareils sont appliqués par le routeur
-          de cette zone à sa prochaine synchro, pour les nouvelles connexions. « En route » = pas encore confirmés par le MikroTik.</p>
+        <div class="scroll"><table id="stock" class="pltbl"></table></div>
+        <p class="muted" id="plMsg" style="margin:10px 0 0;font-weight:600"></p>
+        <p class="note">Clique <b>✎ Modifier</b> pour changer un forfait, puis <b>Enregistrer</b>. Le routeur applique en quelques secondes.
+          « En route » = codes pas encore confirmés par le MikroTik.</p>
       </div>
+      <dialog id="plDlg" class="cedlg" aria-labelledby="plT">
+        <form id="plForm" method="dialog">
+          <h3 id="plT">✎ Modifier le forfait</h3>
+          <p class="muted" id="plSub" style="margin:-4px 0 6px;font-size:13px"></p>
+          <div class="plgrid">
+            <div class="full"><label for="plLabel">Nom affiché</label><input id="plLabel" maxlength="30" required></div>
+            <div><label for="plCat">Type d'appareil</label><select id="plCat"></select></div>
+            <div><label for="plPrice">Prix (F CFA)</label><input id="plPrice" type="number" min="100" step="50" required></div>
+            <div><label for="plDur">Durée</label><span style="display:flex;gap:6px"><input id="plDur" type="number" min="1" max="365" required style="width:80px">
+              <select id="plUnit"><option value="h">heure(s)</option><option value="d">jour(s)</option></select></span></div>
+            <div><label for="plData">Volume de données</label><select id="plData"><option value="">Illimité (seulement le temps)</option>
+              <option value="500">500 Mo</option><option value="1024">1 Go</option><option value="2048">2 Go</option><option value="3072">3 Go</option>
+              <option value="5120">5 Go</option><option value="10240">10 Go</option><option value="20480">20 Go</option><option value="51200">50 Go</option></select></div>
+            <div><label for="plDown">Débit ↓ par client (Mbit/s)</label><input id="plDown" type="number" min="0.1" step="0.1" required></div>
+            <div><label for="plUp">Débit ↑ par client (Mbit/s)</label><input id="plUp" type="number" min="0.1" step="0.1" required></div>
+            <div><label for="plDev">Appareils en même temps</label><input id="plDev" type="number" min="1" max="20" required></div>
+            <div><label for="plVal">Délai d'utilisation (heures)</label><input id="plVal" type="number" min="0.25" step="0.25" placeholder="= durée du forfait"></div>
+            <div class="full"><label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="plActive" style="width:auto;margin:0"> En vente (visible sur le portail et la page d'achat)</label></div>
+          </div>
+          <p class="hint" id="plWarn"></p>
+          <p class="err" id="plErr" hidden></p>
+          <div class="cebtns"><button type="button" class="ghost" id="plCancel">Annuler</button><button type="submit" id="plSave">💾 Enregistrer</button></div>
+        </form>
+      </dialog>
       <div class="card"><h3>＋ Ajouter un forfait</h3>
         <form id="addForm" class="form">
           <label>Nom affiché<input id="aLabel" maxlength="30" required placeholder="Ex : Mois ordinateur"></label>
@@ -474,8 +511,8 @@ details.note summary{cursor:pointer;font-weight:650}
           <label>Débit ↓ par client (Mbit/s)<input id="aDown" type="number" min="0.1" step="0.5" required value="4"></label>
           <label>Débit ↑ par client (Mbit/s)<input id="aUp" type="number" min="0.1" step="0.5" required value="1"></label>
           <label>Appareils en même temps<input id="aDev" type="number" min="1" max="20" required value="1"></label>
-          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">La durée et le volume ne pourront plus changer ensuite :
-            pour d'autres valeurs, crée un autre forfait. Avec un volume, le code s'arrête dès que le temps OU les données sont épuisés
+          <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">Tout reste modifiable ensuite (bouton ✎ Modifier).
+            Avec un volume, le code s'arrête dès que le temps OU les données sont épuisés
             (ex. « 1 Go – 7 jours » : durée 7 jours, volume 1 Go).</span></div>
         </form>
       </div>
@@ -2219,27 +2256,81 @@ $('csv').onclick = async () => {
 // ---------------------------------------------------------------- forfaits
 function renderPlans() {
   const d = STATS; if (!d) return;
-  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#stock')) return;  // saisie en cours
-  const catSel = (id, v) => `<select data-f="category" data-id="${id}">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const num = (id, f, v, w, step, min) => `<input type="number" data-f="${f}" data-id="${id}" value="${v}" step="${step}" min="${min}" style="width:${w}px;text-align:right">`;
-  const mb = (k) => k ? +(k / 1000).toFixed(2) : '';
-  $('stock').innerHTML = `<tr><th>Forfait</th><th>Type</th><th>Durée</th><th>Volume</th><th class="n" title="Compté à partir de la 1re connexion">Délai d'utilisation (h)</th><th class="n">Prix F</th><th class="n">↓ Mbit/s</th><th class="n">↑ Mbit/s</th><th class="n">Appareils</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th><th></th></tr>` +
+  if ($('plDlg').open) return;   // modification en cours
+  const vol = (m) => m ? (m >= 1024 ? String(+(m / 1024).toFixed(1)).replace('.', ',') + ' Go' : m + ' Mo') : 'illimité';
+  const mbit = (k) => String(+(k / 1000).toFixed(2)).replace('.', ',');
+  $('stock').innerHTML = d.stock.length ? `<tr><th>Forfait</th><th class="n">Prix</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th><th></th></tr>` +
     d.stock.map((s) => {
       const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
-      return `<tr><td><input data-f="label" data-id="${s.id}" value="${esc(s.label)}" maxlength="30" style="width:130px;font-weight:700"><div class="muted" style="font-size:11px">profil ${esc(s.profile)}</div></td>
-        <td>${catSel(s.id, s.category)}</td><td>${esc(dur(s.uptime))}</td><td>${s.data_mb ? (s.data_mb >= 1024 ? String(+(s.data_mb / 1024).toFixed(1)).replace('.', ',') + ' Go' : s.data_mb + ' Mo') : '<span class="muted">illimité</span>'}</td>
-        <td class="n">${num(s.id, 'validity', s.validity_s ? +(s.validity_s / 3600).toFixed(2) : '', 70, 1, 0.25)}<div class="muted" style="font-size:11px">${delai(s.validity_s)}</div></td>
-        <td class="n">${num(s.id, 'price', s.price, 80, 50, 100)}</td>
-        <td class="n">${num(s.id, 'down', mb(s.rate_down_k), 64, 0.5, 0.1)}</td>
-        <td class="n">${num(s.id, 'up', mb(s.rate_up_k), 64, 0.5, 0.1)}</td>
-        <td class="n">${num(s.id, 'shared_users', s.shared_users || 1, 54, 1, 1)}</td>
+      const own = s.validity_s && s.validity_s !== upS(s.uptime);
+      return `<tr class="${s.active ? '' : 'off'}"><td><div class="pname">${esc((CATS[s.category] || '').split(' ')[0])} ${esc(s.label)}</div>
+          <div class="pspec"><span>⏱ ${esc(dur(s.uptime))}</span><span>📦 ${vol(s.data_mb)}</span><span>↓ ${mbit(s.rate_down_k)} / ↑ ${mbit(s.rate_up_k)} Mb/s</span>
+          <span>📱 ${s.shared_users || 1} appareil${(s.shared_users || 1) > 1 ? 's' : ''}</span>${own ? `<span title="Compté à partir de la 1re connexion">⌛ délai ${delai(s.validity_s)}</span>` : ''}</div></td>
+        <td class="n"><b style="font-size:15px">${F(s.price)}</b></td>
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
         <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
-        <td><label><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''}> ${s.active ? 'oui' : 'non'}</label></td>
-        <td><button type="button" class="small ghost" data-pdel="${s.id}" title="Supprimer ce forfait" style="color:var(--bad)">🗑</button></td></tr>`;
-    }).join('');
+        <td><label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''} style="width:auto;margin:0"> ${s.active ? 'oui' : 'non'}</label></td>
+        <td class="n" style="white-space:nowrap"><button type="button" class="small" data-pedit="${s.id}">✎ Modifier</button>
+          <button type="button" class="small ghost" data-pdel="${s.id}" title="Supprimer ce forfait" style="color:var(--bad)">🗑</button></td></tr>`;
+    }).join('') : '<tr><td class="empty">Aucun forfait : crée le premier ci-dessous.</td></tr>';
 }
+// durée d'un forfait (« 3h », « 7d ») en secondes
+const upS = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); return m ? +m[1] * { h: 3600, d: 86400, w: 604800 }[m[2]] : 0; };
+// ---- Modifier un forfait : fenêtre avec tous les champs, puis « Enregistrer »
+let PL = null;
+function planEdit(id) {
+  const s = (STATS?.stock || []).find((x) => String(x.id) === String(id)); if (!s) return;
+  PL = s;
+  $('plT').textContent = '✎ Modifier « ' + s.label + ' »';
+  $('plSub').textContent = `${s.free} en stock · ${s.sold} vendu(s) · ${s.paper} papier · profil routeur ${s.profile}`;
+  $('plCat').innerHTML = Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  $('plLabel').value = s.label; $('plCat').value = s.category; $('plPrice').value = s.price;
+  const m = /^(\d+)([hdw])$/.exec(s.uptime || '') || [0, 1, 'd'];
+  $('plDur').value = m[2] === 'w' ? m[1] * 7 : m[1]; $('plUnit').value = m[2] === 'h' ? 'h' : 'd';
+  const dOpt = String(s.data_mb || '');
+  if (dOpt && ![...$('plData').options].some((o) => o.value === dOpt)) $('plData').insertAdjacentHTML('beforeend', `<option value="${dOpt}">${dOpt} Mo</option>`);
+  $('plData').value = dOpt;
+  $('plDown').value = +(s.rate_down_k / 1000).toFixed(2); $('plUp').value = +(s.rate_up_k / 1000).toFixed(2);
+  $('plDev').value = s.shared_users || 1;
+  $('plVal').value = s.validity_s && s.validity_s !== upS(s.uptime) ? +(s.validity_s / 3600).toFixed(2) : '';
+  $('plActive').checked = !!s.active;
+  $('plErr').hidden = true; $('plSave').disabled = false; planWarn();
+  $('plDlg').showModal(); setTimeout(() => $('plLabel').focus(), 30);
+}
+function planWarn() {
+  const s = PL; if (!s) return;
+  const up = $('plDur').value + $('plUnit').value, data = $('plData').value;
+  const durCh = upS(up) !== upS(s.uptime), dataCh = data !== String(s.data_mb || '');
+  const unused = s.free + s.waiting;
+  $('plWarn').textContent = durCh || dataCh
+    ? `⚠️ ${durCh ? 'Nouvelle durée' : ''}${durCh && dataCh ? ' et nouveau volume' : dataCh ? 'Nouveau volume' : ''} : appliqué(e) aux codes jamais utilisés (${unused} en stock + papier et vendus pas encore connectés). Un code déjà utilisé garde ce que le client a acheté.`
+    : 'Prix, nom et type : tout de suite. Débit et appareils : appliqués par le routeur en quelques secondes, aux prochaines connexions.';
+}
+['plDur', 'plUnit', 'plData'].forEach((k) => $(k).addEventListener('input', planWarn));
+$('plCancel').onclick = () => $('plDlg').close();
+$('plDlg').addEventListener('close', () => { PL = null; renderPlans(); });
+$('plForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const s = PL; if (!s) return;
+  const down = parseFloat(String($('plDown').value).replace(',', '.')), up = parseFloat(String($('plUp').value).replace(',', '.'));
+  const body = { zone: ZID, label: $('plLabel').value.trim(), category: $('plCat').value, price: parseInt($('plPrice').value, 10),
+    duration: parseInt($('plDur').value, 10), unit: $('plUnit').value, data_mb: $('plData').value ? parseInt($('plData').value, 10) : null,
+    rate_down_k: Math.round(down * 1000), rate_up_k: Math.round(up * 1000), shared_users: parseInt($('plDev').value, 10),
+    active: $('plActive').checked };
+  // délai vide = durée du forfait
+  body.validity_h = $('plVal').value.trim() === '' ? upS(body.duration + body.unit) / 3600 : Number($('plVal').value.replace(',', '.'));
+  $('plSave').disabled = true; $('plErr').hidden = true;
+  try {
+    const r = await api('/pricing/' + s.id, { method: 'PATCH', body: JSON.stringify(body) });
+    PL = null; $('plDlg').close();
+    await loadPage();
+    $('plMsg').textContent = r.changed && r.changed.length
+      ? `✅ « ${body.label} » enregistré.` + (r.tickets ? ` ${r.tickets} code(s) mis à jour sur le routeur en quelques secondes.` : '')
+      : `Aucun changement pour « ${body.label} ».`;
+  } catch (err) { $('plErr').textContent = err.message || 'Enregistrement impossible'; $('plErr').hidden = false; $('plSave').disabled = false; }
+};
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-pedit]'); if (b) planEdit(b.dataset.pedit); });
 $('aCat').innerHTML = Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
 $('addForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -2266,15 +2357,6 @@ Les codes déjà vendus et les tickets papier restent valables jusqu'à leur fin
 document.addEventListener('change', async (e) => {
   const t = e.target;
   try {
-    if (t.dataset.f && t.dataset.id) {
-      const f = t.dataset.f, v = t.value;
-      const body = f === 'validity' ? { validity_h: v }
-        : f === 'down' ? { rate_down_k: Math.round(parseFloat(v) * 1000) }
-        : f === 'up' ? { rate_up_k: Math.round(parseFloat(v) * 1000) }
-        : f === 'price' || f === 'shared_users' ? { [f]: parseInt(v, 10) } : { [f]: v };
-      await api('/pricing/' + t.dataset.id, { method:'PATCH', body: JSON.stringify(body) });
-      t.style.borderColor = 'var(--ok)'; setTimeout(() => { t.style.borderColor = ''; }, 1500);
-    }
     if (t.dataset.active) { await api('/pricing/' + t.dataset.active, { method:'PATCH', body: JSON.stringify({ active: t.checked }) }); loadPage(); }
   } catch (err) { oops(err); loadPage(); }
 });
