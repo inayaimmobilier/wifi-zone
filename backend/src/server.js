@@ -1004,7 +1004,7 @@ app.get('/api/router/sync', async (req, res) => {
       // heure synchronisée ? date de la dernière sauvegarde automatique ?
       ' :do { :set d ($d . "\\nntp=" . [:tostr [/system ntp client get status]]) } on-error={};' +
       ' :do { :local f [/file find name="wz-auto.backup"]; :if ([:len $f]>0) do={ :local t ""; :do { :set t [:tostr [/file get $f last-modified]] } on-error={ :do { :set t [:tostr [/file get $f creation-time]] } on-error={} }; :set d ($d . "\\nbk=" . $t) } } on-error={};' +
-      ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 300) do={ :local tl ""; :local hn "";' +
+      ' :foreach a in=[/ip hotspot active find] do={ :set n ($n + 1); :if ($n <= 450) do={ :local tl ""; :local hn "";' +
       ` :do { :set hn [/ip dhcp-server lease get [find mac-address=${ag('mac-address')}] host-name] } on-error={};` +
       ` :do { :set tl ${ag('session-time-left')} } on-error={}; :local lb ""; :do { :set lb ${ag('limit-bytes-total')} } on-error={};` +
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
@@ -1460,7 +1460,7 @@ function devInfo(hn, mac) {
   for (const [re, brand, type, model] of DEV_BRANDS) if (re.test(name)) return { host: name, dt: type, db: brand + (model && !name.toLowerCase().startsWith(model.toLowerCase()) ? ' ' + model : '') };
   return name ? { host: name, dt: priv ? 'phone' : '', db: '' } : { dt: priv ? 'phone' : '', db: '', priv };
 }
-app.post('/api/router/report', express.text({ type: () => true, limit: '160kb' }), async (req, res) => {
+app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
     const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [];
@@ -1492,7 +1492,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '160kb' }
         if (LOGIN_RE.test(login || '') && used.length < 2000) used.push([login, durS(up) || 0]);
       } else if (k === 's') {
         const [user, ip, mac, up, bin, bout, left, lb, hn] = v.split(';');
-        if (sessions.length < 300) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17), ...devInfo(hn, mac),
+        if (sessions.length < 450) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17), ...devInfo(hn, mac),
           up: durS(up), dl: int(bout), ul: int(bin), left: durS(left),   // bytes-out = ce que le client télécharge
           ...(int(lb) > 0 ? { lb: int(lb) } : {}) });                     // volume permis pour cette session (forfaits en Go)
       } else kv[k] = v;
