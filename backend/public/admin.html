@@ -1163,6 +1163,8 @@ $('prForm').onsubmit = async (e) => {
   e.preventDefault();
   const body = { zone: ZID, zoneId: ZID, title: $('prTitle').value, repeat: $('prRep').value, max_claims: $('prMax').value,
     starts_at: $('prFrom').value ? new Date($('prFrom').value).toISOString() : null, ends_at: $('prTo').value ? new Date($('prTo').value).toISOString() : null };
+  // code partagé : personnes, code, durée et débit se modifient aussi
+  if (PR_EDIT && $('prMode').value === 'shared') Object.assign(body, { users: parseInt($('prUsers').value, 10), code: $('prCode').value, duration: parseInt($('prDur').value, 10), unit: $('prUnit').value, rate_down_m: $('prRate').value });
   if (!PR_EDIT) Object.assign(body, { mode: $('prMode').value, users: parseInt($('prUsers').value, 10), code: $('prCode').value, duration: parseInt($('prDur').value, 10), unit: $('prUnit').value, validity_h: $('prVal').value, rate_down_m: $('prRate').value, data_mb: $('prData').value });
   try {
     if (PR_EDIT) await api('/promos/' + PR_EDIT, { method: 'PATCH', body: JSON.stringify(body) });
@@ -1180,12 +1182,12 @@ $('prTbl').addEventListener('click', async (e) => {
     else {
       PR_EDIT = o.id;
       $('prMode').value = o.shared ? 'shared' : 'perso'; $('prMode').disabled = true; prMode(); $('prUsers').value = o.shared_users || ''; $('prCode').value = o.code || '';
-      $('prUsers').disabled = true; $('prCode').disabled = true;
       $('prTitle').value = o.title; $('prRep').value = o.repeat; $('prMax').value = o.max_claims || ''; $('prFrom').value = toLocal(o.starts_at); $('prTo').value = toLocal(o.ends_at);
       const m = /^(\d+)([hd])$/.exec(o.uptime) || []; $('prDur').value = m[1] || ''; $('prUnit').value = m[2] || 'h';
       $('prVal').value = o.validity_s / 3600; $('prRate').value = o.rate_down_k / 1000; $('prData').value = o.data_mb || '';
-      ['prDur', 'prUnit', 'prVal', 'prRate', 'prData'].forEach((x) => { $(x).disabled = true; });
-      $('prFixed').hidden = false; $('prFormT').textContent = '✏️ Modifier « ' + o.title + ' »'; $('prSave').textContent = 'Enregistrer'; $('prCancel').hidden = false;
+      // code partagé : tout reste modifiable ; code par téléphone : les codes déjà donnés portent durée, délai, débit et volume
+      if (!o.shared) ['prDur', 'prUnit', 'prVal', 'prRate', 'prData'].forEach((x) => { $(x).disabled = true; });
+      $('prFixed').hidden = !!o.shared; $('prFormT').textContent = '✏️ Modifier « ' + o.title + ' »'; $('prSave').textContent = 'Enregistrer'; $('prCancel').hidden = false;
       $('prForm').scrollIntoView({ behavior: 'smooth' }); return;
     }
     await loadPromos();

@@ -2810,7 +2810,64 @@ app.post('/api/admin/promos', async (req, res) => {
 });
 app.patch('/api/admin/promos/:id', async (req, res) => {
   try {
-    const f = promoFields(req.body || {}, false), keys = Object.keys(f);
+    const b = req.body || {}, f = promoFields(b, false);
+    const { rows: [ex] } = await db.query(`select o.id, o.shared, o.code, o.pricing_id, o.starts_at, o.ends_at, p.uptime
+      from promos o join pricings p on p.id=o.pricing_id where o.id=$1 and o.zone_id=$2`, [req.params.id, b.zone]);
+    if (!ex) return res.status(404).json({ error: 'Promo inconnue' });
+    // Code partagé : un seul code et un forfait caché à lui -> tout se modifie (personnes, débit, durée, code),
+    // le routeur applique les changements à sa prochaine synchro (profil, délai, nouveau code)
+    if (ex.shared && ['users', 'rate_down_m', 'duration', 'code', 'starts_at', 'ends_at'].some((k) => b[k] !== undefined)) {
+      const pset = {};
+      if (b.users !== undefined && b.users !== '' && b.users !== null) {
+        const u = Number(b.users); if (!Number.isInteger(u) || u < 2 || u > 1000) throw new Error('Nombre de personnes en même temps : 2 à 1000');
+        pset.shared_users = u;
+      }
+      if (b.rate_down_m !== undefined && b.rate_down_m !== '' && b.rate_down_m !== null) {
+        const d = Math.round(Number(b.rate_down_m) * 1000); if (!(d >= 64 && d <= 1000000)) throw new Error('Débit : 0,064 à 1000 Mbit/s');
+        pset.rate_down_k = d; pset.rate_up_k = d;
+      }
+      let uptime = ex.uptime;
+      if (b.duration !== undefined && b.duration !== '' && b.duration !== null) {
+        const n = Number(b.duration); if (!Number.isInteger(n) || n < 1 || n > 365 || !['h', 'd'].includes(b.unit)) throw new Error('Durée : 1 à 365 heures ou jours');
+        uptime = n + b.unit; pset.uptime = uptime; pset.validity_s = durSec(uptime);
+      }
+      const start = f.starts_at !== undefined ? (f.starts_at || new Date()) : (ex.starts_at || new Date()), end = new Date(start.getTime() + durSec(uptime) * 1000);
+      f.starts_at = start;
+      const want = f.ends_at !== undefined ? f.ends_at : ex.ends_at;
+      f.ends_at = !want || want > end ? end : want;
+      if (f.ends_at <= start) throw new Error('La fin doit être après le début');
+      let code = b.code === undefined ? ex.code : String(b.code || '').trim().toUpperCase();
+      if (!code) code = ex.code;
+      if (!/^[A-Z0-9]{4,8}$/.test(code)) throw new Error('Code : 4 à 8 lettres ou chiffres, sans espace');
+      const c = await db.connect();
+      try {
+        await c.query('begin');
+        const pk = Object.keys(pset);
+        if (pk.length) await c.query('update pricings set ' + pk.map((k, i) => k + '=$' + (i + 2)).join(',') + ' where id=$1', [ex.pricing_id, ...pk.map((k) => pset[k])]);
+        if (code !== ex.code) {
+          const { rows: dup } = await c.query('select 1 from tickets where zone_id=$1 and code=$2 union all select 1 from accounts where zone_id=$1 and upper(login)=$2', [b.zone, code]);
+          if (dup.length) throw new Error('Ce code existe déjà dans la zone : choisis-en un autre');
+          // l'ancien code est retiré du routeur, le nouveau y part à la prochaine synchro
+          await c.query('update tickets set retire=true, disabled=true, flag_pending=false, flag_batch=null, purge_batch=null where zone_id=$1 and promo_id=$2 and code=$3', [b.zone, ex.id, ex.code]);
+          await c.query(`insert into tickets(zone_id,pricing_id,code,validity_s,promo_id,first_used_at) values($1,$2,$3,$4,$5,$6)`,
+            [b.zone, ex.pricing_id, code, durSec(uptime), ex.id, start]);
+          f.code = code;
+        } else {
+          // même code : nouveau délai / nouveau début ; un code expiré redevient valable s'il est dans la nouvelle période
+          await c.query(`update tickets set validity_s=$4, first_used_at=$5,
+                 expired = case when expired and removed_at is null and $5::timestamptz + make_interval(secs => $4::int) > now() then false else expired end,
+                 flag_pending = flag_pending or (expired and removed_at is null and $5::timestamptz + make_interval(secs => $4::int) > now()),
+                 flag_batch = case when expired and removed_at is null and $5::timestamptz + make_interval(secs => $4::int) > now() then null else flag_batch end
+               where zone_id=$1 and promo_id=$2 and code=$3 and not retire`, [b.zone, ex.id, code, durSec(uptime), start]);
+        }
+        const keys = Object.keys(f);
+        await c.query('update promos set ' + keys.map((k, i) => k + '=$' + (i + 3)).join(',') + ' where id=$1 and zone_id=$2', [ex.id, b.zone, ...keys.map((k) => f[k])]);
+        await c.query('commit');
+      } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+      wake(b.zone);
+      return res.json({ ok: true });
+    }
+    const keys = Object.keys(f);
     if (!keys.length) return res.json({ ok: true });
     const sets = keys.map((k, i) => k + '=$' + (i + 3)).join(',');
     const { rows: [o] } = await db.query('update promos set ' + sets + ' where id=$1 and zone_id=$2 returning id, zone_id, shared, code, active', [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);

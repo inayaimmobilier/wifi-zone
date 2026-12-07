@@ -917,11 +917,11 @@
   function promoSheet(o, v) {
     const loc = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
     const m = /^(\d+)([hd])$/.exec(o?.uptime || '') || [];
-    const fixed = o ? 'disabled' : '';
+    const fixed = o && !o.shared ? 'disabled' : '', sh0 = !o || o.shared;   // code partagé : tout reste modifiable
     sheet(`<h2>${o ? 'Modifier la promo' : 'Nouvelle promo gratuite'}</h2>
-      ${o ? '' : `<label class="f">Type de promo</label><select class="in" id="pk"><option value="shared">Code partagé affiché sur le portail</option><option value="perso">Un code par téléphone (🎁 J'en profite)</option></select>
-      <div id="psh"><label class="f">Personnes connectées en même temps</label><input class="in" id="pn" type="number" inputmode="numeric" value="100">
-      <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="8" placeholder="vide = créé tout seul" style="text-transform:uppercase">
+      ${o ? '' : `<label class="f">Type de promo</label><select class="in" id="pk"><option value="shared">Code partagé affiché sur le portail</option><option value="perso">Un code par téléphone (🎁 J'en profite)</option></select>`}
+      ${!sh0 ? '' : `<div id="psh"><label class="f">Personnes connectées en même temps</label><input class="in" id="pn" type="number" inputmode="numeric" value="${o?.shared_users || 100}">
+      <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="8" value="${esc(o?.code || '')}" placeholder="vide = créé tout seul" style="text-transform:uppercase">
       <p class="note">Le code s'affiche en grand sur le portail : le client le copie ou touche « Me connecter ». Valable pour tout le monde jusqu'à la fin du délai, compté dès le début de la promo.</p></div>`}
       <label class="f">Nom affiché aux clients</label><input class="in" id="pt" maxlength="40" value="${esc(o?.title || '')}" placeholder="Ex : Fête de l'indépendance">
       <label class="f">Durée d'internet offerte</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" value="${m[1] || 24}" ${fixed} style="flex:1">
@@ -929,7 +929,7 @@
       <label class="f">À utiliser en (heures, facultatif)</label><input class="in" id="pv" type="number" inputmode="decimal" value="${o ? o.validity_s / 3600 : ''}" placeholder="vide = même durée" ${fixed}>
       <label class="f">Débit par client (Mbit/s)</label><input class="in" id="pr" type="number" inputmode="decimal" value="${o ? o.rate_down_k / 1000 : 2}" ${fixed}>
       <label class="f">Volume max (Mo, facultatif)</label><input class="in" id="pm" type="number" inputmode="numeric" value="${o?.data_mb || ''}" placeholder="vide = illimité" ${fixed}>
-      ${o ? '<p class="note">La durée, le délai, le débit et le volume ne changent plus après la création : pour les changer, crée une autre promo.</p>' : ''}
+      ${o && !o.shared ? '<p class="note">La durée, le délai, le débit et le volume ne changent plus après la création : pour les changer, crée une autre promo.</p>' : ''}
       <label class="f">Combien de fois</label><select class="in" id="pp"><option value="once">Une seule fois par téléphone</option><option value="daily" ${o?.repeat === 'daily' ? 'selected' : ''}>Une fois par jour et par téléphone</option></select>
       <label class="f">Nombre max de bénéficiaires (facultatif)</label><input class="in" id="px" type="number" inputmode="numeric" value="${o?.max_claims || ''}" placeholder="vide = sans limite">
       <label class="f">Début (facultatif)</label><input class="in" id="p1" type="datetime-local" value="${loc(o?.starts_at)}">
@@ -939,11 +939,13 @@
       const pkSync = () => { if (!pk) return; const sh = pk.value === 'shared'; $('#psh', el).hidden = !sh;
         ['#pv', '#pm', '#pp', '#px'].forEach((q) => { const x = $(q, el); x.hidden = sh; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = sh; }); };
       if (pk) { pk.onchange = pkSync; pkSync(); }
+      else if (o?.shared) ['#pv', '#pm', '#pp', '#px'].forEach((q) => { const x = $(q, el); x.hidden = true; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = true; });
       $('#pg', el).onclick = async () => {
         const body = { zone: S.zone, zoneId: S.zone, title: $('#pt', el).value, repeat: $('#pp', el).value, max_claims: $('#px', el).value,
           starts_at: $('#p1', el).value ? new Date($('#p1', el).value).toISOString() : null, ends_at: $('#p2', el).value ? new Date($('#p2', el).value).toISOString() : null };
         if (!o) Object.assign(body, { mode: pk.value, users: parseInt($('#pn', el).value, 10), code: $('#pc', el).value, duration: parseInt($('#pd', el).value, 10), unit: $('#pu', el).value, validity_h: $('#pv', el).value.replace(',', '.'),
           rate_down_m: $('#pr', el).value.replace(',', '.'), data_mb: $('#pm', el).value });
+        if (o?.shared) Object.assign(body, { users: parseInt($('#pn', el).value, 10), code: $('#pc', el).value, duration: parseInt($('#pd', el).value, 10), unit: $('#pu', el).value, rate_down_m: $('#pr', el).value.replace(',', '.') });
         $('#pg', el).disabled = true;
         try { o ? await api('/promos/' + o.id, { method: 'PATCH', body }) : await api('/promos', { body }); close(); toast(o ? 'Enregistré ✓' : 'Promo lancée ✓'); VIEWS.promos(v); }
         catch (x) { oops(x); $('#pg', el).disabled = false; }
