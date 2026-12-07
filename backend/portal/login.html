@@ -151,6 +151,46 @@
   body.has-dock { padding-bottom:66px; }
   .foot { text-align:center; color:var(--muted); font-size:12px; margin-top:6px; line-height:1.6; }
   .foot a { color:var(--brand2); font-weight:700; }
+  /* ---------- finition : police, tailles homogènes, alignements ---------- */
+  body { font-family:Roboto,"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif; font-size:15px; line-height:1.4;
+         -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
+  button, input, a, select, textarea { font-family:inherit; }
+  h1 { font-weight:800; letter-spacing:.2px; }
+  .tag { font-weight:500; letter-spacing:.1px; }
+  .pill { font-weight:600; letter-spacing:.1px; }
+  .card { padding:14px 14px 16px; }
+  /* service client : icône + numéro alignés au centre */
+  .help { padding:8px 14px; gap:12px; }
+  .help > div { display:flex; flex-direction:column; justify-content:center; }
+  .help .t { font-size:10.5px; font-weight:700; letter-spacing:.8px; line-height:1.2; }
+  .help a.num { font-size:21px; font-weight:800; letter-spacing:.6px; line-height:1.2; font-variant-numeric:tabular-nums; }
+  /* onglets */
+  .tabs { border-radius:13px; }
+  .tabs button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:0 4px;
+                 font-size:14px; font-weight:700; letter-spacing:.1px; }
+  /* boutons : même hauteur, même rayon, texte bien centré */
+  .btn { min-height:48px; padding:0 14px; border-radius:13px; font-size:16px; font-weight:700; letter-spacing:.2px; line-height:1.2; gap:8px; }
+  .btn-go { margin-top:8px; box-shadow:0 4px 14px rgba(24,135,108,.22); }
+  .btn-trial { box-shadow:0 4px 14px rgba(242,169,59,.22); }
+  .row { gap:8px; }
+  .btn-soft { min-height:42px; padding:0 8px; border-width:1.5px; font-size:13.5px; font-weight:700; white-space:nowrap; box-shadow:none; }
+  /* champ du code : lettres espacées mais vraiment centrées */
+  .code { height:54px; padding:0 56px; border-width:1.5px; font-size:22px; letter-spacing:.32em; text-indent:.32em; }
+  .code::placeholder { color:var(--muted); opacity:.55; }
+  .paste { padding:7px 10px; font-weight:700; }
+  .hint { font-size:13px; margin:2px 0 8px; }
+  .trial-note { margin-top:5px; font-size:11.5px; }
+  /* promo */
+  .promo { padding:12px; border-radius:14px; box-shadow:0 4px 14px rgba(242,169,59,.18); }
+  .promo b { font-size:15.5px; font-weight:800; letter-spacing:.2px; }
+  .promo p { margin:3px 0 9px; font-size:12.5px; line-height:1.35; opacity:.92; }
+  .promo .pcode { margin:0 0 9px; padding:8px; border-radius:11px; font-size:22px; letter-spacing:.3em; text-indent:.3em; }
+  .promo .pbtns .btn { min-height:42px; font-size:15px; }
+  .promo .ghostb { border-width:1.5px; }
+  /* bas de page */
+  details summary { align-items:center; font-size:15px; font-weight:700; }
+  .dock a { min-height:44px; padding:0 6px; font-size:15px; font-weight:700; }
+  .offer .cta, .offer .wab { font-weight:700; }
   /* Publicités */
   .ad-ban { position:relative; border-radius:16px; overflow:hidden; margin-bottom:14px; background:var(--card); border:1px solid var(--line); cursor:pointer; }
   .ad-ban img, .ad-ban video { display:block; width:100%; max-height:190px; object-fit:cover; background:#000; }
@@ -211,7 +251,7 @@
     <section id="p-code" class="pane on">
       $(if error)<div class="err" id="err" data-raw="$(error)"><div class="err-head"><span class="ico">⚠️</span><span id="errtxt">$(error)</span></div></div>$(endif)
       <div id="promos"></div>
-      <p class="hint">Tape le code reçu après ton paiement ou sur ton ticket papier.</p>
+      <p class="hint">Entre le code de ton paiement ou de ton ticket papier</p>
       <form name="login" action="$(link-login-only)" method="post" onsubmit="return seConnecter()">
         <input type="hidden" name="dst" value="$(link-orig)">
         <input type="hidden" name="popup" value="true">
@@ -677,7 +717,7 @@ function adFull(a, done) {
       d.innerHTML = '<b></b><p></p><div class="pcode"></div><div class="pbtns"><button type="button" class="btn ghostb">📋 Copier</button><button type="button" class="btn">Connecter</button></div><div class="pm" hidden></div>';
       d.querySelector('b').textContent = '🎉 ' + p.t;
       var fin = ''; try { if (p.e) { var e = new Date(p.e); fin = ' · jusqu’au ' + e.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' ' + e.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); } } catch (er) {}
-      d.querySelector('p').textContent = p.d + fin;
+      d.querySelector('p').textContent = String(p.d || '').replace('Internet gratuit, code valable', 'Gratuit · valable') + fin;
       d.querySelector('.pcode').textContent = p.c;
       var bs = d.querySelectorAll('.pbtns button'), pm = d.querySelector('.pm');
       bs[0].onclick = function () {
