@@ -231,16 +231,19 @@ function buySheet(o, op) {
   const acct = ME.kind === 'acct', pay = ZONE.pay || { orange: true, mtn: true, moov: true, wave: false };
   const wa = waLink(`Bonjour, je veux ${acct ? 'recharger mon compte « ' + ME.login + ' » avec' : 'acheter'} le forfait Wi-Fi « ${o.label} » à ${F(o.price)} (${ZONE.name}). Merci !`);
   const phone = (acct && ME.phone ? String(ME.phone).replace(/^225(?=\d{10}$)/, '') : '') || LS.get('mwTel') || '';
-  const ops = OPS.filter(([k]) => pay[k]);
+  const lk = o.links || {};
+  const ops = OPS.filter(([k]) => (k === 'wave' ? pay.wave || (pay.wave_on && lk.wave) : pay[k]));
+  const byLink = (k) => k === 'wave' || (k === 'orange' && lk.orange);   // paiement par lien + capture
+  const NAME = { wave: 'Wave', orange: 'Orange Money' }, COL = { wave: ['#1DC8F1', '#062a33'], orange: ['#FF7900', '#fff'] };
   if (!op) op = ops.find(([k]) => k === LS.get('mwOp')) ? LS.get('mwOp') : (ops[0] || [])[0];
   sheet(`<h3>${esc(o.label)} · ${F(o.price)}</h3>
     <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : ' · nouveau code'}</p>
     ${o.available && ops.length ? `<label>Choisis ton moyen de paiement</label>
     <div class="ops">${ops.map(([k, n, c, t]) => `<button type="button" class="op ${k === op ? 'on' : ''}" data-op="${k}"><span class="opl" style="background:${c}">${t}</span>${n}</button>`).join('')}</div>
-    <label for="sTel">${op === 'wave' ? 'Ton numéro Wave' : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
+    <label for="sTel">${byLink(op) ? 'Ton numéro ' + NAME[op] : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
     <p class="err" id="sErr" hidden></p>
-    ${op === 'wave' ? `<p class="small muted" style="margin:10px 0 0">Ton application Wave s’ouvre avec le montant. Paie, puis reviens ici envoyer la capture du paiement : le gérant vérifie et ton ${acct ? 'crédit' : 'code'} s’affiche ici.</p>
-      <button class="btn" id="sPay" style="background:#1DC8F1;color:#062a33">Payer ${F(o.price)} avec Wave</button>`
+    ${byLink(op) ? `<p class="small muted" style="margin:10px 0 0">Ton application ${NAME[op]} s’ouvre avec le montant. Paie, puis reviens ici envoyer la capture du paiement : le gérant vérifie et ton ${acct ? 'crédit' : 'code'} s’affiche ici.</p>
+      <button class="btn" id="sPay" style="background:${COL[op][0]};color:${COL[op][1]}">Payer ${F(o.price)} avec ${NAME[op]}</button>`
       : `<button class="btn" id="sPay">Payer ${F(o.price)}</button>`}`
     : o.available ? '<p class="note">Aucun moyen de paiement en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'
     : '<p class="note">Épuisé en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'}
@@ -251,22 +254,22 @@ function buySheet(o, op) {
   document.querySelectorAll('[data-op]').forEach((b) => { b.onclick = () => { LS.set('mwTel', $('sTel').value.trim()); LS.set('mwOp', b.dataset.op); buySheet(o, b.dataset.op); }; });
   $('sPay').onclick = async () => {
     const tel = $('sTel').value.trim();
-    if (tel.replace(/\D/g, '').length < 8) { $('sErr').textContent = op === 'wave' ? 'Entre ton numéro Wave.' : 'Entre ton numéro Mobile Money.'; $('sErr').hidden = false; return; }
+    if (tel.replace(/\D/g, '').length < 8) { $('sErr').textContent = byLink(op) ? 'Entre ton numéro ' + NAME[op] + '.' : 'Entre ton numéro Mobile Money.'; $('sErr').hidden = false; return; }
     LS.set('mwTel', tel); LS.set('mwOp', op); $('sPay').disabled = true; $('sPay').textContent = 'Ouverture du paiement…'; $('sErr').hidden = true;
     const body = { zoneId: ZONE.id, pricingId: o.id, phone: tel, account: acct ? ME.login : undefined, back: 'client', op };
     try {
-      if (op === 'wave') {
+      if (byLink(op)) {
         const r = await api('/pay/wave', { method: 'POST', body: JSON.stringify(body) });
-        const w = { ref: r.ref, label: o.label, amount: r.amount, url: r.url };
+        const w = { ref: r.ref, label: o.label, amount: r.amount, url: r.url, op };
         LS.set('mwWave', JSON.stringify(w));
         waveSheet(w);
-        openOut(r.url);   // l'application Wave s'ouvre (le lien de paiement du gérant, avec le montant)
+        openOut(r.url);   // l'application Wave / Orange Money s'ouvre (le lien de paiement du gérant)
         return;
       }
       const r = await api('/pay', { method: 'POST', body: JSON.stringify(body) });
       LS.set('mwLastPay', r.payment_id);
       location.href = r.checkout_url;   // page CinetPay ; retour dans l'application après le paiement
-    } catch (err) { $('sErr').textContent = err.message; $('sErr').hidden = false; $('sPay').disabled = false; $('sPay').textContent = op === 'wave' ? `Payer ${F(o.price)} avec Wave` : 'Payer ' + F(o.price); }
+    } catch (err) { $('sErr').textContent = err.message; $('sErr').hidden = false; $('sPay').disabled = false; $('sPay').textContent = byLink(op) ? `Payer ${F(o.price)} avec ${NAME[op]}` : 'Payer ' + F(o.price); }
   };
 }
 // lien externe : dans l'application Android, Android l'ouvre dans l'application concernée (Wave) ; sinon nouvel onglet
@@ -276,18 +279,19 @@ function openOut(url) {
 }
 // Wave : après le paiement dans l'application Wave, le client envoie la capture d'écran
 function waveSheet(w, err) {
-  sheet(`<div class="ok-ic" style="background:#E3F8FD;color:#0A7FA0">W</div><h3 class="center">Paiement Wave · ${F(w.amount)}</h3>
+  const om = w.op === 'orange', n = om ? 'Orange Money' : 'Wave';
+  sheet(`<div class="ok-ic" style="${om ? 'background:#FFF0E3;color:#C75A00' : 'background:#E3F8FD;color:#0A7FA0'}">${om ? 'OM' : 'W'}</div><h3 class="center">Paiement ${n} · ${F(w.amount)}</h3>
     <p class="center small muted">${esc(w.label)}</p>
-    <ol class="steps"><li>Paie <b>${F(w.amount)}</b> dans ton application Wave${w.url ? ' (<a href="#" id="sWave">rouvrir Wave</a>)' : ''}.</li>
-      <li>Fais une <b>capture d’écran</b> du reçu Wave.</li><li>Envoie-la ici : le gérant vérifie et ton code s’affiche.</li></ol>
+    <ol class="steps"><li>Paie <b>${F(w.amount)}</b> dans ton application ${n}${w.url ? ` (<a href="#" id="sWave">rouvrir ${n}</a>)` : ''}.</li>
+      <li>Fais une <b>capture d’écran</b> du reçu ${n}.</li><li>Envoie-la ici : le gérant vérifie et ton code s’affiche.</li></ol>
     <label class="btn" for="sProof" style="margin-top:12px">📷 Envoyer la capture du paiement</label>
     <input id="sProof" type="file" accept="image/*" hidden>
     <p class="err" id="sErr" ${err ? '' : 'hidden'}>${esc(err || '')}</p>
     <button class="btn alt" type="button" id="sLater" style="background:none">Plus tard</button>
-    <button class="btn alt" type="button" id="sDrop" style="background:none;color:var(--muted);font-size:14px;min-height:40px;margin-top:0">Annuler ce paiement Wave</button>`);
+    <button class="btn alt" type="button" id="sDrop" style="background:none;color:var(--muted);font-size:14px;min-height:40px;margin-top:0">Annuler ce paiement ${n}</button>`);
   if ($('sWave')) $('sWave').onclick = (e) => { e.preventDefault(); openOut(w.url); };
   $('sLater').onclick = () => { closeSheet(); toast('Tu pourras envoyer la capture en revenant dans l’application.'); };
-  $('sDrop').onclick = () => { if (confirm('Annuler ce paiement Wave ? Ne le fais que si tu n’as pas payé.')) { LS.set('mwWave', null); closeSheet(); } };
+  $('sDrop').onclick = () => { if (confirm(`Annuler ce paiement ${n} ? Ne le fais que si tu n’as pas payé.`)) { LS.set('mwWave', null); closeSheet(); } };
   $('sProof').onchange = async () => {
     const f = $('sProof').files[0]; if (!f) return;
     sheet('<div class="spinner"></div><h3 class="center">Envoi de la capture…</h3>');

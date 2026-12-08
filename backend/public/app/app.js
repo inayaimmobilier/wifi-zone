@@ -522,7 +522,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
           ${it('msgs', 'chat', 'Messages clients', 'Écrire au gérant : répondre aux clients')}
-          ${it('wave', 'wallet', 'Paiements Wave', 'Vérifier les captures et valider')}
+          ${it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange Money : vérifier les captures')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
         <div class="sec-title">Offre</div><div class="list">
@@ -550,7 +550,7 @@
       v.innerHTML = `<div class="list">
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
-          ${p.payments ? it('wave', 'wallet', 'Paiements Wave', 'Vérifier les captures et valider') : ''}
+          ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange Money : vérifier les captures') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
           <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
         <p class="note" style="text-align:center;margin-top:18px"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
@@ -1332,22 +1332,22 @@
   // ---------- Paiements Wave (lien Wave Business) : capture envoyée par le client, à vérifier puis valider
   VIEWS.wave = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
-    setTitle('Paiements Wave', adm ? zoneObj().name : S.me?.zone);
+    setTitle('Paiements par lien', adm ? zoneObj().name : S.me?.zone);
     const d = await api('/wave' + q);
-    v.innerHTML = `${back()}<p class="note">Ouvre <b>Wave Business</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
+    v.innerHTML = `${back()}<p class="note">Ouvre <b>Wave Business</b> ou <b>Orange Money</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
       <div class="list">${d.list.map((p, i) => `<div class="item" style="align-items:flex-start;cursor:default">
         ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-img="${i}" style="width:74px;height:120px;object-fit:cover;border-radius:10px;flex:none;cursor:zoom-in">` : ''}
-        <div class="tx"><b>${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${dt(p.proof_at)}${p.recharge ? ' · recharge' : ''}</span>
+        <div class="tx"><b>${p.method === 'OM' ? '🟠 Orange Money' : '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${dt(p.proof_at)}${p.recharge ? ' · recharge' : ''}</span>
           <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-ok="${p.id}">✓ Valider</button><button class="btn ghost sm" data-no="${p.id}">✕ Refuser</button></div></div></div>`).join('')
-        || emptyBox('wallet', 'Aucun paiement Wave à vérifier.')}</div>`;
+        || emptyBox('wallet', 'Aucun paiement à vérifier.')}</div>`;
     bindBack(v);
     $$('[data-img]', v).forEach((im) => { im.onclick = () => sheet(`<img src="${esc(d.list[+im.dataset.img].proof)}" alt="Capture" style="width:100%;border-radius:12px">`); });
     $$('[data-ok]', v).forEach((b) => { b.onclick = async () => {
-      if (!await confirmSheet('Valider ce paiement ?', 'Tu as vérifié dans Wave Business que le paiement est bien arrivé. Le client reçoit son code tout de suite.', 'Oui, paiement reçu')) return;
+      if (!await confirmSheet('Valider ce paiement ?', 'Tu as vérifié dans Wave Business / Orange Money que le paiement est bien arrivé. Le client reçoit son code tout de suite.', 'Oui, paiement reçu')) return;
       try { const r = await api(`/wave/${b.dataset.ok}${q}`, { body: { action: 'ok', zone: S.zone } }); toast(r.code ? 'Validé ✓ code ' + r.code : 'Validé ✓'); render(); } catch (e) { oops(e); render(); }
     }; });
     $$('[data-no]', v).forEach((b) => { b.onclick = async () => {
-      const note = await promptSheet('Refuser ce paiement', 'Raison (le client la verra)', { value: 'Paiement non retrouvé sur le compte Wave.', ok: 'Refuser' });
+      const note = await promptSheet('Refuser ce paiement', 'Raison (le client la verra)', { value: 'Paiement non retrouvé sur notre compte.', ok: 'Refuser' });
       if (note === null) return;
       try { await api(`/wave/${b.dataset.no}${q}`, { body: { action: 'no', note, zone: S.zone } }); toast('Refusé'); render(); } catch (e) { oops(e); render(); }
     }; });
