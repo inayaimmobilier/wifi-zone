@@ -71,14 +71,7 @@ public class MainActivity extends BridgeActivity {
                 r.setTitle(getString(R.string.app_name) + (apk ? " : mise à jour" : ""));
                 DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                 if (apk) {
-                    // dans le dossier de l'application : aucune autorisation de stockage, remplacé à chaque mise à jour
-                    File f = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mise-a-jour.apk");
-                    if (f.exists()) f.delete();
-                    r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "mise-a-jour.apk");
-                    r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE);
-                    pendingId = dm.enqueue(r);
-                    UpdatePlugin.downloadId = pendingId; UpdatePlugin.lastState = "running";
-                    Toast.makeText(this, "Téléchargement de la mise à jour… L'installation s'ouvrira toute seule.", Toast.LENGTH_LONG).show();
+                    selfDownload(url, userAgent);
                 } else {
                     r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
@@ -89,6 +82,51 @@ public class MainActivity extends BridgeActivity {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
             }
         });
+    }
+
+    /* Mise à jour téléchargée par l'application elle-même : elle passe par le même réseau que l'application,
+       donc par le Wi-Fi de la zone même sans forfait. (Le gestionnaire de téléchargements d'Android, lui,
+       attendait un réseau avec internet : « En attente du réseau… » sans fin.) Reprise après une coupure. */
+    private void selfDownload(String url, String ua) {
+        if (UpdatePlugin.downloadId < 0 && UpdatePlugin.selfDone >= 0 && ("running".equals(UpdatePlugin.lastState) || "paused".equals(UpdatePlugin.lastState))) return;
+        UpdatePlugin.downloadId = -1; pendingId = -1;
+        UpdatePlugin.selfDone = 0; UpdatePlugin.selfTotal = -1; UpdatePlugin.lastState = "running";
+        Toast.makeText(this, "Téléchargement de la mise à jour… L'installation s'ouvrira toute seule.", Toast.LENGTH_LONG).show();
+        final File f = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mise-a-jour.apk");
+        new Thread(() -> {
+            if (f.exists()) f.delete();
+            long done = 0, total = -1; boolean ok = false;
+            for (int attempt = 0; attempt < 40 && !ok; attempt++) {
+                java.net.HttpURLConnection h = null;
+                try {
+                    h = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    h.setConnectTimeout(15000); h.setReadTimeout(30000);
+                    if (ua != null) h.setRequestProperty("User-Agent", ua);
+                    if (done > 0) h.setRequestProperty("Range", "bytes=" + done + "-");
+                    int code = h.getResponseCode();
+                    if (code == 200 && done > 0) { done = 0; }                       // reprise refusée : on recommence
+                    else if (code != 200 && code != 206) throw new java.io.IOException("HTTP " + code);
+                    long len = h.getContentLengthLong();
+                    if (len > 0) total = done + len;
+                    UpdatePlugin.selfTotal = total; UpdatePlugin.selfDone = done; UpdatePlugin.lastState = "running";
+                    try (java.io.InputStream in = h.getInputStream(); java.io.FileOutputStream out = new java.io.FileOutputStream(f, done > 0)) {
+                        byte[] b = new byte[65536]; int n;
+                        while ((n = in.read(b)) > 0) { out.write(b, 0, n); done += n; UpdatePlugin.selfDone = done; }
+                    }
+                    ok = total < 0 ? done > 0 : done >= total;
+                } catch (Exception e) {
+                    UpdatePlugin.lastState = "paused";                              // « En attente du réseau… », nouvel essai
+                    try { Thread.sleep(4000); } catch (InterruptedException ie) { return; }
+                } finally { if (h != null) h.disconnect(); }
+            }
+            if (!ok) {
+                UpdatePlugin.lastState = "failed";
+                runOnUiThread(() -> Toast.makeText(this, "Téléchargement interrompu : réessaie.", Toast.LENGTH_LONG).show());
+                return;
+            }
+            UpdatePlugin.lastState = "installing";
+            runOnUiThread(() -> install(f));
+        }).start();
     }
 
     private void install(File f) {

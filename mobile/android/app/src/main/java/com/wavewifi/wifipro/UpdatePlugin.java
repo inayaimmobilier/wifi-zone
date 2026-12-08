@@ -14,12 +14,15 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class UpdatePlugin extends Plugin {
     static volatile long downloadId = -1;
     static volatile String lastState = "idle";
+    // téléchargement fait par l'application elle-même (octets reçus, taille totale ; -1 = inconnu)
+    static volatile long selfDone = -1, selfTotal = -1;
 
     @PluginMethod
     public void progress(PluginCall call) {
         JSObject r = new JSObject();
         r.put("state", lastState);
         long id = downloadId;
+        if (id < 0 && selfDone >= 0) { r.put("done", selfDone); r.put("total", selfTotal); }
         if (id >= 0) {
             DownloadManager dm = (DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
             try (Cursor q = dm.query(new DownloadManager.Query().setFilterById(id))) {

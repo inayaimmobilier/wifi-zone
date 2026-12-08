@@ -1,24 +1,24 @@
 {
   "monwifi": {
-    "code": 6,
-    "name": "1.5",
+    "code": 7,
+    "name": "1.6",
     "apk": "/client/MonWiFi.apk",
     "lan": "http://10.10.0.1/monwifi.apk",
     "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/client/MonWiFi.apk",
     "dl": 2,
     "ai": 3,
     "force": false,
-    "notes": "Le son des vidéos publicitaires est actif d’office."
+    "notes": "Les prochaines mises à jour se téléchargent par le Wi-Fi de la zone, même sans forfait."
   },
   "wifipro": {
-    "code": 6,
-    "name": "1.5",
+    "code": 7,
+    "name": "1.6",
     "apk": "/app/WiFiPro.apk",
     "lan": "http://10.10.0.1/wifipro.apk",
     "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/app/WiFiPro.apk",
     "dl": 3,
     "ai": 4,
     "force": false,
-    "notes": "Marche sur le Wi-Fi de la zone même sans forfait ni données mobiles ; reprise automatique après une coupure."
+    "notes": "Les prochaines mises à jour se téléchargent par le Wi-Fi de la zone, même sans forfait."
   }
 }
