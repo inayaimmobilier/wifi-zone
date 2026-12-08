@@ -174,8 +174,8 @@ function renderWho() {
       WHO = r.client; LS.set('mwWho', JSON.stringify(WHO)); closeSheet(); renderWho(); toast('Enregistré ✓'); } catch (x) { $('wE').textContent = x.message; $('wE').hidden = false; } };
   };
   $('wPin').onclick = () => {
-    sheet(`<h3>Changer mon code de verrouillage</h3><label for="wO">Code actuel</label><input id="wO" type="password" inputmode="numeric" maxlength="4" class="pinin">
-      <label for="wN">Nouveau code (4 chiffres)</label><input id="wN" type="password" inputmode="numeric" maxlength="4" class="pinin">
+    sheet(`<h3>Changer mon code de verrouillage</h3><label for="wO">Code actuel</label><input id="wO" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" class="pinin">
+      <label for="wN">Nouveau code (4 chiffres)</label><input id="wN" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" class="pinin">
       <p class="err" id="wE" hidden></p><button class="btn" id="wS">Changer</button><button class="btn alt" id="wX" style="background:none">Annuler</button>`);
     $('wX').onclick = closeSheet;
     $('wS').onclick = async () => { try { await api('/client/id/pin', { method: 'POST', body: JSON.stringify({ old: $('wO').value, pin: $('wN').value }) }); closeSheet(); toast('Code changé ✓'); }
@@ -196,7 +196,11 @@ function theme(z) {
 }
 
 // ---------- connexion
-let LT = 'acct';
+// Mon Wi-Fi : plus d'identifiant ni de mot de passe. Le client a son compte (numéro + code de verrouillage) ;
+// ici il ajoute seulement un code de ticket. (Les anciens comptes Wi-Fi déjà connectés continuent de marcher.)
+let LT = 'code';
+// code de verrouillage : pavé numérique (champ « tel »), chiffres seulement, masqués
+document.addEventListener('input', (e) => { const t = e.target; if (t.classList && t.classList.contains('pinin')) t.value = t.value.replace(/\D/g, '').slice(0, 4); });
 document.querySelectorAll('[data-lt]').forEach((b) => { b.onclick = () => {
   LT = b.dataset.lt; document.querySelectorAll('[data-lt]').forEach((x) => x.classList.toggle('on', x === b));
   $('lAcct').hidden = LT !== 'acct'; $('lCode').hidden = LT !== 'code'; $('lErr').hidden = true;
@@ -221,11 +225,11 @@ async function showLogin() {
   if (LS.get('mwLogin')) $('lLogin').value = LS.get('mwLogin');
   let zid = LS.get('mwZone'), d = null;
   try { d = await api('/client/guest' + (zid ? '?zone=' + encodeURIComponent(zid) : '')); } catch (e) {}
-  if (!d || !d.zone) { $('lHelp').textContent = 'Connecte-toi au Wi-Fi de la zone pour acheter un code. Ton identifiant et ton mot de passe te sont donnés par le gérant du Wi-Fi.'; $('gArea').hidden = true; return; }
+  if (!d || !d.zone) { $('lHelp').textContent = 'Connecte-toi au Wi-Fi de la zone pour acheter un code.'; $('gArea').hidden = true; return; }
   const z = d.zone; zid = z.id; LS.set('mwZone', zid); theme(z);
   $('lZone').textContent = z.name + (z.locality ? ' · ' + z.locality : '');
   const ph = String(z.support_phone || ''), tel = ph.replace(/\s/g, '');
-  $('lHelp').innerHTML = ph ? `Pas encore de compte ? Demande-le au gérant : <a class="link" href="tel:${esc(tel)}">${esc(ph)}</a>` : '';
+  $('lHelp').innerHTML = ph ? `Pas encore de code ? Achète-le ci-dessus ou appelle le gérant : <a class="link" href="tel:${esc(tel)}">${esc(ph)}</a>` : '';
   // ce que propose la page Wi-Fi : acheter, essai gratuit, retrouver son code, écrire au gérant, appeler
   $('gArea').hidden = false;
   LS.set('mwApp', '1');
@@ -241,8 +245,9 @@ async function showLogin() {
   ADS.set(d.ads || [], $('gBan'));
 }
 // Promos gratuites de la zone (Tableau de bord > Promos), comme sur la page Wi-Fi
-function renderPromos(list, here) {
-  $('gPromos').innerHTML = list.map((p, i) => p.c
+function renderPromos(list, here) { $('gPromos').innerHTML = promoCards(list); }
+function promoCards(list) {
+  return list.map((p, i) => p.c
     ? `<div class="gpromo"><b>🎉 ${esc(p.t)}</b><div class="small muted">${esc(String(p.d || '').replace('Internet gratuit, code valable', 'Gratuit · valable'))}</div><div class="pc">${esc(p.c)}</div><button class="btn" data-pcode="${esc(p.c)}" style="margin-top:6px">Utiliser ce code gratuit</button></div>`
     : `<div class="gpromo"><b>🎉 ${esc(p.t)}</b><div class="small muted">${esc(p.d || '')}${p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone'}</div><button class="btn" data-pfree="${i}" style="margin-top:10px">🎁 J’en profite</button></div>`).join('');
 }
@@ -250,7 +255,10 @@ document.addEventListener('click', async (e) => {
   const c = e.target.closest('[data-pcode]');
   if (c) {
     c.disabled = true;
-    try { const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: c.dataset.pcode }) }); TOKEN = r.token; LS.set('mwToken', TOKEN); await start(); toast('Code gratuit enregistré ✓'); }
+    try {
+      if (ME && TOKEN) { await useCode(c.dataset.pcode); toast('Code gratuit enregistré ✓ Connecte-toi au Wi-Fi avec.'); }   // déjà dans l'application
+      else { const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: c.dataset.pcode }) }); TOKEN = r.token; LS.set('mwToken', TOKEN); await start(); toast('Code gratuit enregistré ✓'); }
+    }
     catch (x) { toast(x.message); c.disabled = false; }
     return;
   }
@@ -467,8 +475,11 @@ function adHtml(a) {
 function renderFeed() {
   const ads = FEED?.ads || [];
   if (renderFeed.k !== ads.map((a) => a.id).join()) { renderFeed.k = ads.map((a) => a.id).join(); ADS.set(ads, $('hBan')); }
-  $('hRail').innerHTML = ads.length ? ads.slice(0, 6).map(adHtml).join('') : '<div class="empty" style="flex:1">Aucune promo pour le moment.</div>';
-  $('pList').innerHTML = ads.length ? ads.map(adHtml).join('') : '<div class="empty">Aucune promo pour le moment. Reviens bientôt !</div>';
+  // promos gratuites d'abord (🎁 J'en profite / code gratuit), puis les publicités
+  const pr = FEED?.promos || [], pc = promoCards(pr);
+  $('hRail').innerHTML = pr.map((p) => `<div style="flex:0 0 86%">${promoCards([p])}</div>`).join('') + ads.slice(0, 6).map(adHtml).join('')
+    || '<div class="empty" style="flex:1">Aucune promo pour le moment.</div>';
+  $('pList').innerHTML = pc + ads.map(adHtml).join('') || '<div class="empty">Aucune promo pour le moment. Reviens bientôt !</div>';
   // statistiques de l'annonceur : vue (une fois par ouverture) et clic
   ads.forEach((a) => { if (!seen.has(a.id)) { seen.add(a.id); new Image().src = '/api/ad/ev?id=' + a.id; } });
 }
@@ -826,7 +837,7 @@ async function loadCodes() {
     // compte Wi-Fi (identifiant + mot de passe) : les achats rechargent ce compte, sans créer de code
     const a = ME && ME.kind === 'acct' ? ME : null;
     const aOk = a && !a.disabled && !a.expired && a.remaining_s > 0 && a.hs_pw;
-    const acctRow = a ? `<div class="pay"${aOk ? ' data-acct style="cursor:pointer"' : ''}><div><b class="code">${esc(a.login)}</b><small>Compte Wi-Fi · tes achats rechargent ce compte (pas de code)<br>`
+    const acctRow = a ? `<div class="pay"${aOk ? ' data-acct style="cursor:pointer"' : ''}><div><b class="code">${esc(a.login)}</b><small>Compte Wi-Fi · chaque recharge a son code, listé ci-dessous « ajouté au compte »<br>`
       + (a.disabled ? 'suspendu' : a.expired ? 'expiré : recharge-le' : '⏱️ ' + dhm(a.remaining_s) + ' restant' + (a.expires_at ? '' : ', démarre à ta prochaine connexion'))
       + (aOk ? '<br><span style="color:var(--c1,#18876C);font-weight:700">Toucher pour me connecter ›</span>' : '') + `</small></div>
       <b style="color:#18876C;font-size:13px;text-align:right">compte</b></div>` : '';

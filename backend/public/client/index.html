@@ -39,8 +39,8 @@
       <p class="small muted" style="margin:0 0 4px" id="idRegTel"></p>
       <label for="idLast">Nom</label><input id="idLast" autocomplete="family-name" autocapitalize="words" maxlength="40" placeholder="Ex : Koné">
       <label for="idFirst">Prénoms</label><input id="idFirst" autocomplete="given-name" autocapitalize="words" maxlength="40" placeholder="Ex : Awa Mariam">
-      <label for="idPin1">Code de verrouillage (4 chiffres)</label><input id="idPin1" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••" class="pinin">
-      <label for="idPin2">Confirme ce code</label><input id="idPin2" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••" class="pinin">
+      <label for="idPin1">Code de verrouillage (4 chiffres)</label><input id="idPin1" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password" placeholder="••••" class="pinin">
+      <label for="idPin2">Confirme ce code</label><input id="idPin2" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password" placeholder="••••" class="pinin">
       <p class="small muted" style="margin:8px 0 0">Il protège tes codes : l’application le demande après quelques minutes sans l’utiliser.</p>
       <p class="err" id="idErr3" hidden></p>
       <button class="btn" id="idGo3" style="margin-top:14px">Créer mon compte</button>
@@ -81,18 +81,15 @@
     <div id="gPromos"></div>
   </div>
   <div class="lcard">
-    <div class="seg" role="tablist">
-      <button type="button" class="on" data-lt="acct" role="tab">J'ai un compte</button>
-      <button type="button" data-lt="code" role="tab">J'ai un code</button>
-    </div>
-    <form id="lForm" autocomplete="on">
-      <div id="lAcct">
+    <h3 style="margin:0 0 8px">J'ai un code</h3>
+    <form id="lForm" autocomplete="off">
+      <div id="lAcct" hidden>
         <label for="lLogin">Identifiant</label>
         <input id="lLogin" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex : 0707840431">
         <label for="lPass">Mot de passe</label>
         <div class="pw"><input id="lPass" type="password" autocomplete="current-password" placeholder="••••••"><button type="button" id="lEye" aria-label="Afficher le mot de passe">👁</button></div>
       </div>
-      <div id="lCode" hidden>
+      <div id="lCode">
         <label for="lCodeIn">Code de ton ticket</label>
         <input id="lCodeIn" class="codein" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD2345" maxlength="14">
       </div>

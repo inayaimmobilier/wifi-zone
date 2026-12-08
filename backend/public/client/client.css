@@ -173,7 +173,7 @@ input:focus{border-color:var(--brand)}
 
 /* ---- compte Mon Wi-Fi : clavier du code de verrouillage, écran verrouillé ---- */
 #idScr{min-height:100vh;min-height:100dvh;background:linear-gradient(165deg,var(--brand) 0%,var(--brand2) 55%,var(--bg) 55.1%);padding:calc(28px + env(safe-area-inset-top,0px)) 16px 30px}
-.pinin{letter-spacing:10px;font-size:22px;font-weight:800;text-align:center}
+.pinin{letter-spacing:10px;font-size:22px;font-weight:800;text-align:center;-webkit-text-security:disc;text-security:disc}
 .pad-dots{display:flex;justify-content:center;gap:16px;margin:16px 0 18px}
 .pad-dots i{width:16px;height:16px;border-radius:50%;border:2px solid currentColor;opacity:.55;transition:.15s}
 .pad-dots i.on{background:currentColor;opacity:1;transform:scale(1.1)}

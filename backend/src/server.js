@@ -476,6 +476,17 @@ async function creditAccount(c, accountId, pricingId) {
       profile=$3, validity_s=$4, validity_override_s=null, started_at=null, expired=false, ext_s=0, ext_at=null, ext_mb=null, sync_pending=true, sync_batch=null where id=$1`,
     [accountId, durSec(pr.uptime), pr.profile, pr.validity_s || durSec(pr.uptime)]);
 }
+// Recharge d'un compte : un code du stock lui est rattaché (suivi : chaque recharge a son code, « ajouté au compte »).
+// Le code est suspendu sur le routeur (son temps est déjà sur le compte) et rattaché au client Mon Wi-Fi qui a payé.
+// Sans stock pour ce forfait, la recharge se fait quand même (sans code).
+async function acctCode(c, paymentId, accountId) {
+  const { rows: [t] } = await c.query(`update tickets t set status='sold', payment_id=p.id, sold_at=now(), disabled=true, flag_pending=true, flag_batch=null,
+        redeemed_acct=$2, redeemed_at=now(), note='Recharge du compte', client_id=coalesce(t.client_id, p.client_id)
+      from payments p where p.id=$1 and t.id=(select x.id from tickets x where x.zone_id=p.zone_id and x.pricing_id=p.pricing_id
+        and x.status='free' and x.channel='online' and not x.disabled order by x.id limit 1 for update skip locked)
+      returning t.id`, [paymentId, accountId]);
+  if (t) await c.query('update payments set ticket_id=$2 where id=$1 and ticket_id is null', [paymentId, t.id]);
+}
 async function creditPayment(paymentId, method, outer) {
   // outer : transaction déjà ouverte par l'appelant (vente d'un revendeur) -> on l'utilise telle quelle
   const c = outer || await db.connect();
@@ -484,7 +495,7 @@ async function creditPayment(paymentId, method, outer) {
     const { rows: [p] } = await c.query(
       `update payments set status='success', method=$2, completed_at=now()
         where id=$1 and status='pending' and account_id is not null returning account_id, pricing_id`, [paymentId, method]);
-    if (p) await creditAccount(c, p.account_id, p.pricing_id);
+    if (p) { await creditAccount(c, p.account_id, p.pricing_id); await acctCode(c, paymentId, p.account_id); }
     if (!outer) await c.query('commit');
     return Boolean(p);
   } catch (e) { if (!outer) await c.query('rollback').catch(() => {}); throw e; }
@@ -2526,9 +2537,11 @@ app.get('/api/client/me', async (req, res) => {
          where a.id=$1`, [s.ref_id]);
       if (!a) return res.status(401).json({ error: 'Compte supprimé : contacte le service client' });
       const { rows: pays } = await db.query(`select * from (
-           select completed_at, pricing_label as label, amount, method from payments where account_id=$1 and status='success'
+           select y.completed_at, y.pricing_label || coalesce(' (code ' || t.code || ')', '') as label, y.amount, y.method
+             from payments y left join tickets t on t.id=y.ticket_id where y.account_id=$1 and y.status='success'
            union all
            select t.redeemed_at, p.label || ' (code ' || t.code || ')', null, 'CODE' from tickets t join pricings p on p.id=t.pricing_id where t.redeemed_acct=$1
+             and not exists (select 1 from payments y where y.ticket_id=t.id and y.account_id=$1)
          ) x order by completed_at desc limit 10`, [s.ref_id]);
       me = { kind: 'acct', ...a, payments: pays };
       login = a.login;
@@ -2698,7 +2711,9 @@ app.get('/api/client/feed', async (req, res) => {
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
         from pricings p where p.zone_id=$1 and p.active and not p.promo and not p.archived order by p.sort, p.price`, [s.zone_id]),
   ]);
-  res.json({ ads, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
+  // promos gratuites en cours (Tableau de bord > Promos), comme sur la page Wi-Fi
+  const { promos } = await withAds({ id: s.zone_id }).catch(() => ({ promos: [] }));
+  res.json({ ads, promos, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
 });
 
 // ============================================================ ESPACE REVENDEUR
