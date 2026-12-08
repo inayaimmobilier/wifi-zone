@@ -413,14 +413,17 @@ function render() {
   const foot = [];
   // ---- carte principale (comme un solde)
   if (acct) {
+    // Temps restant : pendant une connexion, c'est le routeur qui le donne (il baisse en direct) ; le crédit enregistré
+    // sur le serveur ne bouge qu'à la déconnexion. À ne pas confondre avec le délai (« à utiliser avant… »).
+    const left = s && s.left > 0 ? Math.min(s.left, m.remaining_s > 0 ? m.remaining_s : s.left) : m.remaining_s;
     $('hLbl').textContent = 'Temps restant';
-    $('hBig').textContent = m.disabled ? 'Suspendu' : m.expired ? 'Expiré' : dhm(m.remaining_s);
+    $('hBig').textContent = m.disabled ? 'Suspendu' : m.expired ? 'Expiré' : dhm(left);
     $('hSub').textContent = m.disabled ? 'Contacte le service client.' : m.expired ? 'Recharge ton compte pour te reconnecter.'
-      : m.remaining_s <= 0 ? 'Plus de crédit : recharge ton compte.' : (m.plan ? m.plan + ' · ' : '') + (m.expires_at ? 'valable jusqu’' + dt(m.expires_at).replace(/^à /, 'à ') : 'démarre à ta prochaine connexion');
-    const tot = m.credit_s > 0 ? m.credit_s : 1;
-    // pas encore démarré (recharge en attente de la prochaine connexion) : rien d'utilisé sur ce crédit
-    $('hBar').style.width = m.expired ? '100%' : m.expires_at ? Math.min(100, Math.round(m.used_s / tot * 100)) + '%' : '0%';
-    if (m.expires_at || m.expired) foot.push(`${dhm(m.used_s)} utilisé`);
+      : left <= 0 ? 'Plus de crédit : recharge ton compte.' : (m.plan ? m.plan + ' · ' : '') + (m.expires_at ? 'à utiliser avant ' + dt(m.expires_at) : 'démarre à ta prochaine connexion');
+    // barre : part du forfait déjà utilisée (0 tant que la recharge n'a pas démarré)
+    const plan = Math.max(m.plan_s || 0, left, 1);
+    $('hBar').style.width = m.expired ? '100%' : m.expires_at ? Math.min(100, Math.max(0, Math.round((1 - left / plan) * 100))) + '%' : '0%';
+    if (s && s.up > 0) foot.push(`connecté depuis ${dhm(s.up)}`);
     if (m.ext_s > 0) foot.push(`⏩ prolongé de ${dhm(m.ext_s)}`);
   } else {
     $('hLbl').textContent = 'Ton code ' + m.code;

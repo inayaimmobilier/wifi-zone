@@ -2532,7 +2532,7 @@ app.get('/api/client/me', async (req, res) => {
                case when a.started_at is not null then ${A_EXPIRES} end as expires_at,
                a.credit_s::float8 as credit_s, a.used_s::float8 as used_s, greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
                case when a.started_at is not null then ${A_DATA} else 0 end::float8 as data_b, a.ext_s, a.ext_at,
-               p.label as plan, p.rate_down_k, p.ext_min_mb, p.ext_h
+               p.label as plan, p.uptime as plan_uptime, p.rate_down_k, p.ext_min_mb, p.ext_h
           from accounts a left join pricings p on p.zone_id=a.zone_id and p.profile=a.profile and not p.archived
          where a.id=$1`, [s.ref_id]);
       if (!a) return res.status(401).json({ error: 'Compte supprimé : contacte le service client' });
@@ -2543,7 +2543,7 @@ app.get('/api/client/me', async (req, res) => {
            select t.redeemed_at, p.label || ' (code ' || t.code || ')', null, 'CODE' from tickets t join pricings p on p.id=t.pricing_id where t.redeemed_acct=$1
              and not exists (select 1 from payments y where y.ticket_id=t.id and y.account_id=$1)
          ) x order by completed_at desc limit 10`, [s.ref_id]);
-      me = { kind: 'acct', ...a, payments: pays };
+      me = { kind: 'acct', ...a, plan_s: a.plan_uptime ? durSec(a.plan_uptime) : null, plan_uptime: undefined, payments: pays };
       login = a.login;
     } else {
       const { rows: [t] } = await db.query(`
