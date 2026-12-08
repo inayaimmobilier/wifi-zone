@@ -1272,6 +1272,9 @@ async function sitesScript(zoneId) {
     '/ip firewall address-list remove [find comment="wz-site"]',
     '/ip firewall filter remove [find comment="wz-site"]',
     '/ip firewall nat remove [find comment="wz-site"]',
+    // adresses apprises par le DNS pour les applications autorisées : effacées à chaque changement, sinon une
+    // application retirée resterait ouverte jusqu'à 24 h (elles sont réapprises aussitôt pour celles qui restent)
+    ':do { /ip firewall address-list remove [find list=wz-site-allow] } on-error={}',
     // Anciennes lignes fixes de la configuration de départ (Wave, CinetPay, WhatsApp) : invisibles dans le tableau de bord,
     // elles ouvraient l'application Wave à tous. Désormais tout passe par la plateforme (ci-dessous + liste blanche).
     ':do { /ip hotspot walled-garden remove [find dynamic=no comment~"^(Wave|CinetPay|WhatsApp)"] } on-error={}',
