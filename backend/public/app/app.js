@@ -811,6 +811,9 @@
   // où la pub passe, et si elle y est en ligne maintenant
   const chOf = (a) => (a.on_portal === false ? 'app' : a.on_app === false ? 'portal' : 'both');
   const chTxt = (a) => [a.on_portal !== false ? `📶 Portail${a.live_portal ? ' ●' : ''}` : '', a.on_app !== false ? `📱 Mon Wi-Fi${a.live_app ? ' ●' : ''}` : ''].filter(Boolean).join(' + ');
+  // terminée partout où elle est diffusée (sa date de fin est passée) : à prolonger ou supprimer
+  const adOver = (a) => { const past = (d) => d && new Date(d) <= new Date();
+    return (a.on_portal === false || past(a.ends_at)) && (a.on_app === false || past(a.app_own ? a.app_ends_at : a.ends_at)); };
   const per = (s, e) => `${s ? dt(s) : 'maintenant'} → ${e ? dt(e) : 'sans fin'}`;
   VIEWS.ads = async (v) => {
     setTitle('Publicités', zoneObj().name);
@@ -818,7 +821,7 @@
     v.innerHTML = `${back()}<button class="btn" id="na" style="margin-bottom:12px">${I('plus')} Nouvelle publicité</button>
       <div class="list">${d.list.length ? d.list.map((a, i) => `<div class="item" data-i="${i}">
         <img src="${esc(a.image)}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:9px;flex:none">
-        <div class="tx"><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : a.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">pause</span>'}</b>
+        <div class="tx"><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : !a.active ? '<span class="badge b-mu">pause</span>' : adOver(a) ? '<span class="badge b-mu">terminée</span>' : '<span class="badge b-mu">programmée</span>'}</b>
           <span>${chTxt(a)} · ${a.placement === 'interstitial' ? 'Plein écran' : 'Bannière'} · ${MOM[a.moment] || ''}</span></div>
         <div class="rt"><b>${N(a.views_30)}</b><span class="note">vues · ${N(a.clicks_30)} clics</span></div></div>`).join('') : emptyBox('tag', 'Aucune publicité.')}</div>
       <p class="note">● = en ligne maintenant. Portail : jusqu'à ${d.max_live} publicités en même temps, le routeur reçoit le portail mis à jour en quelques secondes. Mon Wi-Fi : jusqu'à 20.</p>`;
