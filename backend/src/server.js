@@ -1269,12 +1269,9 @@ const PAY_ALWAYS_IP = ['cinetpay.com', 'checkout.cinetpay.com', 'api-checkout.ci
 async function sitesScript(zoneId) {
   const { rows } = await db.query('select id, host, kind from site_rules where zone_id=$1 order by kind, host', [zoneId]);
   const cmds = [
-    '/ip hotspot walled-garden remove [find comment="wz-site"]',
-    '/ip hotspot walled-garden ip remove [find comment="wz-site"]',
-    '/ip dns static remove [find comment="wz-site"]',
-    '/ip firewall address-list remove [find comment="wz-site"]',
-    '/ip firewall filter remove [find comment="wz-site"]',
-    '/ip firewall nat remove [find comment="wz-site"]',
+    // retraits une ligne à la fois : une ligne déjà disparue (synchro précédente encore en cours) ne bloque pas les autres
+    ...['/ip hotspot walled-garden', '/ip hotspot walled-garden ip', '/ip dns static', '/ip firewall address-list', '/ip firewall filter', '/ip firewall nat']
+      .map((m) => `:foreach i in=[${m} find where comment="wz-site"] do={ :do { ${m} remove $i } on-error={} }`),
     // adresses apprises par le DNS pour les applications autorisées : effacées à chaque changement, sinon une
     // application retirée resterait ouverte jusqu'à 24 h (elles sont réapprises aussitôt pour celles qui restent)
     ':do { /ip firewall address-list remove [find list=wz-site-allow] } on-error={}',
@@ -1310,7 +1307,7 @@ async function sitesScript(zoneId) {
       // HTTPS : le walled garden ne connaît que des noms exacts. Les applications (Wave, Orange Money…) appellent
       // beaucoup de sous-domaines (api., cdn.…) : le DNS du routeur ajoute chaque adresse demandée pour ce domaine
       // ET ses sous-domaines à la liste wz-site-allow, autorisée avant connexion.
-      `:do { /ip dns static add name="${h}" match-subdomain=yes type=FWD forward-to=1.1.1.1 address-list=wz-site-allow address-list-timeout=1d comment="wz-site" } on-error={ :log warning "sync-tickets : sous-domaines de ${h} non suivis (RouterOS trop ancien ?)" }`);
+      `:do { /ip dns static add name="${h}" match-subdomain=yes type=FWD forward-to=1.1.1.1 address-list=wz-site-allow comment="wz-site" } on-error={ :log warning "sync-tickets : sous-domaines de ${h} non suivis (RouterOS trop ancien ?)" }`);
   }
   if (names.length) cmds.push(':do { /ip hotspot walled-garden ip add action=accept dst-address-list=wz-site-allow comment="wz-site" } on-error={ :log warning "sync-tickets : liste wz-site-allow non autorisee avant connexion" }');
   if (block.length) {
