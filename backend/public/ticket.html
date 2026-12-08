@@ -37,7 +37,8 @@ async function poll() {
         '<p class="muted">Notez-le ou faites une capture d\'écran.</p>' +
         '<p class="muted" style="font-size:14px">💡 Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
         (auto ? '<a class="btn" href="' + auto + '">Me connecter maintenant</a>'
-              : '<p>Retournez sur la page Wi-Fi et entrez ce code.</p>'));
+              : '<p>Retournez sur la page Wi-Fi et entrez ce code.</p>') + '<div id="mwBack"></div>');
+      inApp(code);
       return;
     }
     if (d.status === 'failed' || d.status === 'cancelled')
@@ -49,6 +50,22 @@ async function poll() {
   } catch (e) {}
   if (tries < 100) setTimeout(poll, 3000);
   else show('<p>Le paiement prend du temps. Revenez plus tard sur « Retrouver mon ticket » avec votre numéro.</p>');
+}
+// acheté depuis l'application Mon Wi-Fi : le code devient le code suivi par l'application
+async function inApp(code) {
+  let app = null; try { app = localStorage.getItem('mwApp'); } catch (e) {}
+  if (!app) return;
+  try {
+    const r = await fetch('/api/client/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    const d = await r.json();
+    if (d.token) {   // un compte connecté reste connecté ; sinon l'application suit ce nouveau code
+      const cur = localStorage.getItem('mwToken');
+      const me = cur ? await fetch('/api/client/me', { headers: { Authorization: 'Bearer ' + cur } }).then((x) => (x.ok ? x.json() : null)).catch(() => null) : null;
+      if (!(me && me.me && me.me.kind === 'acct')) localStorage.setItem('mwToken', d.token);
+    }
+  } catch (e) {}
+  const b = document.getElementById('mwBack');
+  if (b) b.innerHTML = '<a class="btn alt" href="/client/" style="margin-top:10px">📲 Retour à Mon Wi-Fi</a>';
 }
 pid ? poll() : show('<p>Aucun paiement en cours.</p>');
 </script></body></html>

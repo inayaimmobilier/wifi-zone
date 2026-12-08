@@ -2243,11 +2243,32 @@ app.post('/api/client/redeem', redeemLimit, async (req, res) => {
   finally { c.release(); }
 });
 // Promos, produits (publicités de la zone, images et vidéos) et forfaits à acheter
+const APP_AD_COLS = 'id, title, advertiser, image, text, link_kind, link, video_v, placement, seconds, auto_close, weight';
+// Mon Wi-Fi sans connexion (comme le portail) : zone, publicités, promos gratuites. La zone est celle demandée, ou
+// reconnue par l'adresse internet du routeur quand le téléphone est sur le Wi-Fi de la zone.
+app.get('/api/client/guest', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    let id = UUID.test(String(req.query.zone || '')) ? req.query.zone : null, here = false;
+    const { rows: [w] } = await db.query("select id from zones where router_ips @> to_jsonb($1::text) limit 1", [req.ip]).catch(() => ({ rows: [] }));
+    if (w) { here = !id || w.id === id; if (!id) id = w.id; }
+    if (!id) return res.json({ zone: null });
+    const { rows: [z] } = await db.query('select * from zones where id=$1', [id]);
+    if (!z) return res.json({ zone: null });
+    const p = z.portal || {};
+    const { rows: ads } = await db.query(`select ${APP_AD_COLS} from ads
+       where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now()) and audience = 'all'
+       order by weight desc, id desc limit 20`, [z.id]).catch(() => ({ rows: [] }));
+    const { promos } = await withAds(z);
+    res.json({ here, zone: { id: z.id, name: z.name, locality: z.locality, support_phone: z.support_phone, dial_code: z.dial_code, trial_min: z.trial_min || 0,
+      color: p.color || null, accent: p.accent || null, logo: p.logo || null, tagline: p.tagline || null, pay: clientPay(z) }, ads, promos });
+  } catch (e) { console.error('guest', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
 app.get('/api/client/feed', async (req, res) => {
   const s = await clientAuth(req, res); if (!s) return;
   const [{ rows: ads }, { rows: offers }] = await Promise.all([
-    db.query(`select id, title, advertiser, image, text, link_kind, link, video_v from ads
-       where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
+    db.query(`select ${APP_AD_COLS} from ads
+       where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now()) and audience <> 'trial'
        order by weight desc, id desc limit 20`, [s.zone_id]).catch(() => ({ rows: [] })),
     db.query(`select p.id, p.label, p.price, p.category, p.uptime, p.rate_down_k, p.shared_users, p.data_mb, p.validity_s, p.ext_min_mb, p.ext_h, p.pay_links,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock

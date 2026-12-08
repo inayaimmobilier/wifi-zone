@@ -6,8 +6,10 @@
   :root{--brand:#0E5A49;--brand2:#18876C;--chat:#EFEAE2;--in:#FFFFFF;--out:#D9FDD3;--ink:#111B21;--muted:#667781;--tick:#53BDEB;--bar:#F0F2F5;--field:#FFFFFF;--line:#E9EDEF;--sys:#FFF3C4;--sysink:#54656F}
   @media (prefers-color-scheme:dark){:root{--chat:#0B141A;--in:#202C33;--out:#005C4B;--ink:#E9EDEF;--muted:#8696A0;--bar:#1F2C34;--field:#2A3942;--line:#2A3942;--sys:#1F2C34;--sysink:#8696A0}}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{height:100%;margin:0}
-  body{display:flex;flex-direction:column;background:var(--chat);color:var(--ink);font:15px/1.38 Roboto,"Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif;overflow:hidden}
+  html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+  /* comme WhatsApp : l'écran suit la zone visible au-dessus du clavier. En-tête en haut, saisie juste au-dessus du clavier,
+     seul le fil de messages rétrécit (et reste collé aux derniers messages). */
+  body{position:fixed;left:0;right:0;top:0;height:100%;height:100dvh;display:flex;flex-direction:column;background:var(--chat);color:var(--ink);font:15px/1.38 Roboto,"Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif;overflow:hidden}
   /* en-tête */
   .top{display:flex;align-items:center;gap:11px;background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 9px) 10px 9px 12px;flex:none;box-shadow:0 1px 3px rgba(0,0,0,.2);z-index:2}
   .back{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#fff;text-decoration:none;font-size:22px;margin-right:-4px}
@@ -261,7 +263,24 @@ box.addEventListener('input', () => {
     fetch('/api/support/typing', { method: 'POST', headers: { 'X-Support-Token': token } }).catch(() => {});
   }
 });
-box.addEventListener('focus', () => setTimeout(() => toBottom(false), 250));
+// ---------- clavier : la page prend exactement la hauteur visible (au-dessus du clavier) au lieu d'être poussée vers le haut
+let atBottom = true;
+el('main').addEventListener('scroll', () => { atBottom = nearBottom(); }, { passive: true });
+function fitView() {
+  const v = window.visualViewport; if (!v) return;
+  const b = document.body;
+  b.style.height = Math.round(v.height) + 'px';
+  b.style.top = Math.round(v.offsetTop) + 'px';
+  if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0);
+  if (atBottom) toBottom(false);
+}
+if (window.visualViewport) {
+  visualViewport.addEventListener('resize', fitView);
+  visualViewport.addEventListener('scroll', fitView);
+}
+window.addEventListener('scroll', () => { if (window.scrollY) window.scrollTo(0, 0); }, { passive: true });
+box.addEventListener('focus', () => { const keep = atBottom || nearBottom(); [60, 250, 500].forEach((t) => setTimeout(() => { fitView(); if (keep) toBottom(false); }, t)); });
+box.addEventListener('blur', () => setTimeout(fitView, 250));
 box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !/android|iphone|ipad/i.test(navigator.userAgent)) { e.preventDefault(); el('bar').requestSubmit(); } });
 el('bar').onsubmit = (e) => {
   e.preventDefault();

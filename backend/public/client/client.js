@@ -83,15 +83,112 @@ $('lForm').onsubmit = async (e) => {
 async function showLogin() {
   $('app').hidden = true; $('login').hidden = false;
   if (LS.get('mwLogin')) $('lLogin').value = LS.get('mwLogin');
-  const zid = LS.get('mwZone');
-  if (!zid) { $('lHelp').textContent = 'Ton identifiant et ton mot de passe te sont donnés par le gérant du Wi-Fi. Tu peux aussi entrer le code de ton ticket.'; return; }
-  try {
-    const d = await api('/zones/' + encodeURIComponent(zid));
-    $('lZone').textContent = d.zone.name + (d.zone.locality ? ' · ' + d.zone.locality : '');
-    const ph = String(d.zone.support_phone || '');
-    $('lHelp').innerHTML = ph ? `Pas encore de compte ? Demande-le au gérant : <a class="link" href="tel:${esc(ph.replace(/\s/g, ''))}">${esc(ph)}</a>` : '';
-  } catch (e) {}
+  let zid = LS.get('mwZone'), d = null;
+  try { d = await api('/client/guest' + (zid ? '?zone=' + encodeURIComponent(zid) : '')); } catch (e) {}
+  if (!d || !d.zone) { $('lHelp').textContent = 'Connecte-toi au Wi-Fi de la zone pour acheter un code. Ton identifiant et ton mot de passe te sont donnés par le gérant du Wi-Fi.'; $('gArea').hidden = true; return; }
+  const z = d.zone; zid = z.id; LS.set('mwZone', zid); theme(z);
+  $('lZone').textContent = z.name + (z.locality ? ' · ' + z.locality : '');
+  const ph = String(z.support_phone || ''), tel = ph.replace(/\s/g, '');
+  $('lHelp').innerHTML = ph ? `Pas encore de compte ? Demande-le au gérant : <a class="link" href="tel:${esc(tel)}">${esc(ph)}</a>` : '';
+  // ce que propose la page Wi-Fi : acheter, essai gratuit, retrouver son code, écrire au gérant, appeler
+  $('gArea').hidden = false;
+  LS.set('mwApp', '1');
+  $('gBuy').href = '/acheter.html?zone=' + encodeURIComponent(zid);
+  $('gFound').href = '/retrouver.html?zone=' + encodeURIComponent(zid);
+  $('gSup').href = '/ecrire.html?zone=' + encodeURIComponent(zid);
+  $('gCall').hidden = !tel; $('gCall').href = 'tel:' + tel;
+  ZONE = z; const wa = waLink(`Bonjour, je voudrais un forfait Wi-Fi (${z.name}).`); $('gWa').hidden = !wa; if (wa) $('gWa').href = wa;
+  $('gTrial').hidden = !(z.trial_min > 0);
+  $('gTrialTxt').textContent = 'Essai gratuit ' + z.trial_min + ' min';
+  $('gTrial').onclick = (e) => { e.preventDefault(); toast('La page Wi-Fi s’ouvre : touche « Essai gratuit ».'); setTimeout(() => openOut('http://login.wifi/login'), 600); };
+  renderPromos(d.promos || [], d.here);
+  ADS.set(d.ads || [], $('gBan'));
 }
+// Promos gratuites de la zone (Tableau de bord > Promos), comme sur la page Wi-Fi
+function renderPromos(list, here) {
+  $('gPromos').innerHTML = list.map((p, i) => p.c
+    ? `<div class="gpromo"><b>🎉 ${esc(p.t)}</b><div class="small muted">${esc(String(p.d || '').replace('Internet gratuit, code valable', 'Gratuit · valable'))}</div><div class="pc">${esc(p.c)}</div><button class="btn" data-pcode="${esc(p.c)}" style="margin-top:6px">Utiliser ce code gratuit</button></div>`
+    : `<div class="gpromo"><b>🎉 ${esc(p.t)}</b><div class="small muted">${esc(p.d || '')}${p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone'}</div><button class="btn" data-pfree="${i}" style="margin-top:10px">🎁 J’en profite</button></div>`).join('');
+}
+document.addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-pcode]');
+  if (c) {
+    c.disabled = true;
+    try { const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: c.dataset.pcode }) }); TOKEN = r.token; LS.set('mwToken', TOKEN); await start(); toast('Code gratuit enregistré ✓'); }
+    catch (x) { toast(x.message); c.disabled = false; }
+    return;
+  }
+  if (e.target.closest('[data-pfree]')) { toast('La page Wi-Fi s’ouvre : touche « J’en profite ».'); setTimeout(() => openOut('http://login.wifi/login'), 600); }
+});
+
+// ---------- publicités : bannière qui défile et plein écran à l'ouverture (comme la page Wi-Fi)
+const ADS = (() => {
+  let list = [], bt = null;
+  const ping = (a, k) => { new Image().src = '/api/ad/ev?id=' + a.id + (k === 'c' ? '&k=c' : '') + '&r=' + Math.random().toString(36).slice(2); };
+  const vidUrl = (a) => (a.video_v ? `/api/ad/video/${a.id}?v=${encodeURIComponent(a.video_v)}` : '');
+  function go(a) {
+    ping(a, 'c');
+    if (a.link_kind === 'tel') location.href = 'tel:+' + a.link;
+    else if (a.link_kind === 'whatsapp') openOut('https://wa.me/' + a.link + '?text=' + encodeURIComponent('Bonjour, je vous contacte pour : ' + a.title));
+    else if (a.link_kind === 'url') openOut(a.link);
+  }
+  const CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir plus' };
+  function media(a, loop, onEnd) {
+    const w = document.createElement('div'); w.className = 'media';
+    const im = document.createElement('img'); im.alt = ''; im.src = a.image;
+    if (!a.video_v) { w.appendChild(im); return w; }
+    const v = document.createElement('video'); v.loop = !!loop; v.muted = true; v.autoplay = true; v.poster = a.image; v.src = vidUrl(a);
+    v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+    v.onerror = () => { if (v.parentNode) w.replaceChild(im, v); if (onEnd) onEnd(); };
+    if (onEnd) v.onended = onEnd;
+    const snd = document.createElement('button'); snd.type = 'button'; snd.className = 'adsnd'; snd.textContent = '🔇';
+    snd.onclick = (e) => { e.stopPropagation(); v.muted = !v.muted; snd.textContent = v.muted ? '🔇' : '🔊'; if (v.paused) v.play().catch(() => {}); };
+    w.append(v, snd); setTimeout(() => v.play().catch(() => {}), 50);
+    return w;
+  }
+  function pick(l) { let t = l.reduce((n, a) => n + (a.weight || 1), 0), r = Math.random() * t; for (const a of l) { r -= a.weight || 1; if (r <= 0) return a; } return l[0]; }
+  function banner(box) {
+    clearTimeout(bt); box.innerHTML = '';
+    const ban = list.filter((a) => a.placement !== 'interstitial');
+    if (!ban.length) return;
+    let i = 0;
+    const el = document.createElement('div'); el.className = 'ban'; box.appendChild(el);
+    const draw = () => {
+      clearTimeout(bt); const a = ban[i];
+      el.innerHTML = '<span class="adtag">Publicité</span>' + (ban.length > 1 ? '<span class="dots">' + ban.map((_, j) => '<i' + (j === i ? ' class="on"' : '') + '></i>').join('') + '</span>' : '');
+      el.appendChild(media(a, ban.length < 2, ban.length > 1 ? next : null));
+      const tx = document.createElement('div'); tx.className = 'tx'; tx.textContent = a.title + (a.text ? ' — ' + a.text : '');
+      if (CTA[a.link_kind]) { const c = document.createElement('small'); c.textContent = CTA[a.link_kind] + ' ›'; tx.appendChild(c); }
+      el.appendChild(tx);
+      el.onclick = (e) => { if (!e.target.closest('.adsnd') && a.link_kind && a.link_kind !== 'none') go(a); };
+      if (!seen.has(a.id)) { seen.add(a.id); ping(a, 'v'); }
+      if (ban.length > 1) bt = setTimeout(next, a.video_v ? 60000 : 6000);
+    };
+    const next = () => { if (!document.body.contains(el)) return; i = (i + 1) % ban.length; draw(); };
+    draw();
+  }
+  // plein écran : « Passer » après le délai (ou fermeture automatique), au plus une fois toutes les 10 minutes
+  function full() {
+    const l = list.filter((a) => a.placement === 'interstitial');
+    if (!l.length || document.querySelector('.adfull') || Date.now() - (+LS.get('mwPub') || 0) < 10 * 60000) return;
+    LS.set('mwPub', String(Date.now()));
+    const a = pick(l), ov = document.createElement('div'); ov.className = 'adfull';
+    ov.innerHTML = '<div class="box"><span class="adtag">Publicité</span><button type="button" class="skip" disabled></button><div class="in"><b></b><p></p></div></div>';
+    const bx = ov.querySelector('.box'); bx.insertBefore(media(a, true), ov.querySelector('.in'));
+    ov.querySelector('b').textContent = a.title; ov.querySelector('p').textContent = a.text || '';
+    if (CTA[a.link_kind]) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = CTA[a.link_kind]; b.onclick = () => go(a); ov.querySelector('.in').appendChild(b); }
+    const sk = ov.querySelector('.skip'); let left = Math.max(3, a.seconds || 5), closed = false;
+    const close = () => { if (closed) return; closed = true; ov.querySelectorAll('video').forEach((v) => v.pause()); ov.remove(); };
+    (function tick() {
+      if (closed) return;
+      if (left <= 0) { if (a.auto_close) return close(); sk.disabled = false; sk.textContent = 'Fermer ✕'; return; }
+      sk.textContent = (a.auto_close ? 'Se ferme dans ' : 'Passer dans ') + left + ' s'; left--; setTimeout(tick, 1000);
+    })();
+    sk.onclick = () => { if (!sk.disabled) close(); };
+    document.body.appendChild(ov); ping(a, 'v');
+  }
+  return { set(l, box) { list = l || []; if (box) banner(box); full(); } };
+})();
 function logout(expired) {
   if (TOKEN && !expired) fetch('/api/client/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN } }).catch(() => {});
   TOKEN = null; LS.set('mwToken', null); ME = null; FEED = null; clearInterval(timer);
@@ -197,6 +294,7 @@ function adHtml(a) {
 }
 function renderFeed() {
   const ads = FEED?.ads || [];
+  if (renderFeed.k !== ads.map((a) => a.id).join()) { renderFeed.k = ads.map((a) => a.id).join(); ADS.set(ads, $('hBan')); }
   $('hRail').innerHTML = ads.length ? ads.slice(0, 6).map(adHtml).join('') : '<div class="empty" style="flex:1">Aucune promo pour le moment.</div>';
   $('pList').innerHTML = ads.length ? ads.map(adHtml).join('') : '<div class="empty">Aucune promo pour le moment. Reviens bientôt !</div>';
   // statistiques de l'annonceur : vue (une fois par ouverture) et clic

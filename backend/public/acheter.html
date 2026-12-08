@@ -45,6 +45,7 @@
   #man .big{font-size:20px;font-weight:800;text-align:center;margin:4px 0}
 </style></head>
 <body><div class="wrap">
+  <a id="mwBack" href="/client/" hidden style="display:inline-block;margin:0 0 6px;font-weight:700;text-decoration:none">← Mon Wi-Fi</a>
   <h1 id="zname">Wi-Fi</h1>
   <p class="sub">Paiement Mobile Money · ton code s'affiche tout de suite</p>
   <div class="pick none" id="pick">Choisis ton forfait ci-dessous</div>
@@ -77,6 +78,7 @@
 const q = new URLSearchParams(location.search);
 const zoneId = q.get('zone'), login = q.get('login') || '';
 if (!zoneId) location.replace('/');
+try { if (localStorage.getItem('mwApp') && window.Capacitor) document.getElementById('mwBack').hidden = false; } catch (e) {}
 let chosen = null;
 const el = (id) => document.getElementById(id);
 const fcfa = (n) => n.toLocaleString('fr-FR') + ' F';

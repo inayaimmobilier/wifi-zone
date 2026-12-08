@@ -19,6 +19,19 @@
     <h1>Mon Wi-Fi</h1>
     <p id="lZone">Ton temps, tes données, tes recharges</p>
   </div>
+  <!-- sans connexion : tout ce que propose la page Wi-Fi (portail) -->
+  <div id="gArea" hidden>
+    <div id="gBan"></div>
+    <div class="gacts">
+      <a class="gact main" id="gBuy" href="#"><span>🛒</span>Acheter un code</a>
+      <a class="gact" id="gTrial" href="#" hidden><span>🎁</span><b id="gTrialTxt">Essai gratuit</b></a>
+      <a class="gact" id="gFound" href="#"><span>🔎</span>J’ai payé : mon code</a>
+      <a class="gact" id="gSup" href="#"><span>💬</span>Écrire au gérant</a>
+      <a class="gact" id="gCall" href="#" hidden><span>📞</span>Appeler</a>
+      <a class="gact" id="gWa" href="#" target="_blank" rel="noopener" hidden><span>🟢</span>WhatsApp</a>
+    </div>
+    <div id="gPromos"></div>
+  </div>
   <div class="lcard">
     <div class="seg" role="tablist">
       <button type="button" class="on" data-lt="acct" role="tab">J'ai un compte</button>
@@ -40,6 +53,7 @@
     </form>
     <p class="small center" id="lHelp"></p>
   </div>
+  <div id="gAds"></div>
 </main>
 
 <!-- ============ APPLICATION ============ -->
@@ -64,6 +78,7 @@
       <button type="button" data-go="promos"><span><svg viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H8a2.5 2.5 0 1 1 0-5c3 0 4 5 4 5zm0 0h4a2.5 2.5 0 1 0 0-5c-3 0-4 5-4 5z"/></svg></span>Promos</button>
       <button type="button" data-go="help"><span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4.5A9 9 0 0 1 21 12zM8 12h.01M12 12h.01M16 12h.01"/></svg></span>Aide</button>
     </nav>
+    <div id="hBan"></div>
     <div class="note" id="hNote" hidden></div>
     <button type="button" class="btn alt" id="hRedeem" data-redeem hidden style="margin:0 0 14px">🎟️ J’ai un code : l’ajouter à mon compte</button>
     <div class="card" id="hData"></div>
