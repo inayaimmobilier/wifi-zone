@@ -215,6 +215,11 @@ const migrated = (async () => {
        mac text not null, name text not null, kind text not null default 'bypass', expires_at timestamptz,
        created_at timestamptz not null default now(), unique (zone_id, mac))`,
     'alter table zones add column if not exists devices_hash text',
+    // Sites : liste blanche (avec ou sans forfait) / liste noire (jamais)
+    `create table if not exists site_rules (
+       id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, host text not null,
+       kind text not null check (kind in ('allow','block')), note text, created_at timestamptz not null default now(), unique (zone_id, host))`,
+    'alter table zones add column if not exists sites_hash text',
     // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
     `create table if not exists router_commands (
        id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
@@ -975,6 +980,12 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(`:do { ${ds.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=devices&h=${ds.hash}" mode=https check-certificate=yes output=none; ` +
         `:log info "sync-tickets : acces libres mis a jour" } on-error={ :log warning "sync-tickets : acces libres non mis a jour" }`);
     }
+    // Sites autorisés sans forfait / sites interdits : réappliqués quand la liste change
+    const ss = await sitesScript(z.id);
+    if (ss.hash !== (z.sites_hash || null) && !(ss.cmds.length === 6 && !z.sites_hash)) {
+      lines.push(`:do { ${ss.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=sites&h=${ss.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : sites autorises / interdits mis a jour" } on-error={ :log warning "sync-tickets : sites autorises / interdits non mis a jour" }`);
+    }
     // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
     // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
     const ph = portalHash(await withAds(z));
@@ -1218,6 +1229,59 @@ function branchScript(z) {
 // Appareils autorisés sans code (ip-binding « bypassed ») ou bloqués (« blocked »), reconnus par leur adresse MAC.
 // Seules les règles créées par la plateforme (commentaire wz-dev) sont remplacées ; celles du routeur restent.
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+// ---------------------------------------------------------------- SITES : LISTE BLANCHE / LISTE NOIRE
+// Liste blanche : le site passe avec ou sans forfait (walled garden HTTP + HTTPS).
+// Liste noire : le site ne passe jamais, même avec un forfait actif. Trois verrous :
+//  1) le DNS du routeur répond « n'existe pas » (le nom et tous ses sous-domaines) ;
+//  2) les adresses du site (résolues par le routeur) sont refusées ;
+//  3) les connexions HTTPS dont le nom (SNI) est celui du site sont coupées (sites derrière un CDN).
+// Pour que les téléphones n'échappent pas au DNS du routeur : DNS (port 53) redirigé vers le routeur, DNS chiffré (853) refusé.
+const SITE_RE = /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
+const IP4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}(\/([12]?\d|3[0-2]))?$/;
+function normSite(v) {
+  let h = String(v || '').trim().toLowerCase();
+  h = h.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^\*?\./, '').replace(/^www\./, '').replace(/\.$/, '');
+  return h;
+}
+async function sitesScript(zoneId) {
+  const { rows } = await db.query('select id, host, kind from site_rules where zone_id=$1 order by kind, host', [zoneId]);
+  const cmds = [
+    '/ip hotspot walled-garden remove [find comment="wz-site"]',
+    '/ip hotspot walled-garden ip remove [find comment="wz-site"]',
+    '/ip dns static remove [find comment="wz-site"]',
+    '/ip firewall address-list remove [find comment="wz-site"]',
+    '/ip firewall filter remove [find comment="wz-site"]',
+    '/ip firewall nat remove [find comment="wz-site"]',
+  ];
+  const allow = rows.filter((r) => r.kind === 'allow'), block = rows.filter((r) => r.kind === 'block');
+  for (const { host: h } of allow) {
+    if (IP4_RE.test(h)) { cmds.push(`/ip hotspot walled-garden ip add action=accept dst-address=${h} comment="wz-site"`); continue; }
+    if (!SITE_RE.test(h)) continue;
+    cmds.push(`/ip hotspot walled-garden add action=allow dst-host="${h}" comment="wz-site"`,
+      `/ip hotspot walled-garden add action=allow dst-host="*.${h}" comment="wz-site"`,
+      `/ip hotspot walled-garden ip add action=accept dst-host="${h}" comment="wz-site"`);
+  }
+  if (block.length) {
+    // règles de blocage EN TÊTE du pare-feu (avant « connexions établies acceptées »), après les règles dynamiques du hotspot
+    const top = (r) => `:do { :local f [/ip firewall filter find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall filter add ${r} place-before=[:pick $f 0] } else={ /ip firewall filter add ${r} } }`;
+    cmds.push(top('chain=forward protocol=tcp dst-port=853 action=reject reject-with=tcp-reset comment="wz-site"'),
+      top('chain=forward dst-address-list=wz-site-block action=reject reject-with=icmp-admin-prohibited comment="wz-site"'),
+      '/ip firewall nat add chain=dstnat in-interface=HOTSPOT protocol=udp dst-port=53 action=redirect to-ports=53 comment="wz-site"',
+      '/ip firewall nat add chain=dstnat in-interface=HOTSPOT protocol=tcp dst-port=53 action=redirect to-ports=53 comment="wz-site"');
+    for (const { host: h } of block) {
+      if (IP4_RE.test(h)) { cmds.push(`/ip firewall address-list add list=wz-site-block address=${h} comment="wz-site"`); continue; }
+      if (!SITE_RE.test(h)) continue;
+      cmds.push(`/ip dns static add name="${h}" type=NXDOMAIN match-subdomain=yes comment="wz-site"`,
+        `:do { /ip firewall address-list add list=wz-site-block address="${h}" comment="wz-site" } on-error={}`,
+        top(`chain=forward protocol=tcp dst-port=443 tls-host="${h}" action=reject reject-with=tcp-reset comment="wz-site"`),
+        top(`chain=forward protocol=tcp dst-port=443 tls-host="*.${h}" action=reject reject-with=tcp-reset comment="wz-site"`));
+    }
+    // le cache DNS du routeur oublie les anciennes réponses
+    cmds.push(':do { /ip dns cache flush } on-error={}');
+  }
+  return { cmds, hash: crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16) };
+}
+
 async function devicesScript(zoneId) {
   const { rows } = await db.query(`select id, mac, kind, expires_at from device_access
      where zone_id=$1 and (expires_at is null or expires_at > now()) order by id`, [zoneId]);
@@ -1396,6 +1460,8 @@ app.get('/api/router/cfg-ack', async (req, res) => {
     await db.query('update zones set wan_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'devices' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set devices_hash=$2 where id=$1', [z.id, req.query.h]);
+  if (req.query.k === 'sites' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set sites_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'bw' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set bw_hash=$2 where id=$1', [z.id, req.query.h]);
   res.type('text/plain').send('# ok\n');
@@ -2659,6 +2725,43 @@ app.post('/api/admin/devices', async (req, res) => {
 app.delete('/api/admin/devices/:id', async (req, res) => {
   const { rowCount } = await db.query('delete from device_access where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Appareil inconnu' });
+});
+
+// Sites : liste blanche (passe avec ou sans forfait) et liste noire (ne passe jamais)
+app.get('/api/admin/sites', async (req, res) => {
+  const zone = req.query.zone;
+  const [{ rows: list }, { rows: [z] }] = await Promise.all([
+    db.query('select id, host, kind, note, created_at from site_rules where zone_id=$1 order by kind, host', [zone]).catch(() => ({ rows: [] })),
+    db.query('select sites_hash from zones where id=$1', [zone]).catch(() => ({ rows: [] })),
+  ]);
+  res.json({ list, applied: z ? (await sitesScript(zone)).hash === z.sites_hash : false });
+});
+app.post('/api/admin/sites', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const kind = b.kind === 'block' ? 'block' : 'allow';
+    const hosts = [...new Set(String(b.host || '').split(/[\s,;]+/).map(normSite).filter(Boolean))];
+    if (!hosts.length) throw new Error('Entre une adresse de site (ex. facebook.com)');
+    if (hosts.length > 50) throw new Error('50 sites maximum à la fois');
+    const bad = hosts.filter((h) => !SITE_RE.test(h) && !IP4_RE.test(h));
+    if (bad.length) throw new Error('Adresse invalide : ' + bad.slice(0, 3).join(', ') + ' (ex. facebook.com ou 41.202.10.5)');
+    const { rows: [{ n }] } = await db.query('select count(*)::int as n from site_rules where zone_id=$1', [z.id]);
+    if (n + hosts.length > 300) throw new Error('300 sites maximum par zone');
+    const { rows: other } = await db.query('select host from site_rules where zone_id=$1 and host = any($2) and kind<>$3', [z.id, hosts, kind]);
+    if (other.length) throw new Error(`${other.map((o) => o.host).join(', ')} est déjà dans la liste ${kind === 'block' ? 'blanche' : 'noire'} : retire-le d'abord`);
+    const note = String(b.note || '').trim().slice(0, 60) || null;
+    for (const h of hosts)
+      await db.query(`insert into site_rules(zone_id,host,kind,note) values($1,$2,$3,$4) on conflict (zone_id, host) do update set note=coalesce(excluded.note, site_rules.note)`, [z.id, h, kind, note]);
+    wake(z.id);
+    res.json({ ok: true, added: hosts });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/sites/:id', async (req, res) => {
+  const { rowCount } = await db.query('delete from site_rules where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  if (rowCount) wake(req.query.zone);
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Site inconnu' });
 });
 
 // Débit par branche : { ether2: { label, down_m, up_m }, ... } en Mbit/s (vide = pas de plafond)
