@@ -971,7 +971,11 @@
   VIEWS.promos = async (v) => {
     setTitle('Promos gratuites', zoneObj().name);
     const list = await api(`/promos?${zq()}`);
-    const st = (o) => o.full ? '<span class="badge b-mu">tout distribué</span>' : o.live ? '<span class="badge b-ok">en cours</span>' : o.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">arrêtée</span>';
+    // code partagé supprimé : la promo n'est plus visible (portail, Mon Wi-Fi) tant qu'un nouveau code n'est pas choisi
+    const st = (o) => o.full ? '<span class="badge b-mu">tout distribué</span>'
+      : o.live && o.code_gone ? '<span class="badge b-bad">⚠️ code supprimé : invisible</span>'
+      : o.live ? '<span class="badge b-ok">en cours</span>' : !o.active ? '<span class="badge b-mu">arrêtée</span>'
+      : o.ends_at && new Date(o.ends_at) <= new Date() ? '<span class="badge b-mu">terminée</span>' : '<span class="badge b-mu">programmée</span>';
     v.innerHTML = `${back()}<button class="btn" id="np" style="margin-bottom:12px">${I('plus')} Nouvelle promo</button>
       <div class="list">${list.length ? list.map((o, i) => `<div class="item" data-i="${i}">
         <div class="tx"><b>🎁 ${esc(o.title)} ${st(o)}</b><span>${o.shared ? 'Code <b>' + esc(o.code) + '</b> · ' + o.shared_users + ' pers. à la fois · ' + esc(o.desc.replace(/^Internet gratuit /, '')) : esc(o.desc.replace(/^Internet gratuit /, '')) + ' · ' + (o.repeat === 'daily' ? '1 fois / jour' : '1 fois / téléphone')}</span></div>
@@ -984,7 +988,7 @@
       const it = e.target.closest('[data-i]'); if (!it) return;
       const o = list[+it.dataset.i];
       sheet(`<h2>🎁 ${esc(o.title)}</h2><div class="sub">${esc(o.desc)}</div>
-        <div class="kv"><span>État</span><b>${st(o)}</b>${o.shared ? `<span>Code partagé</span><b style="font-size:18px;letter-spacing:1px">${esc(o.code)}</b><span>En même temps</span><b>${o.shared_users} personnes</b><span>Sur le routeur</span><b>${o.code_status === 'sold' || o.code_status === 'free' ? 'oui' : 'envoi en cours…'}</b>` : ''}<span>Combien de fois</span><b>${o.repeat === 'daily' ? 'une fois par jour et par téléphone' : 'une fois par téléphone'}</b>
+        <div class="kv"><span>État</span><b>${st(o)}</b>${o.shared ? `<span>Code partagé</span><b style="font-size:18px;letter-spacing:1px">${esc(o.code)}</b><span>En même temps</span><b>${o.shared_users} personnes</b><span>Sur le routeur</span><b>${o.code_gone ? '⚠️ code supprimé : touche « Modifier » et choisis un nouveau code' : o.code_status === 'sold' || o.code_status === 'free' ? 'oui' : 'envoi en cours…'}</b>` : ''}<span>Combien de fois</span><b>${o.repeat === 'daily' ? 'une fois par jour et par téléphone' : 'une fois par téléphone'}</b>
           <span>Débit</span><b>${o.rate_down_k / 1000} Mbit/s</b>
           <span>Période</span><b>${o.starts_at ? dt(o.starts_at) : 'maintenant'} → ${o.ends_at ? dt(o.ends_at) : 'sans fin'}</b>
           <span>Codes donnés</span><b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span>Aujourd'hui</span><b>${N(o.claims_today)}</b>

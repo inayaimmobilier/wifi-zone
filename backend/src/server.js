@@ -4066,6 +4066,9 @@ app.delete('/api/admin/ads/:id/video', async (req, res) => {
 app.get('/api/admin/promos', async (req, res) => {
   const { rows } = await db.query(`select o.id, o.title, o.starts_at, o.ends_at, o.max_claims, o.repeat, o.active, o.created_at, o.shared, o.code, p.shared_users,
        (select t.status from tickets t where t.zone_id=o.zone_id and t.promo_id=o.id and t.code=o.code) as code_status,
+       -- code partagé supprimé, suspendu ou expiré : la promo n'apparaît plus nulle part (portail, Mon Wi-Fi)
+       (o.shared and not exists(select 1 from tickets t where t.zone_id=o.zone_id and t.code=o.code and t.promo_id=o.id and not t.retire
+          and t.status in ('free','sold','pending_router','pushing') and not t.disabled and not t.expired)) as code_gone,
        p.uptime, p.validity_s, p.data_mb, p.rate_down_k, p.rate_up_k,
        (select count(*) from promo_claims c where c.promo_id=o.id)::int as claims,
        (select count(*) from promo_claims c where c.promo_id=o.id and c.day=current_date)::int as claims_today,
@@ -4969,8 +4972,10 @@ app.post('/api/admin/tickets/delete', async (req, res) => {
     const a = await db.query(`update tickets set retire=true, disabled=true, flag_pending=false, removed_at=now()
        where id = any($1) and zone_id=$2 and not retire and status='pending_router'`, [ids, req.body.zone]);
     // sur le routeur : effacés à la prochaine synchro
+    // (sauf le code partagé d'une promo pas encore finie : il est affiché sur le portail et dans Mon Wi-Fi)
     const b = await db.query(`update tickets set retire=true, disabled=true, flag_pending=false, flag_batch=null, purge_batch=null
-       where id = any($1) and zone_id=$2 and not retire`, [ids, req.body.zone]);
+       where id = any($1) and zone_id=$2 and not retire
+         and not exists (select 1 from promos o where o.zone_id=tickets.zone_id and o.shared and o.code=tickets.code and o.active and (o.ends_at is null or o.ends_at > now()))`, [ids, req.body.zone]);
     if (b.rowCount) wake(req.body.zone);
     res.json({ deleted: a.rowCount + b.rowCount });
   } catch (e) { console.error('tickets/delete', e.message); res.status(400).json({ error: 'Suppression impossible' }); }
