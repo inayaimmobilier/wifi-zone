@@ -1,6 +1,6 @@
 {
-  "monwifi": { "code": 2, "name": "1.1", "apk": "/client/MonWiFi.apk", "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/client/MonWiFi.apk", "dl": 2, "force": false,
-    "notes": "Téléchargement des mises à jour directement depuis l'application, même sans forfait." },
-  "wifipro": { "code": 3, "name": "1.2", "apk": "/app/WiFiPro.apk", "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/app/WiFiPro.apk", "dl": 3, "force": false,
-    "notes": "Mises à jour automatiques de l'application." }
+  "monwifi": { "code": 3, "name": "1.2", "apk": "/client/MonWiFi.apk", "lan": "http://10.10.0.1/monwifi.apk", "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/client/MonWiFi.apk", "dl": 2, "ai": 3, "force": false,
+    "notes": "Les mises à jour se téléchargent et s'installent depuis l'application, même sans forfait." },
+  "wifipro": { "code": 4, "name": "1.3", "apk": "/app/WiFiPro.apk", "lan": "http://10.10.0.1/wifipro.apk", "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/app/WiFiPro.apk", "dl": 3, "ai": 4, "force": false,
+    "notes": "Messages des clients, et mises à jour installées depuis l'application." }
 }

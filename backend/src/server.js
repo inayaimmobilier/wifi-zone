@@ -268,6 +268,8 @@ const migrated = (async () => {
     // Portail personnalisé (couleurs, logo, textes) et empreinte de la version installée sur le routeur
     "alter table zones add column if not exists portal jsonb not null default '{}'::jsonb",
     'alter table zones add column if not exists portal_hash text',
+    // Applications Android gardées aussi sur le routeur (mise à jour des anciennes versions, même sans forfait)
+    'alter table zones add column if not exists apk_hash text',
     'alter table zones add column if not exists portal_at timestamptz',
     // Comptes créés avant le délai d'utilisation : délai du forfait de leur dernière recharge
     `update accounts a set validity_s = p.validity_s from pricings p
@@ -489,6 +491,17 @@ app.use('/app', (req, res, next) => {
 // Page de l'application : les fichiers portent l'empreinte de leur contenu (app.js?v=…), le téléphone prend donc
 // forcément la dernière version à chaque ouverture, sans jamais garder un ancien code en cache.
 const APP_DIR = path.join(__dirname, '..', 'public', 'app');
+// Les anciennes versions des applications ne savent pas télécharger elles-mêmes : elles ouvrent le navigateur du
+// téléphone, qui n'a pas accès au serveur sans forfait. Le routeur garde donc une copie des applications dans son
+// dossier hotspot (servie à http://10.10.0.1/monwifi.apk, accessible à tous les téléphones du Wi-Fi de la zone).
+const ROUTER_APKS = [['client/MonWiFi.apk', 'monwifi.apk'], ['app/WiFiPro.apk', 'wifipro.apk']];
+const APK_HASH = (() => {
+  try {
+    const h = crypto.createHash('sha256');
+    for (const [f] of ROUTER_APKS) h.update(fs.readFileSync(path.join(__dirname, '..', 'public', f)));
+    return h.digest('hex').slice(0, 16);
+  } catch (e) { return null; }
+})();
 const appVersion = () => crypto.createHash('sha256')
   .update(fs.readFileSync(path.join(APP_DIR, 'app.js'))).update(fs.readFileSync(path.join(APP_DIR, 'app.css'))).digest('hex').slice(0, 10);
 const APP_V = appVersion();
@@ -1010,6 +1023,12 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(`:do { :local e 0; ${steps.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=sites&h=${ss.hash}" mode=https check-certificate=yes output=none; ` +
         `:log info ("sync-tickets : sites autorises / interdits mis a jour, erreurs : " . $e) } on-error={ :log warning "sync-tickets : sites autorises / interdits non mis a jour" }`);
     }
+    // Applications Android : copie sur le routeur quand une nouvelle version sort (une fois, ~7 Mo)
+    if (APK_HASH && APK_HASH !== z.apk_hash) {
+      lines.push(`:do { ${ROUTER_APKS.map(([src, dst]) => `/tool fetch url="${PUBLIC_URL}/${src}?v=${APK_HASH}" mode=https check-certificate=yes dst-path="hotspot/${dst}" output=file`).join('; ')}; ` +
+        `/tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=apk&h=${APK_HASH}" mode=https check-certificate=yes output=none; ` +
+        `:log info "sync-tickets : applications copiees sur le routeur" } on-error={ :log warning "sync-tickets : applications non copiees sur le routeur" }`);
+    }
     // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
     // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
     const ph = portalHash(await withAds(z));
@@ -1509,6 +1528,8 @@ app.get('/api/router/cfg-ack', async (req, res) => {
     await db.query('update zones set devices_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'sites' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set sites_hash=$2 where id=$1', [z.id, req.query.h]);
+  if (req.query.k === 'apk' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
+    await db.query('update zones set apk_hash=$2 where id=$1', [z.id, req.query.h]);
   if (req.query.k === 'bw' && /^[0-9a-f]{16}$/.test(req.query.h || ''))
     await db.query('update zones set bw_hash=$2 where id=$1', [z.id, req.query.h]);
   res.type('text/plain').send('# ok\n');
