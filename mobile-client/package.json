@@ -1,0 +1,15 @@
+{
+  "name": "mon-wifi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Application Android Mon Wi-Fi (clients) — coquille Capacitor qui ouvre https://wifi-zone-production.up.railway.app/client/",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11"
+  }
+}

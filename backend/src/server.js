@@ -284,6 +284,10 @@ const migrated = (async () => {
     'alter table accounts add column if not exists ext_s integer not null default 0',
     'alter table accounts add column if not exists ext_at timestamptz',
     'alter table accounts add column if not exists ext_mb integer',
+    // Application client « Mon Wi-Fi » : sessions (compte client ou code de ticket)
+    `create table if not exists client_sessions (
+       token_hash text primary key, kind text not null, ref_id bigint not null, zone_id uuid not null references zones(id) on delete cascade,
+       created_at timestamptz not null default now(), seen_at timestamptz, expires_at timestamptz not null)`,
     `update tickets set retire=true, disabled=true where channel='online' and status='free' and first_used_at is null
        and length(code) < 8 and removed_at is null and not retire`,
     `create or replace function assign_ticket(p_payment uuid, p_method text)
@@ -693,7 +697,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
        values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
       [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
 
-    const back = `${PUBLIC_URL}/ticket.html?r=${ref}`;
+    const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
     const cp = await cinetpay.initPayment({
       ref, amount: p.price,
       designation: `Ticket Wi-Fi ${p.label} - ${z.name}`.slice(0, 255),
@@ -1774,6 +1778,108 @@ function startMonitor() {
   setTimeout(run, Number(process.env.ALERT_FIRST_RUN_S || 180) * 1000);   // laisse 3 min aux routeurs pour se manifester après un redémarrage du serveur
   setInterval(run, 60_000);
 }
+
+// ============================================================ APPLICATION CLIENT (« Mon Wi-Fi »)
+// Le client se connecte avec son compte (identifiant + mot de passe) ou avec son code de ticket.
+// L'application est servie par ce serveur (/client/) : elle marche même sans forfait, car l'adresse du serveur
+// est autorisée avant connexion sur le routeur (walled garden HTTPS).
+async function clientAuth(req, res) {
+  const tok = (req.get('Authorization') || '').replace(/^Bearer /, '');
+  const { rows: [s] } = /^[a-f0-9]{48}$/.test(tok) ? await db.query(
+    "update client_sessions set seen_at=now() where token_hash=$1 and expires_at > now() returning kind, ref_id, zone_id", [sha(tok)]).catch(() => ({ rows: [] })) : { rows: [] };
+  if (!s) { res.status(401).json({ error: 'Session expirée : reconnecte-toi' }); return null; }
+  return s;
+}
+const clientLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30 });
+app.post('/api/client/login', clientLimiter, async (req, res) => {
+  try {
+    const b = req.body || {};
+    let kind, row;
+    if (b.code !== undefined) {
+      const code = String(b.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length < 4) throw new Error('Entre ton code');
+      if (lockedOut('clc:' + req.ip, 15)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
+      ({ rows: [row] } = await db.query('select id, zone_id from tickets where code=$1 and not retire order by id desc limit 1', [code]));
+      if (!row) { failed('clc:' + req.ip); throw new Error('Code introuvable : vérifie-le (lettres et chiffres)'); }
+      kind = 'code';
+    } else {
+      const login = String(b.login || '').trim().toLowerCase(), pw = String(b.password || '').trim();
+      if (!login || !pw) throw new Error('Entre ton identifiant et ton mot de passe');
+      if (lockedOut('cla:' + login, ACC_MAX)) return res.status(429).json({ error: 'Trop d\'essais : compte bloqué 30 minutes. Contacte le service client si besoin.' });
+      const { rows } = await db.query(`select id, zone_id, password from accounts where lower(login)=$1 order by last_seen_at desc nulls last`, [login]);
+      row = rows.find((a) => safeEq(a.password, pw) && (!b.zone || a.zone_id === b.zone)) || rows.find((a) => safeEq(a.password, pw));
+      if (!row) { failed('cla:' + login); throw new Error('Identifiant ou mot de passe incorrect'); }
+      kind = 'acct';
+    }
+    const token = crypto.randomBytes(24).toString('hex');
+    await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,$2,$3,$4,now()+interval '180 days')", [sha(token), kind, row.id, row.zone_id]);
+    await db.query('delete from client_sessions where expires_at < now()').catch(() => {});
+    res.json({ token, kind });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/client/logout', async (req, res) => {
+  const tok = (req.get('Authorization') || '').replace(/^Bearer /, '');
+  if (tok) await db.query('delete from client_sessions where token_hash=$1', [sha(tok)]).catch(() => {});
+  res.json({ ok: true });
+});
+// Tout ce que l'application affiche : zone, compte ou code, connexion en cours, conso des 7 derniers jours, recharges
+app.get('/api/client/me', async (req, res) => {
+  const s = await clientAuth(req, res); if (!s) return;
+  try {
+    const { rows: [z] } = await db.query(`select z.id, z.name, z.locality, z.support_phone, z.dial_code, z.country, z.portal, rs.sessions, rs.reported_at
+        from zones z left join router_status rs on rs.zone_id=z.id where z.id=$1`, [s.zone_id]);
+    if (!z) return res.status(401).json({ error: 'Zone inconnue : reconnecte-toi' });
+    const live = (user) => (z.reported_at && Date.now() - new Date(z.reported_at) < 10 * 60_000 ? (z.sessions || []) : [])
+      .filter((x) => String(x.user).toUpperCase() === String(user).toUpperCase())
+      .map((x) => ({ up: x.up, dl: x.dl, ul: x.ul, left: x.left, dt: x.dt, db: x.db, host: x.host }));
+    const p = z.portal || {};
+    const zone = { id: z.id, name: z.name, locality: z.locality, support_phone: z.support_phone, dial_code: z.dial_code,
+      color: p.color || null, accent: p.accent || null, logo: p.logo || null, tagline: p.tagline || null };
+    let me, login;
+    if (s.kind === 'acct') {
+      const { rows: [a] } = await db.query(`
+        select a.login, a.name, a.phone, a.disabled, a.expired, a.started_at, a.last_seen_at, ${A_VALIDITY} as validity_s,
+               case when a.started_at is not null then ${A_EXPIRES} end as expires_at,
+               a.credit_s::float8 as credit_s, a.used_s::float8 as used_s, greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
+               case when a.started_at is not null then ${A_DATA} else 0 end::float8 as data_b, a.ext_s, a.ext_at,
+               p.label as plan, p.rate_down_k, p.ext_min_mb, p.ext_h
+          from accounts a left join pricings p on p.zone_id=a.zone_id and p.profile=a.profile and not p.archived
+         where a.id=$1`, [s.ref_id]);
+      if (!a) return res.status(401).json({ error: 'Compte supprimé : contacte le service client' });
+      const { rows: pays } = await db.query(`select completed_at, pricing_label as label, amount, method from payments
+         where account_id=$1 and status='success' order by completed_at desc limit 10`, [s.ref_id]);
+      me = { kind: 'acct', ...a, payments: pays };
+      login = a.login;
+    } else {
+      const { rows: [t] } = await db.query(`
+        select t.code, t.status, t.disabled, t.expired, t.first_used_at, t.removed_at, coalesce(t.validity_s, p.validity_s) as validity_s,
+               case when t.first_used_at is not null then ${T_EXPIRES} end as expires_at, p.label as plan, p.uptime, p.data_mb, p.rate_down_k,
+               (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b
+          from tickets t join pricings p on p.id=t.pricing_id where t.id=$1`, [s.ref_id]);
+      if (!t) return res.status(401).json({ error: 'Code supprimé : contacte le service client' });
+      me = { kind: 'code', ...t, uptime_s: durSec(t.uptime) };
+      login = t.code;
+    }
+    const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
+    const { rows: days } = await db.query(`select to_char(d, 'YYYY-MM-DD') as day, coalesce(sum(u.dl + u.ul), 0)::float8 as b
+        from generate_series((now() at time zone '${tz}')::date - 6, (now() at time zone '${tz}')::date, interval '1 day') d
+        left join usage_daily u on u.zone_id=$1 and u.login=$2 and u.day=d::date group by d order by d`, [z.id, login]).catch(() => ({ rows: [] }));
+    res.json({ zone, me: { ...me, sessions: live(login), days } });
+  } catch (e) { console.error('client/me', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+// Promos, produits (publicités de la zone, images et vidéos) et forfaits à acheter
+app.get('/api/client/feed', async (req, res) => {
+  const s = await clientAuth(req, res); if (!s) return;
+  const [{ rows: ads }, { rows: offers }] = await Promise.all([
+    db.query(`select id, title, advertiser, image, text, link_kind, link, video_v from ads
+       where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
+       order by weight desc, id desc limit 20`, [s.zone_id]).catch(() => ({ rows: [] })),
+    db.query(`select p.id, p.label, p.price, p.category, p.uptime, p.rate_down_k, p.shared_users, p.data_mb, p.validity_s, p.ext_min_mb, p.ext_h,
+        (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
+        from pricings p where p.zone_id=$1 and p.active and not p.promo and not p.archived order by p.sort, p.price`, [s.zone_id]),
+  ]);
+  res.json({ ads, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined })) });
+});
 
 // ============================================================ ESPACE REVENDEUR
 // Le revendeur se connecte sur /revendeur.html avec son identifiant + mot de passe. Il ne voit que SA zone.

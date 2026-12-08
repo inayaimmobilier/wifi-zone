@@ -314,6 +314,12 @@
     </details>
   </div>
 
+  <div class="card" id="mwApp" style="display:none;gap:12px;align-items:center">
+    <div style="font-size:30px">📲</div>
+    <div style="flex:1;font-size:13px;line-height:1.4"><b style="font-size:15px">Mon Wi-Fi, l'application</b><br>Ton temps, tes données, tes recharges et les promos, même sans forfait.<br><span id="mwHow" style="color:var(--muted)"></span></div>
+    <a id="mwGet" href="#" target="_blank" style="padding:10px 14px;border-radius:12px;background:var(--brand2);color:#fff;font-weight:800;text-decoration:none;white-space:nowrap">Télécharger</a>
+  </div>
+
   <p class="foot">
     Besoin d'aide ? <a id="lnk-wa" href="#">Écris-nous sur WhatsApp</a><br>
     Tickets papier aussi disponibles chez nos revendeurs.
@@ -497,6 +503,15 @@ function buyUrl(id) {
   return SITE + '/acheter.html?zone=' + ZONE + (id ? '&offer=' + id : '') + '&mac=' + MAC + '&login=' + LOGIN;
 }
 byId('lnk-found').href = SITE + '/retrouver.html?zone=' + ZONE + '&mac=' + MAC;
+// Application client « Mon Wi-Fi » : APK sur Android, application web (Safari → Sur l'écran d'accueil) sur iPhone
+if (SITE && ZONE) (function () {
+  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent), and = /android/i.test(navigator.userAgent);
+  byId('mwGet').href = and ? SITE + '/client/MonWiFi.apk' : SITE + '/client/?zone=' + ZONE;
+  byId('mwGet').textContent = and ? 'Télécharger' : 'Ouvrir';
+  byId('mwHow').textContent = ios ? 'iPhone : ouvre ' + SITE.replace(/^https?:\/\//, '') + '/client dans Safari, puis Partager → « Sur l’écran d’accueil ».'
+    : and ? 'Android : après le téléchargement, ouvre le fichier pour l’installer.' : '';
+  byId('mwApp').style.display = 'flex';
+})();
 byId('lnk-recharge').onclick = function (e) {   // page d'achat en mode « recharger mon compte »
   e.preventDefault();
   location.href = SITE + '/acheter.html?zone=' + ZONE + '&compte=' + encodeURIComponent(byId('acc-user').value.trim().toLowerCase()) + '&mac=' + MAC + '&login=' + LOGIN;

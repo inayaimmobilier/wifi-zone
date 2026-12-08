@@ -1,0 +1,18 @@
+{
+  "appId": "com.wavewifi.monwifi",
+  "appName": "Mon Wi-Fi",
+  "webDir": "www",
+  "server": {
+    "url": "https://wifi-zone-production.up.railway.app/client/",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": ["wifi-zone-production.up.railway.app", "*.cinetpay.com", "cinetpay.com"],
+    "errorPath": "erreur.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#0E5A49"
+  }
+}

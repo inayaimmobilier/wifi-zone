@@ -9,3 +9,7 @@ node_modules/
 mobile/node_modules/
 mobile/android/keystore.properties
 *.jks
+
+# Application client Android
+mobile-client/node_modules/
+mobile-client/android/keystore.properties
