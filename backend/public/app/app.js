@@ -1337,8 +1337,10 @@
     // le gérant choisit les moyens proposés aux clients (application Mon Wi-Fi et portail) et le numéro qui reçoit chacun
     const z = adm ? zoneObj() : null, PO = [['wave', '🔵 Wave'], ['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money']];
     const zo = z ? { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) } : {}, zn = (z && z.pay_nums) || {};
+    const hl = z ? await fetch('/api/health', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})) : {};
     const opsCard = z ? `<details class="item" style="display:block;cursor:default" ${Object.keys(zn).length ? '' : 'open'}><summary style="font-weight:800;cursor:pointer;padding:4px 0">💳 Moyens de paiement proposés aux clients</summary>
       <p class="note" style="margin:8px 0">Coche ceux que les clients peuvent choisir, décoche pour les retirer. Mets le <b>numéro qui reçoit</b> l'argent : le client y envoie le montant, puis tu valides ici.</p>
+      <p class="note" style="margin:8px 0;font-weight:700;color:${hl.wave === 'automatique' ? '#18876C' : 'inherit'}">${hl.wave === 'automatique' ? '✅ Wave : paiement confirmé automatiquement (le code s’affiche tout seul).' : 'Wave automatique : pas encore branché (clé API Wave à mettre sur Railway).'}</p>
       ${PO.map(([k, l]) => `<div style="display:flex;gap:10px;align-items:center;margin:8px 0"><label style="display:flex;gap:10px;align-items:center;font-weight:700;min-width:150px"><input type="checkbox" data-po="${k}" ${zo[k] ? 'checked' : ''} style="width:22px;height:22px"> ${l}</label>
         <input class="in" data-pn="${k}" value="${esc(zn[k] || '')}" placeholder="Numéro qui reçoit" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0;margin:0"></div>`).join('')}
       <button class="btn" id="poSave" style="margin-top:8px">Enregistrer</button></details>` : '';

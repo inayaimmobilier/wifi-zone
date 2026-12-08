@@ -270,9 +270,14 @@ el('pay').onclick = async () => {
   try {
     if (OP && byLink(OP)) {
       const r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, account: account || undefined, mac: q.get('mac') || undefined }) });
+        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, account: account || undefined, mac: q.get('mac') || undefined }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'Erreur');
+      if (d.auto) {   // Wave automatique : la page Wave s'ouvre, puis la page du ticket affiche le code dès que Wave confirme
+        try { localStorage.setItem('lastPayment', d.ref); } catch (e) {}
+        location.href = d.url;
+        return;
+      }
       const m = { ref: d.ref, url: d.url || null, num: d.num || null, amount: d.amount, op: d.op || OP, label: chosen.label };
       manSave(m); manStep(m);
       el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price);

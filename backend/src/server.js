@@ -22,6 +22,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
 const cinetpay = require('./cinetpay');
+const wave = require('./wave');
 const { createZone, COUNTRIES } = require('./defaults');
 const { syncScript, portalPage, hotspotFiles, HEX } = require('./router-files');
 // Empreinte des pages du hotspot d'une zone : si elle change, le routeur retélécharge son portail
@@ -475,7 +476,10 @@ async function creditPayment(paymentId, method, outer) {
 async function finalize(paymentId) {
   const { rows: [p] } = await db.query('select * from payments where id=$1', [paymentId]);
   if (!p || p.status !== 'pending' || !p.ref || p.manual) return;
-  const st = await cinetpay.getStatus(p.ref);
+  // paiement Wave automatique (session Wave Checkout « cos-… ») : on demande l'état à Wave
+  const isWave = String(p.provider_id || '').startsWith('cos-');
+  const st = isWave ? await wave.getStatus(p.provider_id) : await cinetpay.getStatus(p.ref);
+  if (isWave) st.method = 'WAVE';
   if (st.state === 'success' && p.account_id) {
     await creditPayment(paymentId, st.method);
   } else if (st.state === 'success') {
@@ -506,6 +510,25 @@ app.post('/api/cinetpay/notify', express.json({ limit: '50kb' }), express.urlenc
     }
   });
 app.get('/api/cinetpay/notify', (_, res) => res.status(200).send('ok')); // test d'accessibilité
+
+// ======================================================= NOTIFICATION WAVE (webhook Wave Business)
+// Corps brut obligatoire : la signature porte sur les octets reçus. L'état est ensuite redemandé à Wave avant de donner le code.
+app.post('/api/wave/webhook', express.raw({ type: '*/*', limit: '100kb' }), async (req, res) => {
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+  if (!wave.verify(req.headers, raw)) return res.status(401).json({ error: 'signature invalide' });
+  try {
+    const ev = JSON.parse(raw.toString('utf8') || '{}'), d = ev.data || {};
+    if (String(ev.type || '').startsWith('checkout.session.') && d.id) {
+      const { rows: [p] } = await db.query('select id from payments where provider_id=$1 or ref=$2 limit 1', [String(d.id), String(d.client_reference || '')]);
+      if (p) await finalize(p.id);
+    }
+    res.status(200).json({ ok: true });
+  } catch (e) {
+    console.error('wave webhook', e.message);
+    res.status(500).json({ error: 'réessayez' });   // Wave renverra la notification
+  }
+});
+app.get('/api/wave/webhook', (_, res) => res.status(200).send('ok'));
 
 // Le logo du portail peut peser jusqu'à ~90 Ko : limite plus large pour ces seules adresses
 app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
@@ -554,7 +577,7 @@ ${rows.map((z) => `<a class="offer" href="acheter.html?zone=${z.id}"><span>${esc
 </div></body></html>`);
   } catch (e) { res.status(500).send('Erreur'); }
 });
-app.get('/api/health', (_, res) => res.json({ status: 'ok', paiement: cinetpay.isSandbox() ? 'bac a sable' : 'production' }));
+app.get('/api/health', (_, res) => res.json({ status: 'ok', paiement: cinetpay.isSandbox() ? 'bac a sable' : 'production', wave: wave.configured() ? 'automatique' : 'manuel' }));
 
 // ============================================================ API PUBLIQUE CLIENT
 const payLimiter = rateLimit({ windowMs: 60_000, max: 10 });
@@ -600,7 +623,7 @@ function cleanLinks(b) {
 const clientPay = (z) => {
   const o = payOps(z), n = payNums(z), cp = !cinetpay.isSandbox();
   const via = (k) => !!(o[k] && (cp || n[k]));
-  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (z.wave_link || n.wave)), wave_on: o.wave,
+  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (wave.configured() || z.wave_link || n.wave)), wave_on: o.wave, wave_auto: !!(o.wave && wave.configured()),
     on: { wave: o.wave, orange: o.orange, mtn: o.mtn, moov: o.moov }, nums: Object.fromEntries(Object.entries(n).filter(([k]) => o[k])), cp };
 };
 // pour l'application : quels forfaits ont un lien (jamais l'adresse elle-même avant le paiement)
@@ -872,6 +895,24 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
   try {
     const { z, p, tel, account } = await payCheck(req.body || {});
     const op = MAN_OPS[req.body?.op] ? req.body.op : 'wave', L = MAN_OPS[op];
+    // Wave automatique : le client paie dans Wave, Wave nous prévient, le code s'affiche tout seul
+    if (op === 'wave' && payOps(z).wave && wave.configured()) {
+      const ref = 'WA' + crypto.randomBytes(12).toString('hex').toUpperCase();
+      const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(req.body.login || '') ? req.body.login : null;
+      const { rows: [pay] } = await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac,method)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,'WAVE') returning id`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
+      const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
+      try {
+        const w = await wave.createSession({ amount: p.price, ref, successUrl: back, errorUrl: back });
+        await db.query('update payments set provider_id=$2 where id=$1', [pay.id, w.id]);
+        return res.json({ ref, url: w.url, auto: true, amount: p.price, op });
+      } catch (e) {
+        console.error('wave checkout', e.message);
+        await db.query("update payments set status='failed', completed_at=now() where id=$1", [pay.id]);
+        if (!z.wave_link && !payNums(z).wave && !(p.pay_links || {}).wave) throw new PayError(502, 'Wave ne répond pas : réessaie dans un instant ou choisis un autre moyen.');
+        // sinon : paiement par lien ou par numéro, vérifié par le gérant
+      }
+    }
     const on = payOps(z)[op], url = on && LINK_OPS[op] ? payLink(z, p, op) : null;
     // sans lien : transfert au numéro du gérant (Wave toujours ; Orange / MTN / Moov quand CinetPay n'est pas en production)
     const num = on && !url && (op === 'wave' || cinetpay.isSandbox()) ? payNums(z)[op] || null : null;

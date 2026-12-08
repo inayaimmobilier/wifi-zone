@@ -200,7 +200,9 @@ async function start() {
   $('login').hidden = true; $('app').hidden = false;
   await refresh(true);
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
-  const paid = sessionStorage.getItem('mwPaid'); if (paid) { sessionStorage.removeItem('mwPaid'); paidSheet(paid); } else waveResume();
+  let wa = null; try { wa = JSON.parse(LS.get('mwWaveAuto') || 'null'); } catch (e) {}
+  if (wa && Date.now() - wa.t > 40 * 60e3) { LS.set('mwWaveAuto', null); wa = null; }   // session Wave expirée (30 min)
+  const paid = sessionStorage.getItem('mwPaid'); if (paid) { sessionStorage.removeItem('mwPaid'); paidSheet(paid); } else if (wa) paidSheet(wa.ref); else waveResume();
 }
 // code reçu dans « Écrire au gérant » : la page de discussion l'a enregistré, l'application le suit aussitôt
 function tokenChanged() { const t = LS.get('mwToken'); if (t && t !== TOKEN) { TOKEN = t; ME = null; FEED = null; start(); return true; } return false; }
@@ -389,7 +391,9 @@ function buySheet(o, op) {
     <div class="ops">${ops.map(([k, n, c, t]) => `<button type="button" class="op ${k === op ? 'on' : ''}" data-op="${k}"><span class="opl" style="background:${c}">${t}</span>${n}</button>`).join('')}</div>
     <label for="sTel">${byLink(op) ? 'Ton numéro ' + NAME[op] : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
     <p class="err" id="sErr" hidden></p>
-    ${byLink(op) ? `<p class="small muted" style="margin:10px 0 0">${lk[op] || (op === 'wave' && !(pay.nums || {}).wave) ? `Ton application ${NAME[op]} s’ouvre avec le montant.` : `Tu envoies ${F(o.price)} par ${NAME[op]} au numéro du gérant (affiché à l’étape suivante).`} Ensuite, envoie ici la capture du paiement : le gérant vérifie et ton ${acct ? 'crédit' : 'code'} s’affiche ici.</p>
+    ${op === 'wave' && pay.wave_auto ? `<p class="small muted" style="margin:10px 0 0">Ton application Wave s’ouvre avec le montant. Paie, puis reviens ici : ton ${acct ? 'crédit' : 'code'} s’affiche tout seul.</p>
+      <button class="btn" id="sPay" style="background:${COL.wave[0]};color:${COL.wave[1]}">Payer ${F(o.price)} avec Wave</button>`
+      : byLink(op) ? `<p class="small muted" style="margin:10px 0 0">${lk[op] || (op === 'wave' && !(pay.nums || {}).wave) ? `Ton application ${NAME[op]} s’ouvre avec le montant.` : `Tu envoies ${F(o.price)} par ${NAME[op]} au numéro du gérant (affiché à l’étape suivante).`} Ensuite, envoie ici la capture du paiement : le gérant vérifie et ton ${acct ? 'crédit' : 'code'} s’affiche ici.</p>
       <button class="btn" id="sPay" style="background:${COL[op][0]};color:${COL[op][1]}">Payer ${F(o.price)} avec ${NAME[op]}</button>`
       : `<button class="btn" id="sPay">Payer ${F(o.price)}</button>`}`
     : o.available ? '<p class="note">Aucun moyen de paiement en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'
@@ -407,6 +411,11 @@ function buySheet(o, op) {
     try {
       if (byLink(op)) {
         const r = await api('/pay/wave', { method: 'POST', body: JSON.stringify(body) });
+        if (r.auto) {   // Wave automatique : Wave confirme le paiement, le code s'affiche sans le gérant
+          LS.set('mwWaveAuto', JSON.stringify({ ref: r.ref, t: Date.now() }));
+          paidSheet(r.ref); openOut(r.url);
+          return;
+        }
         const w = { ref: r.ref, label: o.label, amount: r.amount, url: r.url || null, num: r.num || null, op };
         LS.set('mwWave', JSON.stringify(w));
         waveSheet(w);
@@ -482,7 +491,7 @@ async function paidSheet(ref, n = 0) {
   let d = null;
   try { d = await api('/payment/' + encodeURIComponent(ref)); } catch (e) {}
   if (d && d.status === 'success') {
-    LS.set('mwLastPay', null); if (d.manual) LS.set('mwWave', null);
+    LS.set('mwLastPay', null); LS.set('mwWaveAuto', null); if (d.manual) LS.set('mwWave', null);
     if (d.account) {
       sheet(`<div class="ok-ic">✓</div><h3 class="center">Compte rechargé</h3><p class="center muted">${esc(d.label)} · ${F(d.amount)}<br>Crédit restant : <b>${dhm(d.account.remaining_s)}</b></p><button class="btn" id="sOk">Super !</button>`);
       $('sOk').onclick = closeSheet; refresh();
@@ -522,7 +531,7 @@ async function paidSheet(ref, n = 0) {
     paidSheet.t = setTimeout(() => { if (!$('sheet').hidden) paidSheet(ref, n + 1); }, 5000); return;
   }
   if (d && d.status === 'failed') {
-    LS.set('mwLastPay', null);
+    LS.set('mwLastPay', null); LS.set('mwWaveAuto', null);
     sheet(`<h3 class="center">Paiement non abouti</h3><p class="center muted">Aucun montant n’a été retiré. Tu peux réessayer.</p><button class="btn" id="sOk">Réessayer</button>`);
     $('sOk').onclick = () => { closeSheet(); go('buy'); }; return;
   }
