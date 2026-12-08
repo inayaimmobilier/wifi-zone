@@ -1425,47 +1425,109 @@
     let d;
     try { d = await api(`/support/${id}${q}`); } catch (e) { return oops(e); }
     const t = d.thread;
-    const bub = (m) => `<div style="max-width:84%;margin:6px 0;padding:9px 12px;border-radius:14px;${m.from_admin ? 'margin-left:auto;background:var(--brand-soft)' : 'background:var(--bg);border:1px solid var(--line)'}">
-      ${m.from_admin ? `<div class="note" style="font-weight:800">${esc(m.author || 'Gérant')}</div>` : ''}<div style="white-space:pre-wrap;word-wrap:break-word">${esc(m.body)}</div>
-      <div class="note" style="text-align:right;font-size:11px">${dt(m.created_at)}${m.from_admin ? ` <span style="color:${d.thread.seen ? '#34B7F1' : 'inherit'}" title="${d.thread.seen ? 'Lu par le client' : 'Envoyé'}">✓✓</span>` : ''}</div></div>`;
     const tel = String(t.phone || '').replace(/\D/g, '');
-    const thread = (x) => x.msgs.map(bub).join('').replace(/<\/div><\/div>$/, '</div></div>') + (x.typing ? '<div class="note" style="font-style:italic;margin:6px 2px">✍️ le client écrit…</div>' : '');
-    sheet(`<h2>${esc(t.name)}</h2><div class="sub">${t.phone ? (/^\d+$/.test(t.phone) ? `<a href="tel:+${tel}">+${esc(t.phone)}</a>` : esc(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''} · depuis ${dt(t.created_at)}</div>
-      <div id="mth" style="max-height:46vh;overflow:auto;margin:10px 0">${thread(d)}</div>
-      <div id="mplus" hidden style="border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:10px"></div>
-      <div style="display:flex;gap:8px;align-items:flex-end"><button class="btn ghost" id="mpb" title="Vendre un forfait, envoyer un code" style="width:48px;min-width:48px;padding:0;font-size:26px;flex:none">+</button>
-      <textarea class="in" id="mrep" rows="3" maxlength="1000" placeholder="Ta réponse…" style="resize:vertical;flex:1;margin:0"></textarea></div>
-      <div class="stack"><button class="btn" id="msend">Envoyer</button>
-        <button class="btn ghost" id="mclose">${t.closed ? 'Rouvrir la conversation' : 'Marquer comme terminée'}</button></div>`, (el, close) => {
-      const th = $('#mth', el); th.scrollTop = th.scrollHeight;
-      // temps réel : nouveaux messages, lecture (✓✓ bleus) et « le client écrit… » sans recharger
-      (async () => {
-        let st = d.st || '';
-        while (document.body.contains(el)) {
-          try {
-            const n = await api(`/support/${id}${q ? q + '&' : '?'}st=${encodeURIComponent(st)}`);
-            if (!document.body.contains(el)) return;
-            if (n.st !== st || n.typing !== d.typing) {
-              st = n.st; d = n; const bottom = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
-              th.innerHTML = thread(n); if (bottom) th.scrollTop = th.scrollHeight;
-            }
-          } catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
-        }
-      })();
-      let typAt = 0;
-      $('#mrep', el).addEventListener('input', (e) => {
-        if (!e.target.value.trim() || Date.now() - typAt < 3000) return;
-        typAt = Date.now(); api(`/support/${id}/typing`, { body: { zone: S.zone } }).catch(() => {});
+    const hm = (x) => new Date(x).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const dayOf = (x) => { const a = new Date(x), n = new Date(), y = new Date(Date.now() - 864e5);
+      return a.toDateString() === n.toDateString() ? 'Aujourd’hui' : a.toDateString() === y.toDateString() ? 'Hier'
+        : a.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); };
+    let pend = [];   // messages en cours d'envoi (affichés tout de suite, comme WhatsApp)
+    // une bulle : nom de l'auteur (1re d'une série), texte, code à copier, heure et ✓✓ (bleus quand le client a lu)
+    const bub = (m, first, seen) => {
+      const me = !!m.from_admin, body = m.code ? m.body.replace(/^🎟️\s*/, '') : m.body;
+      return `<div class="bb${me ? ' me' : ''}${first ? ' first' : ''}${m.pend ? ' pend' : ''}">${me && first ? `<div class="au">${esc(m.author || 'Gérant')}</div>` : ''}`
+        + `<span class="tx">${esc(body)}</span>${m.code ? `<div class="cd">🎟️ ${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : ''}`
+        + `<span class="mt">${m.pend ? '' : hm(m.created_at)}${me ? ` <span class="tk${seen ? ' seen' : ''}">${m.pend ? '🕓' : '✓✓'}</span>` : ''}</span></div>`;
+    };
+    const thread = (x) => {
+      let out = '', day = '', prev = null;
+      const all = x.msgs.concat(pend.map((p) => ({ ...p, from_admin: true, pend: true, created_at: new Date().toISOString() })));
+      all.forEach((m) => {
+        const dd = dayOf(m.created_at);
+        if (dd !== day) { day = dd; prev = null; out += `<div class="ch-day"><span>${dd}</span></div>`; }
+        const first = !prev || !!prev.from_admin !== !!m.from_admin || (m.from_admin && prev.author !== m.author) || new Date(m.created_at) - new Date(prev.created_at) > 10 * 60e3;
+        out += bub(m, first, x.thread.seen); prev = m;
       });
-      $('#msend', el).onclick = async () => {
-        const body = $('#mrep', el).value.trim(); if (!body) return toast('Écris ta réponse', true);
-        const b = $('#msend', el); b.disabled = true;
-        try { await api(`/support/${id}/reply`, { body: { body, zone: S.zone } }); $('#mrep', el).value = ''; toast('Envoyé ✓'); } catch (e) { oops(e); }
-        b.disabled = false;
-      };
-      $('#mclose', el).onclick = async () => {
-        try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); render(); } catch (e) { oops(e); }
-      };
+      if (!all.length) out += '<div class="ch-sys">Aucun message.</div>';
+      if (x.typing) out += '<div class="bb first"><span class="ch-typ"><i></i><i></i><i></i></span></div>';
+      return out;
+    };
+    const sub = () => d.typing ? '<span class="typ">écrit…</span>'
+      : `<span>${t.phone ? '+' + esc(t.phone) : 'pas de numéro'}${t.login ? ' · ' + esc(t.login) : ''}${t.closed ? ' · terminée' : ''}</span>`;
+    const layer = $('#sheet-layer');
+    layer.innerHTML = `<div class="chat" role="dialog" aria-modal="true">
+      <header class="ch-h"><button class="ch-ic" id="cb" aria-label="Retour"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
+        <div class="ch-t"><b>${esc(t.name)}</b><div id="csub">${sub()}</div></div>
+        ${tel ? `<a class="ch-ic" href="tel:+${tel}" aria-label="Appeler">📞</a>` : ''}<button class="ch-ic" id="cm" aria-label="Menu">⋮</button></header>
+      <div class="ch-menu" id="cmenu" hidden>
+        <button id="mclose">${t.closed ? '↺ Rouvrir la conversation' : '✓ Marquer comme terminée'}</button>
+        ${tel ? `<a href="https://wa.me/${tel}" target="_blank" rel="noopener">💬 Écrire sur WhatsApp</a><button id="ccopy">📋 Copier le numéro</button>` : ''}
+        <div style="padding:8px 18px;color:var(--muted);font-size:12.5px">Conversation ouverte ${dt(t.created_at)}</div></div>
+      <div class="ch-body" id="mth">${thread(d)}</div>
+      <button class="ch-down" id="cdown" hidden aria-label="Derniers messages">⌄</button>
+      <div id="mplus" class="ch-plus" hidden></div>
+      <form class="ch-bar" id="cform"><div class="ch-in"><button type="button" class="ch-ic" id="mpb" title="Vendre un forfait, envoyer un code">+</button>
+        <textarea id="mrep" rows="1" maxlength="1000" placeholder="Message" enterkeyhint="send"></textarea></div>
+        <button class="ch-send" id="msend" aria-label="Envoyer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button></form>
+    </div>`;
+    const el = $('.chat', layer), th = $('#mth', el), rep = $('#mrep', el), down = $('#cdown', el);
+    const close = () => { layer.innerHTML = ''; };
+    const alive = () => document.body.contains(el);
+    // l'écran suit le clavier (comme WhatsApp) : en-tête et derniers messages restent visibles
+    const vv = window.visualViewport;
+    const fit = () => { if (!alive()) return vv && vv.removeEventListener('resize', fit);
+      if (vv) { el.style.height = vv.height + 'px'; el.style.top = vv.offsetTop + 'px'; } if (atBottom) th.scrollTop = th.scrollHeight; };
+    let atBottom = true, unseen = 0;
+    if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+    fit(); th.scrollTop = th.scrollHeight;
+    th.addEventListener('scroll', () => { atBottom = th.scrollHeight - th.scrollTop - th.clientHeight < 60; if (atBottom) unseen = 0; down.hidden = atBottom; down.innerHTML = '⌄' + (unseen ? `<b>${unseen}</b>` : ''); });
+    down.onclick = () => th.scrollTo({ top: th.scrollHeight, behavior: 'smooth' });
+    const paint = () => { const n0 = th.querySelectorAll('.bb:not(.me)').length; th.innerHTML = thread(d); $('#csub', el).innerHTML = sub();
+      const n1 = th.querySelectorAll('.bb:not(.me)').length;
+      if (atBottom) th.scrollTop = th.scrollHeight; else if (n1 > n0) { unseen += n1 - n0; down.hidden = false; down.innerHTML = `⌄<b>${unseen}</b>`; } };
+    $('#cb', el).onclick = close;
+    const menu = $('#cmenu', el);
+    $('#cm', el).onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+    el.addEventListener('click', (e) => { if (!menu.hidden && !e.target.closest('#cmenu')) menu.hidden = true;
+      const c = e.target.closest('[data-cp]'); if (c) copy(c.dataset.cp); });
+    if ($('#ccopy', el)) $('#ccopy', el).onclick = () => { copy('+' + tel); menu.hidden = true; };
+    // temps réel : nouveaux messages, lecture (✓✓ bleus) et « écrit… » sans recharger
+    (async () => {
+      let st = d.st || '';
+      while (alive()) {
+        try {
+          const n = await api(`/support/${id}${q ? q + '&' : '?'}st=${encodeURIComponent(st)}`);
+          if (!alive()) return;
+          if (n.st !== st || n.typing !== d.typing || n.thread.seen !== d.thread.seen) { st = n.st; d = n; paint(); }
+        } catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
+      }
+    })();
+    // zone de saisie : grandit avec le texte, bouton d'envoi rond, Entrée envoie sur ordinateur
+    const grow = () => { rep.style.height = 'auto'; rep.style.height = Math.min(rep.scrollHeight, 132) + 'px'; };
+    let typAt = 0;
+    rep.addEventListener('input', () => {
+      grow();
+      if (!rep.value.trim() || Date.now() - typAt < 3000) return;
+      typAt = Date.now(); api(`/support/${id}/typing`, { body: { zone: S.zone } }).catch(() => {});
+    });
+    const touch = matchMedia('(pointer: coarse)').matches;
+    rep.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !touch) { e.preventDefault(); send(); } });
+    async function send() {
+      const body = rep.value.trim(); if (!body) { rep.focus(); return; }
+      const p = { body, author: S.me?.name || (adm ? 'Gérant' : ''), k: Date.now() };
+      pend.push(p); rep.value = ''; grow(); rep.focus(); atBottom = true; paint();
+      try {
+        await api(`/support/${id}/reply`, { body: { body, zone: S.zone } });
+        pend = pend.filter((x) => x !== p);
+        const n = await api(`/support/${id}${q}`).catch(() => null); if (n && alive()) d = n;
+      } catch (e) { pend = pend.filter((x) => x !== p); if (!rep.value) rep.value = body; grow(); oops(e); }
+      if (alive()) paint();
+    }
+    $('#cform', el).onsubmit = (e) => { e.preventDefault(); send(); };
+    $('#msend', el).addEventListener('mousedown', (e) => e.preventDefault());   // le clavier reste ouvert
+    $('#mclose', el).onclick = async () => {
+      try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); toast(t.closed ? 'Conversation rouverte' : 'Conversation terminée ✓'); render(); } catch (e) { oops(e); }
+    };
+    {
       // ---- bouton « + » (comme WhatsApp) : vendre un forfait au client (vente enregistrée, code envoyé dans sa conversation)
       const box = $('#mplus', el);
       const tile = (k, ic, l) => `<button class="btn ghost" data-pm="${k}" style="flex-direction:column;height:auto;padding:12px 6px;gap:4px;font-size:13px"><span style="font-size:24px">${ic}</span>${l}</button>`;
@@ -1502,10 +1564,10 @@
           try { await api('/support/send-code', { body: { zone: S.zone, thread: id, code } }); box.hidden = true; toast('Code envoyé ✓'); } catch (e) { oops(e); }
         };
       };
-      $('#mpb', el).onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { menu(); box.scrollIntoView({ block: 'nearest' }); } };
+      $('#mpb', el).onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { menu(); if (atBottom) th.scrollTop = th.scrollHeight; } };
       box.addEventListener('click', (e) => { const b = e.target.closest('[data-pm]'); if (!b) return;
         const k = b.dataset.pm; if (k === 'x') box.hidden = true; else if (k === 'menu') menu(); else if (k === 'sell') sellView().catch(oops); else if (k === 'code') codeView(); });
-    });
+    }
   }
 
   VIEWS.rmoves = async (v) => {
