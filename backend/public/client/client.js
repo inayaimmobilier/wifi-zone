@@ -224,7 +224,7 @@ async function refresh(full) {
     const [m, f] = await Promise.all([api('/client/me'), full || !FEED ? api('/client/feed') : Promise.resolve(FEED)]);
     ME = m.me; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
     if (ME.kind === 'code') rememberCode(ME.code);
-    theme(ZONE); render(); loadCodes();
+    theme(ZONE); render(); if (codesOpen) loadCodes();
   } catch (e) { if (TOKEN) toast(e.message); }
   $('tRefresh').classList.remove('spin');
 }
@@ -613,12 +613,21 @@ function rememberCode(c) {
   LS.set('mwCodes', JSON.stringify([c, ...l.filter((x) => x !== c)].slice(0, 30)));
 }
 const CODE_ST = { merged: ['ajouté', '#18876C'], acct: ['ajouté au compte', '#18876C'], done: ['terminé', '#8696A0'], off: ['suspendu', '#C0392B'], used: ['utilisé', '#0A7FA0'], new: ['jamais utilisé', '#B7791F'] };
+// « Mes codes » replié : la liste ne se charge et ne s'affiche que quand le client touche le titre
+let codesOpen = false;
+$('mCodesBtn').onclick = () => {
+  codesOpen = !codesOpen;
+  $('mCodesList').hidden = !codesOpen; $('mCodesBtn').setAttribute('aria-expanded', String(codesOpen));
+  $('mCodesChev').style.transform = codesOpen ? 'rotate(180deg)' : '';
+  if (codesOpen) { if (!$('mCodesList').innerHTML) $('mCodesList').innerHTML = '<p class="small muted">Chargement…</p>'; loadCodes(); }
+};
 async function loadCodes() {
   let l = []; try { l = JSON.parse(LS.get('mwCodes') || '[]'); } catch (e) {}
   try {
     const r = await api('/client/codes?c=' + encodeURIComponent((Array.isArray(l) ? l : []).join(',')));
-    const box = $('mCodes'); if (!box) return;
-    box.innerHTML = '<h3>Mes codes</h3>' + (r.codes.length ? r.codes.map((c) => {
+    const box = $('mCodesList'); if (!box || !codesOpen) return;
+    $('mCodesN').textContent = r.codes.length ? '(' + r.codes.length + ')' : '';
+    box.innerHTML = (r.codes.length ? r.codes.map((c) => {
       const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
       // état, données utilisées avec ce code, dates (achat, 1re et dernière utilisation)
       const lines = [esc(c.label) + (c.into ? ' · temps ajouté au code ' + esc(c.into) : '')];
@@ -628,7 +637,7 @@ async function loadCodes() {
       return `<div class="pay"><div><b class="code">${esc(c.code)}</b><small>${lines.join('<br>')}</small></div>
         <b style="color:${col};font-size:13px;text-align:right">${esc(t)}</b></div>`;
     }).join('') : '<p class="small muted">Aucun code pour le moment.</p>');
-  } catch (e) {}
+  } catch (e) { if (codesOpen && /Chargement/.test($('mCodesList').innerHTML)) $('mCodesList').innerHTML = '<p class="small muted">Liste indisponible : touche à nouveau « Mes codes » pour réessayer.</p>'; }
 }
 $('mOut').onclick = () => { if (confirm('Se déconnecter de Mon Wi-Fi ?')) logout(); };
 
