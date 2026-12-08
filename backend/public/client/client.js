@@ -211,7 +211,8 @@ async function refresh(full) {
   try {
     const [m, f] = await Promise.all([api('/client/me'), full || !FEED ? api('/client/feed') : Promise.resolve(FEED)]);
     ME = m.me; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
-    theme(ZONE); render();
+    if (ME.kind === 'code') rememberCode(ME.code);
+    theme(ZONE); render(); loadCodes();
   } catch (e) { if (TOKEN) toast(e.message); }
   $('tRefresh').classList.remove('spin');
 }
@@ -276,7 +277,8 @@ function render() {
   // ---- recharges
   $('hPays').hidden = !(acct && m.payments.length);
   if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${p.method === 'CODE' ? '🎟️ code' : F(p.amount)}</b></div>`).join('');
-  $('hRedeem').hidden = $('bRedeem').hidden = !acct;
+  $('hRedeem').hidden = $('bRedeem').hidden = false;
+  $('hRedeem').textContent = $('bRedeem').textContent = acct ? '🎟️ J’ai un code : l’ajouter à mon compte' : canStack() ? '🎟️ J’ai un nouveau code : ajouter son temps au mien' : '🎟️ J’ai un nouveau code';
   renderFeed(); renderBuy(); renderMe();
 }
 
@@ -306,13 +308,24 @@ document.addEventListener('play', (e) => { document.querySelectorAll('video').fo
 // ---------- acheter / recharger
 const ICON = { smartphone: '📱', ordinateur: '💻', tv: '📺', famille: '👨‍👩‍👧' };
 // Ajouter un code (ticket) à son compte : le forfait du code s'ajoute au crédit du compte
+// code suivi encore valable : le temps d'un nouveau code s'y ajoute (sinon le nouveau code sert seul)
+const canStack = () => ME && ME.kind === 'code' && !ME.expired && !ME.disabled;
+async function stackCode(code) { return api('/client/stack', { method: 'POST', body: JSON.stringify({ code }) }); }
+async function useCode(code) {
+  const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code }) });
+  TOKEN = r.token; LS.set('mwToken', TOKEN); closeSheet(); await refresh(true); go('home');
+}
 function redeemSheet(err, val) {
-  sheet(`<h3>Ajouter un code à mon compte</h3>
-    <p class="small muted">Entre le code d’un ticket acheté chez le gérant, un revendeur ou en ligne : son forfait s’ajoute à ton compte <b>${esc(ME.login)}</b>. Le code ne pourra plus servir seul ensuite.</p>
+  const acct = ME.kind === 'acct', st = canStack();
+  sheet(`<h3>${acct ? 'Ajouter un code à mon compte' : st ? 'Ajouter un code à mon code' : 'Utiliser un nouveau code'}</h3>
+    <p class="small muted">${acct ? `Entre le code d’un ticket acheté chez le gérant, un revendeur ou en ligne : son forfait s’ajoute à ton compte <b>${esc(ME.login)}</b>. Le code ne pourra plus servir seul ensuite.`
+      : st ? `Le temps du nouveau code s’ajoute à ce qui reste sur ton code <b>${esc(ME.code)}</b> (ex. 30 min restantes + 1 h = 1 h 30). Tu continues avec ton code actuel ; le nouveau ne servira plus seul.`
+      : 'Ton code actuel est terminé : entre ton nouveau code, l’application le suivra.'}</p>
     <label for="rCode">Code du ticket</label>
     <input id="rCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="Ex. K7M2QX9A" value="${esc(val || '')}" style="text-transform:uppercase;letter-spacing:2px;font-weight:700">
     <p class="err" id="rErr" ${err ? '' : 'hidden'}>${esc(err || '')}</p>
-    <button class="btn" id="rGo">Ajouter à mon compte</button>
+    <button class="btn" id="rGo">${acct ? 'Ajouter à mon compte' : st ? 'Ajouter le temps à mon code' : 'Utiliser ce code'}</button>
+    ${!acct && st ? '<button class="btn alt" type="button" id="rSolo" style="background:none">Utiliser le nouveau code seul</button>' : ''}
     <button class="btn alt" type="button" id="rX" style="background:none">Annuler</button>`);
   $('rX').onclick = closeSheet;
   const go = async () => {
@@ -320,12 +333,19 @@ function redeemSheet(err, val) {
     if (code.replace(/[^A-Za-z0-9]/g, '').length < 4) { $('rErr').textContent = 'Entre le code du ticket.'; $('rErr').hidden = false; return; }
     $('rGo').disabled = true; $('rGo').textContent = 'Ajout…';
     try {
+      if (!acct && !st) return await useCode(code);
+      if (!acct) {
+        const r = await stackCode(code);
+        sheet(`<div class="ok-ic">✓</div><h3 class="center">Temps ajouté</h3><p class="center muted">${esc(r.label)} ajouté à ton code <b>${esc(r.code)}</b>${r.added_s ? ' (+' + dhm(r.added_s) + ')' : ''}.<br>Le routeur l’applique dans 1 à 2 minutes ; ta connexion se relance toute seule.</p><button class="btn" id="rOk">Super !</button>`);
+        $('rOk').onclick = closeSheet; refresh(); return;
+      }
       const r = await api('/client/redeem', { method: 'POST', body: JSON.stringify({ code }) });
       sheet(`<div class="ok-ic">✓</div><h3 class="center">Forfait ajouté</h3><p class="center muted">${esc(r.label)} ajouté à ton compte.<br>Crédit restant : <b>${dhm(r.remaining_s)}</b></p><button class="btn" id="rOk">Super !</button>`);
       $('rOk').onclick = closeSheet; refresh();
     } catch (e) { redeemSheet(e.message || 'Ajout impossible, réessaie.', code); }
   };
   $('rGo').onclick = go;
+  if ($('rSolo')) $('rSolo').onclick = async () => { const code = $('rCode').value.trim(); if (code.length < 4) return; try { await useCode(code); } catch (e) { redeemSheet(e.message, code); } };
   $('rCode').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   setTimeout(() => $('rCode')?.focus(), 50);
 }
@@ -364,7 +384,7 @@ function buySheet(o, op) {
   const COL = { wave: ['#1DC8F1', '#062a33'], orange: ['#FF7900', '#fff'], mtn: ['#FFCB05', '#222'], moov: ['#0066B3', '#fff'] };
   if (!op) op = ops.find(([k]) => k === LS.get('mwOp')) ? LS.get('mwOp') : (ops[0] || [])[0];
   sheet(`<h3>${esc(o.label)} · ${F(o.price)}</h3>
-    <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : ' · nouveau code'}</p>
+    <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : canStack() ? ' · s’ajoute au temps de ton code ' + esc(ME.code) : ' · nouveau code'}</p>
     ${o.available && ops.length ? `<label>Choisis ton moyen de paiement</label>
     <div class="ops">${ops.map(([k, n, c, t]) => `<button type="button" class="op ${k === op ? 'on' : ''}" data-op="${k}"><span class="opl" style="background:${c}">${t}</span>${n}</button>`).join('')}</div>
     <label for="sTel">${byLink(op) ? 'Ton numéro ' + NAME[op] : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
@@ -466,7 +486,19 @@ async function paidSheet(ref, n = 0) {
     if (d.account) {
       sheet(`<div class="ok-ic">✓</div><h3 class="center">Compte rechargé</h3><p class="center muted">${esc(d.label)} · ${F(d.amount)}<br>Crédit restant : <b>${dhm(d.account.remaining_s)}</b></p><button class="btn" id="sOk">Super !</button>`);
       $('sOk').onclick = closeSheet; refresh();
+    } else if (d.code && canStack() && d.code !== ME.code && !paidSheet.done?.[ref]) {
+      // code suivi encore valable : le temps acheté s'ajoute à ce qui reste dessus (forfaits cumulés)
+      (paidSheet.done = paidSheet.done || {})[ref] = 1;
+      try {
+        const r = await stackCode(d.code);
+        sheet(`<div class="ok-ic">✓</div><h3 class="center">Temps ajouté à ton code</h3><p class="center muted">${esc(d.label)} · ${F(d.amount)}<br><b>+${dhm(r.added_s || 0)}</b> sur ton code <b>${esc(r.code)}</b>.</p>
+          <p class="center small muted">Le routeur l’applique dans 1 à 2 minutes ; ta connexion se relance toute seule. Le code acheté (${esc(d.code)}) est rangé dans « Mes codes ».</p>
+          <button class="btn" id="sOk">Super !</button>`);
+        rememberCode(d.code); $('sOk').onclick = closeSheet; refresh();
+        return;
+      } catch (e) { toast(e.message); return paidSheet(ref, n); }
     } else if (d.code) {
+      rememberCode(d.code);
       sheet(`<div class="ok-ic">✓</div><h3 class="center">Voici ton code</h3><p class="center small muted">${esc(d.label)} · ${F(d.amount)}</p>
         <div class="bigcode code">${esc(d.code)}</div>
         <a class="btn" href="http://login.wifi/login?username=${encodeURIComponent(d.code)}&password=${encodeURIComponent(d.code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>
@@ -512,6 +544,26 @@ function renderMe() {
   if (acct) { if (m.name) sp.set('name', m.name); if (m.phone) sp.set('phone', String(m.phone).replace(/^225(?=\d{10}$)/, '')); sp.set('login', m.login); }
   else sp.set('login', m.code);
   $('mSup').href = '/ecrire.html?' + sp;
+}
+// ---------- Mes codes : tous les codes suivis par l'application, achetés avec mon numéro, ajoutés à mon code ou à mon compte
+function rememberCode(c) {
+  let l = []; try { l = JSON.parse(LS.get('mwCodes') || '[]'); } catch (e) {}
+  if (!Array.isArray(l)) l = [];
+  if (l[0] === c) return;
+  LS.set('mwCodes', JSON.stringify([c, ...l.filter((x) => x !== c)].slice(0, 30)));
+}
+const CODE_ST = { merged: ['ajouté', '#18876C'], acct: ['ajouté au compte', '#18876C'], done: ['terminé', '#8696A0'], off: ['suspendu', '#C0392B'], used: ['utilisé', '#0A7FA0'], new: ['jamais utilisé', '#B7791F'] };
+async function loadCodes() {
+  let l = []; try { l = JSON.parse(LS.get('mwCodes') || '[]'); } catch (e) {}
+  try {
+    const r = await api('/client/codes?c=' + encodeURIComponent((Array.isArray(l) ? l : []).join(',')));
+    const box = $('mCodes'); if (!box) return;
+    box.innerHTML = '<h3>Mes codes</h3>' + (r.codes.length ? r.codes.map((c) => {
+      const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
+      return `<div class="pay"><div><b class="code">${esc(c.code)}</b><small>${esc(c.label)}${c.into ? ' · temps ajouté au code ' + esc(c.into) : ''}${c.date ? ' · ' + esc(dt(c.date)) : ''}</small></div>
+        <b style="color:${col};font-size:13px;text-align:right">${esc(t)}</b></div>`;
+    }).join('') : '<p class="small muted">Aucun code pour le moment.</p>');
+  } catch (e) {}
 }
 $('mOut').onclick = () => { if (confirm('Se déconnecter de Mon Wi-Fi ?')) logout(); };
 

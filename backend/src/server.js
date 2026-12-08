@@ -323,6 +323,11 @@ const migrated = (async () => {
     // Code ajouté à un compte client (Mon Wi-Fi) : son forfait est passé sur le compte, le code ne sert plus
     'alter table tickets add column if not exists redeemed_acct integer',
     'alter table tickets add column if not exists redeemed_at timestamptz',
+    // forfaits cumulés sur un même code : temps et données totaux (sinon ceux du forfait), code ajouté à un autre
+    'alter table tickets add column if not exists limit_s integer',
+    'alter table tickets add column if not exists limit_mb integer',
+    'alter table tickets add column if not exists merged_into bigint',
+    'alter table tickets add column if not exists merged_at timestamptz',
     // Prolongation automatique (comptes clients) : si à la fin du délai le client a utilisé MOINS de ext_min_mb Mo,
     // son délai est prolongé de ext_h heures (une fois par recharge). ext_s = secondes ajoutées (auto + gérant).
     'alter table pricings add column if not exists ext_min_mb integer',
@@ -399,6 +404,9 @@ const ON_LOGOUT = ':local m $"mac-address"; :log info ("hotspot fin de session "
 // Décrocher un appareil du Wi-Fi du routeur principal (même effet que la fin de session) pour réafficher le portail
 const unhook = (mac) => regRemove(`"${mac}"`);
 const ON_LOGOUT_RSC = rscStr(ON_LOGOUT);
+// temps et données d'un code sur le routeur : ceux du forfait, ou le total quand des forfaits ont été cumulés
+const tUp = (t) => (t.limit_s > 0 ? t.limit_s + 's' : t.uptime);
+const tMb = (t) => (t.limit_mb != null ? t.limit_mb : t.data_mb);
 const durSec = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); return m ? Number(m[1]) * { h: 3600, d: 86400, w: 604800 }[m[2]] : 0; };
 
 const app = express();
@@ -970,12 +978,12 @@ app.get('/api/router/sync', async (req, res) => {
         from pricings p
        where t.pricing_id=p.id and t.zone_id=$1 and t.status = any($2)
          and t.id in (select id from tickets where zone_id=$1 and status = any($2) order by id limit 300)
-      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb, (p.promo and p.shared_users > 1) as shared, t.bind_mac`, [z.id, statuses, batch]);
+      returning t.code, p.profile, p.uptime, p.id as pid, t.disabled, p.data_mb, (p.promo and p.shared_users > 1) as shared, t.bind_mac, t.limit_s, t.limit_mb`, [z.id, statuses, batch]);
     // Codes suspendus / réactivés depuis le tableau de bord, pas encore appliqués par le routeur
     const { rows: flags } = await client.query(`
       update tickets t set flag_batch=$2 from pricings p
        where p.id=t.pricing_id and t.id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
-      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb, t.edit_pending, t.old_code`, [z.id, batch]);
+      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb, t.edit_pending, t.old_code, t.limit_s, t.limit_mb`, [z.id, batch]);
     // Ménage : codes expirés depuis plus de 24 h retirés du routeur (il reste rapide), gardés dans l'historique
     const { rows: purge } = await client.query(`
       update tickets set purge_batch=$2
@@ -1048,19 +1056,21 @@ app.get('/api/router/sync', async (req, res) => {
     }
     for (const t of list) {
       lines.push(`:if ([:len [/ip hotspot user find name="${t.code}"]]=0) do={/ip hotspot user add server=all ` +
-        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.shared ? '0s' : t.uptime}${t.data_mb > 0 && !t.shared ? ` limit-bytes-total=${t.data_mb * 1048576}` : ''} comment="auto:${t.pid}"${MAC_RE.test(t.bind_mac || '') ? ` mac-address=${t.bind_mac}` : ''}${t.disabled ? ' disabled=yes' : ''}}`);
+        `name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=${t.shared ? '0s' : tUp(t)}${tMb(t) > 0 && !t.shared ? ` limit-bytes-total=${tMb(t) * 1048576}` : ''} comment="auto:${t.pid}"${MAC_RE.test(t.bind_mac || '') ? ` mac-address=${t.bind_mac}` : ''}${t.disabled ? ' disabled=yes' : ''}}`);
     }
     // Suspendre : bloque le code, coupe la connexion en cours et oublie l'appareil reconnu
     for (const f of flags) {
       // code modifié dans le tableau de bord : renommé (ancien code coupé et oublié), forfait réappliqué
       if (f.old_code && f.old_code !== f.code) lines.push(`:do { :if ([:len [/ip hotspot user find name="${f.old_code}"]]>0) do={ /ip hotspot user set [find name="${f.old_code}"] name="${f.code}" password="${f.code}" }; ` +
         `:foreach a in=[/ip hotspot active find user="${f.old_code}"] do={ /ip hotspot active remove $a }; /ip hotspot cookie remove [find user="${f.old_code}"]; :log info "sync-tickets : code ${f.old_code} renomme ${f.code}" } on-error={}`);
-      if (f.edit_pending) lines.push(`:do { /ip hotspot user set [find name="${f.code}"] profile="${f.profile}" limit-uptime=${f.uptime} limit-bytes-total=${f.data_mb > 0 ? f.data_mb * 1048576 : 0} comment="auto:${f.pid}" } on-error={}`);
+      // forfaits cumulés : nouvelle limite, puis la connexion en cours est relancée (l'appareil se reconnecte tout seul) pour profiter du temps ajouté
+      if (f.edit_pending) lines.push(`:do { /ip hotspot user set [find name="${f.code}"] profile="${f.profile}" limit-uptime=${tUp(f)} limit-bytes-total=${tMb(f) > 0 ? tMb(f) * 1048576 : 0} comment="auto:${f.pid}"` +
+        (f.limit_s > 0 ? `; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ /ip hotspot active remove $a }` : '') + ' } on-error={}');
       lines.push(f.disabled || f.expired
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : f.reset_pending
           // remis à neuf ; recréé s'il avait été retiré du routeur par le ménage
-          ? `:do { :if ([:len [/ip hotspot user find name="${f.code}"]]=0) do={ /ip hotspot user add server=all name="${f.code}" password="${f.code}" profile="${f.profile}" limit-uptime=${f.uptime}${f.data_mb > 0 ? ` limit-bytes-total=${f.data_mb * 1048576}` : ''} comment="auto:${f.pid}" } ` +
+          ? `:do { :if ([:len [/ip hotspot user find name="${f.code}"]]=0) do={ /ip hotspot user add server=all name="${f.code}" password="${f.code}" profile="${f.profile}" limit-uptime=${tUp(f)}${tMb(f) > 0 ? ` limit-bytes-total=${tMb(f) * 1048576}` : ''} comment="auto:${f.pid}" } ` +
             `else={ /ip hotspot user reset-counters [find name="${f.code}"]; /ip hotspot user set [find name="${f.code}"] disabled=no }; :log info "sync-tickets : code ${f.code} remis a neuf" } on-error={}`
           : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
@@ -2206,12 +2216,12 @@ app.get('/api/client/me', async (req, res) => {
       login = a.login;
     } else {
       const { rows: [t] } = await db.query(`
-        select t.code, t.status, t.disabled, t.expired, t.first_used_at, t.removed_at, coalesce(t.validity_s, p.validity_s) as validity_s,
+        select t.code, t.status, t.disabled, t.expired, t.first_used_at, t.removed_at, coalesce(t.validity_s, p.validity_s) as validity_s, t.limit_s, t.limit_mb,
                case when t.first_used_at is not null then ${T_EXPIRES} end as expires_at, p.label as plan, p.uptime, p.data_mb, p.rate_down_k,
                (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b
           from tickets t join pricings p on p.id=t.pricing_id where t.id=$1`, [s.ref_id]);
       if (!t) return res.status(401).json({ error: 'Code supprimé : contacte le service client' });
-      me = { kind: 'code', ...t, uptime_s: durSec(t.uptime) };
+      me = { kind: 'code', ...t, uptime_s: t.limit_s > 0 ? t.limit_s : durSec(t.uptime), data_mb: tMb(t), limit_s: undefined, limit_mb: undefined };
       login = t.code;
     }
     const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
@@ -2253,6 +2263,81 @@ app.post('/api/client/redeem', redeemLimit, async (req, res) => {
     res.json({ ok: true, label: p.label, remaining_s: a.remaining_s });
   } catch (e) { await c.query('rollback').catch(() => {}); console.error('redeem', e.message); res.status(400).json({ error: 'Ajout impossible, réessaie.' }); }
   finally { c.release(); }
+});
+// Cumuler les forfaits sur un même code : le temps (et les données) d'un nouveau code jamais utilisé s'ajoutent
+// à ce qui reste sur le code suivi par l'application. Le nouveau code est désactivé (il ne peut plus servir seul).
+// Ex. 1 h acheté, 30 min utilisées, nouveau code de 1 h ajouté : il reste 1 h 30.
+app.post('/api/client/stack', redeemLimit, async (req, res) => {
+  const s = await clientAuth(req, res); if (!s) return;
+  if (s.kind !== 'code') return res.status(400).json({ error: 'Avec un compte, utilise « Ajouter un code à mon compte ».' });
+  const code = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 4 || code.length > 20) return res.status(400).json({ error: 'Entre le nouveau code.' });
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [cur] } = await c.query(`select t.id, t.code, t.disabled, t.expired, t.retire, t.promo_id, t.removed_at, t.merged_into, t.limit_s, t.limit_mb,
+        extract(epoch from now() - t.first_used_at)::int as elapsed, coalesce(t.validity_s, p.validity_s) as validity_s, p.uptime, p.data_mb, p.shared_users, p.promo
+        from tickets t join pricings p on p.id=t.pricing_id where t.id=$1 for update of t`, [s.ref_id]);
+    if (!cur || cur.disabled || cur.expired || cur.retire || cur.removed_at || cur.promo_id || cur.merged_into || cur.promo) {
+      await c.query('rollback');
+      return res.status(400).json({ error: 'Ton code actuel ne peut plus recevoir de temps (expiré ou suspendu) : utilise le nouveau code seul.' });
+    }
+    if (cur.code === code) { await c.query('rollback'); return res.status(400).json({ error: 'C’est déjà ton code actuel.' }); }
+    const { rows: [n] } = await c.query(`update tickets t set disabled=true, flag_pending=true, flag_batch=null, merged_into=$3, merged_at=now(),
+          status='sold', sold_at=coalesce(t.sold_at, now()), note=coalesce(t.note, 'Ajouté au code ' || $4::text)
+        from pricings p
+        where p.id=t.pricing_id and t.zone_id=$1 and t.code=$2 and t.merged_into is null and t.redeemed_acct is null and t.first_used_at is null
+          and not t.disabled and not t.expired and not t.retire and t.promo_id is null and (t.status='sold' or t.channel='paper')
+        returning t.id, p.label, p.uptime, p.data_mb, p.validity_s`, [s.zone_id, code, cur.id, cur.code]);
+    if (!n) {
+      const { rows: [x] } = await c.query('select merged_into, redeemed_acct, first_used_at, expired from tickets where zone_id=$1 and code=$2', [s.zone_id, code]);
+      await c.query('rollback');
+      return res.status(400).json({ error: !x ? 'Code inconnu : vérifie les lettres et les chiffres.'
+        : x.merged_into || x.redeemed_acct ? 'Ce code a déjà été ajouté.'
+        : x.first_used_at ? 'Ce code a déjà servi pour se connecter : il ne peut plus être ajouté.'
+        : x.expired ? 'Ce code a expiré.' : 'Ce code n’est pas valable.' });
+    }
+    const baseS = cur.limit_s > 0 ? cur.limit_s : durSec(cur.uptime), addS = durSec(n.uptime);
+    const baseMb = cur.limit_mb != null ? cur.limit_mb : cur.data_mb;
+    const limitS = baseS > 0 && addS > 0 ? baseS + addS : cur.limit_s;
+    const limitMb = baseMb > 0 && n.data_mb > 0 ? baseMb + n.data_mb : 0;
+    // validité : les délais s'additionnent aussi (1 h valable 1 h + 1 h valable 1 h = 2 h valables 2 h), sinon le temps ajouté serait perdu
+    const validity = cur.validity_s && n.validity_s ? cur.validity_s + n.validity_s : cur.validity_s;
+    await c.query(`update tickets set limit_s=$2, limit_mb=$3, validity_s=$4, edit_pending=true, flag_pending=true, flag_batch=null where id=$1`,
+      [cur.id, limitS || null, limitMb, validity || null]);
+    await c.query('commit');
+    res.json({ ok: true, code: cur.code, label: n.label, added_s: addS, total_s: limitS || null });
+  } catch (e) { await c.query('rollback').catch(() => {}); console.error('stack', e.message); res.status(400).json({ error: 'Ajout impossible, réessaie.' }); }
+  finally { c.release(); }
+});
+// Mes codes : codes achetés avec mon numéro, ajoutés à mon compte ou à mon code, et ceux déjà suivis par l'application
+app.get('/api/client/codes', rateLimit({ windowMs: 60_000, max: 30 }), async (req, res) => {
+  const s = await clientAuth(req, res); if (!s) return;
+  try {
+    const extra = String(req.query.c || '').toUpperCase().split(',').map((x) => x.replace(/[^A-Z0-9]/g, '')).filter((x) => x.length >= 4 && x.length <= 20).slice(0, 30);
+    let ids = [], acct = null, cur = null, phone = null;
+    if (s.kind === 'acct') {
+      acct = s.ref_id;
+      ({ rows: [{ phone } = {}] } = await db.query('select phone from accounts where id=$1', [acct]));
+    } else {
+      cur = s.ref_id; ids = [cur];
+      ({ rows: [{ phone } = {}] } = await db.query('select phone from payments where ticket_id=$1 limit 1', [cur]));
+    }
+    const { rows } = await db.query(`
+      select t.id, t.code, p.label, t.first_used_at, t.sold_at, t.merged_at, t.redeemed_at, t.expired, t.disabled, t.removed_at,
+             (t.redeemed_acct is not null) as in_acct, m.code as merged_code
+        from tickets t join pricings p on p.id=t.pricing_id left join tickets m on m.id=t.merged_into
+       where t.zone_id=$1 and (t.id = any($2::bigint[]) or t.code = any($3::text[]) or t.redeemed_acct=$4 or t.merged_into=$5
+          or t.id in (select ticket_id from payments where zone_id=$1 and phone=$6 and status='success' and ticket_id is not null and account_id is null
+                        and completed_at > now() - interval '120 days'))
+       order by coalesce(t.merged_at, t.redeemed_at, t.first_used_at, t.sold_at, t.created_at) desc limit 50`,
+      [s.zone_id, ids, extra, acct, cur, phone || null]);
+    res.json({ codes: rows.map((t) => ({
+      code: t.code, label: t.label, current: t.id === cur, date: t.merged_at || t.redeemed_at || t.first_used_at || t.sold_at,
+      state: t.merged_code ? 'merged' : t.in_acct ? 'acct' : t.expired || t.removed_at ? 'done' : t.disabled ? 'off' : t.first_used_at ? 'used' : 'new',
+      into: t.merged_code || undefined,
+    })) });
+  } catch (e) { console.error('client/codes', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 // Promos, produits (publicités de la zone, images et vidéos) et forfaits à acheter
 const APP_AD_COLS = 'id, title, advertiser, image, text, link_kind, link, video_v, placement, seconds, auto_close, weight';

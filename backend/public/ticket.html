@@ -58,10 +58,20 @@ async function inApp(code) {
   try {
     const r = await fetch('/api/client/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
     const d = await r.json();
-    if (d.token) {   // un compte connecté reste connecté ; sinon l'application suit ce nouveau code
+    if (d.token) {   // un compte connecté reste connecté ; un code encore valable reçoit le temps acheté ; sinon l'application suit ce nouveau code
       const cur = localStorage.getItem('mwToken');
       const me = cur ? await fetch('/api/client/me', { headers: { Authorization: 'Bearer ' + cur } }).then((x) => (x.ok ? x.json() : null)).catch(() => null) : null;
-      if (!(me && me.me && me.me.kind === 'acct')) localStorage.setItem('mwToken', d.token);
+      const m = me && me.me;
+      let stacked = false;
+      if (m && m.kind === 'code' && !m.expired && !m.disabled && m.code !== code) {
+        const st = await fetch('/api/client/stack', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cur }, body: JSON.stringify({ code }) }).catch(() => null);
+        stacked = !!(st && st.ok);
+        if (stacked) {
+          const b = document.getElementById('mwBack');
+          if (b) b.insertAdjacentHTML('beforebegin', '<p style="font-weight:700;color:#18876C">✓ Ce temps a été ajouté à ton code ' + m.code.replace(/[^A-Z0-9]/g, '') + ' : continue avec lui, ta connexion se relance toute seule.</p>');
+        }
+      }
+      if (!stacked && !(m && m.kind === 'acct')) localStorage.setItem('mwToken', d.token);
     }
   } catch (e) {}
   const b = document.getElementById('mwBack');
