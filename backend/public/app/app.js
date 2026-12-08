@@ -567,6 +567,7 @@
       setTitle('Plus', zoneObj().name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
+          ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
           ${it('msgs', 'chat', 'Messages clients', 'Écrire au gérant : répondre aux clients')}
           ${it('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, vérifier, valider')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
@@ -595,6 +596,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="list">
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
+          ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
@@ -1375,6 +1377,43 @@
     })();
   };
   VIEWS.rmsg = VIEWS.msgs;
+  // ---------- Clients Mon Wi-Fi : chaque client a un compte (numéro, nom, prénoms) ; ses codes lui sont rattachés
+  let cliQ = '';
+  const vol = (b) => { b = Number(b) || 0; return b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' Go' : b >= 1048576 ? Math.round(b / 1048576) + ' Mo' : Math.round(b / 1024) + ' Ko'; };
+  VIEWS.clients = async (v) => {
+    const adm = S.role === 'admin', q = adm ? zq() + '&' : '';
+    setTitle('Clients Mon Wi-Fi', adm ? zoneObj().name : S.me?.zone);
+    const d = await api('/clients?' + q + 'q=' + encodeURIComponent(cliQ));
+    const nm = (c) => `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Sans nom';
+    v.innerHTML = `${back()}<p class="note">Les clients créent leur compte dans Mon Wi-Fi avec leur numéro. Touche un client pour l'appeler, lui écrire ou voir ses codes.</p>
+      <input class="in" id="cq" type="search" placeholder="Chercher un nom ou un numéro" value="${esc(cliQ)}" style="margin-bottom:10px">
+      <div class="note" style="margin:0 2px 8px">${d.list.length} client${d.list.length > 1 ? 's' : ''}</div>
+      <div class="list">${d.list.map((c, i) => `<div class="item" data-i="${i}"><div class="av">${esc(nm(c)[0].toUpperCase())}</div>
+        <div class="tx"><b>${esc(nm(c))} ${c.valid ? '<span class="badge b-br">code actif</span>' : ''}</b><span>+${esc(c.phone)} · ${c.codes} code${c.codes > 1 ? 's' : ''}${c.data_30 > 0 ? ' · ' + vol(c.data_30) + ' (30 j)' : ''}</span></div>
+        <div class="rt"><span class="note">${ago(c.last_seen_at || c.created_at)}</span></div></div>`).join('') || emptyBox('users', cliQ ? 'Aucun client trouvé.' : 'Aucun client pour l’instant : ils apparaissent quand ils créent leur compte dans Mon Wi-Fi.')}</div>`;
+    bindBack(v);
+    let t0 = 0; $('#cq', v).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { cliQ = e.target.value; VIEWS.clients(v).then(() => { const i = $('#cq', v); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 400); };
+    $('.list', v).onclick = async (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const c = d.list[+it.dataset.i], tel = String(c.phone).replace(/\D/g, '');
+      let codes = [];
+      try { codes = (await api('/clients/' + c.id + (adm ? '?' + zq() : ''))).codes; } catch (x) {}
+      const st = (k) => k.merged ? 'ajouté' : k.expired ? 'terminé' : k.disabled ? 'suspendu' : k.first_used_at ? 'en cours' : 'pas encore utilisé';
+      sheet(`<h2>${esc(nm(c))}</h2><div class="sub">+${esc(c.phone)} · compte créé ${dt(c.created_at)} · vu ${ago(c.last_seen_at)}</div>
+        <div class="grid2"><a class="btn" href="tel:+${tel}" style="text-decoration:none">${I('phone')} Appeler</a><a class="btn wa" href="https://wa.me/${tel}" target="_blank" rel="noopener" style="text-decoration:none">WhatsApp</a></div>
+        <div class="grid2" style="margin-top:8px"><a class="btn soft" href="sms:+${tel}" style="text-decoration:none">SMS</a><button class="btn soft" id="ccp">Copier le numéro</button></div>
+        <div class="sec-title" style="margin-top:14px">Ses codes</div>
+        <div class="list">${codes.map((k) => `<div class="item" style="cursor:default"><div class="tx"><b class="code">${esc(k.code)}</b><span>${esc(k.label)} · ${st(k)}${k.data_b > 0 ? ' · ' + vol(k.data_b) : ''} · ${dt(k.first_used_at || k.sold_at)}</span></div></div>`).join('') || '<p class="note">Aucun code dans cette zone.</p>'}</div>
+        ${adm ? '<div class="stack"><button class="btn ghost" id="cpin">🔒 Code de verrouillage oublié : en donner un nouveau</button></div>' : ''}`, (el) => {
+        $('#ccp', el).onclick = () => copy('+' + tel);
+        if ($('#cpin', el)) $('#cpin', el).onclick = async () => {
+          if (!await confirmSheet('Nouveau code de verrouillage ?', 'Un code à 4 chiffres est créé : donne-le au client au téléphone. Il pourra le changer dans Mon Wi-Fi. Vérifie bien que c’est lui.', 'Créer le code')) return;
+          try { const r = await api('/clients/' + c.id + '/pin', { body: { zone: S.zone } }); sheet(`<h2>Nouveau code de ${esc(nm(c))}</h2><div class="bigcode code">${esc(r.pin)}</div><div class="sub" style="text-align:center">Donne-le au client (+${esc(c.phone)}). Il le changera dans Mon Wi-Fi → Compte.</div>`); }
+          catch (x) { oops(x); }
+        };
+      });
+    };
+  };
   // ---------- Paiements Wave (lien Wave Business) : capture envoyée par le client, à vérifier puis valider
   VIEWS.wave = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';

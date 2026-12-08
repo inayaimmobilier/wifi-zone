@@ -2,6 +2,19 @@
 // Sans ce gestionnaire, Android fait « page précédente », qui recharge l'ancienne page depuis
 // internet : au moindre creux de réseau, l'écran « Pas de connexion » s'affiche et reste dans l'historique.
 // Ici : on ferme la fenêtre ouverte, on revient à l'accueil, puis on met l'application en arrière-plan.
+// compte Mon Wi-Fi : les appels au serveur depuis ces pages (achat, discussion, ticket) disent à quel compte rattacher les codes
+(function () {
+  try {
+    if (!localStorage.getItem('mwId') || !window.fetch) return;
+    var f = window.fetch;
+    window.fetch = function (u, o) {
+      if (typeof u === 'string' && u.indexOf('/api/') === 0) {
+        o = Object.assign({}, o || {}); var h = new Headers(o.headers || {}); h.set('X-Client', localStorage.getItem('mwId') || ''); o.headers = h;
+      }
+      return f.call(this, u, o);
+    };
+  } catch (e) {}
+})();
 (function () {
   var C = window.Capacitor, A = C && C.Plugins && C.Plugins.App;
   if (!A || !A.addListener || !(C.isNativePlatform && C.isNativePlatform())) return;

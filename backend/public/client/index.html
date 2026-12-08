@@ -11,6 +11,54 @@
 <link rel="stylesheet" href="client.css">
 </head>
 <body>
+<!-- ============ MON COMPTE (numéro + code de verrouillage) ============ -->
+<main id="idScr" class="screen" hidden>
+  <div class="lhead">
+    <div class="lmark"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1.3"/></svg></div>
+    <h1>Mon Wi-Fi</h1>
+    <p id="idSub">Ton compte garde tes codes, rien qu’à toi</p>
+  </div>
+  <div class="lcard">
+    <form id="idPhoneF">
+      <label for="idPhone">Ton numéro de téléphone</label>
+      <input id="idPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="07 00 00 00 00">
+      <p class="small muted" style="margin:8px 0 0">Il sert à retrouver tes codes et permet au gérant de te joindre.</p>
+      <p class="err" id="idErr1" hidden></p>
+      <button class="btn" id="idGo1" style="margin-top:14px">Continuer</button>
+    </form>
+    <div id="idPinS" hidden>
+      <p class="center" style="margin:0 0 4px;font-weight:800;font-size:18px" id="idHello">Bon retour !</p>
+      <p class="center small muted" style="margin:0 0 6px">Entre ton code de verrouillage (4 chiffres)</p>
+      <div id="idPad"></div>
+      <p class="err center" id="idErr2" hidden></p>
+      <button type="button" class="btn alt" id="idBack1" style="background:none;margin-top:8px">Changer de numéro</button>
+      <p class="small center muted" style="margin:6px 0 0">Code oublié ? Le gérant peut t’en donner un nouveau.</p>
+    </div>
+    <form id="idRegF" hidden>
+      <p style="margin:0 0 6px;font-weight:800;font-size:18px">Crée ton compte</p>
+      <p class="small muted" style="margin:0 0 4px" id="idRegTel"></p>
+      <label for="idLast">Nom</label><input id="idLast" autocomplete="family-name" autocapitalize="words" maxlength="40" placeholder="Ex : Koné">
+      <label for="idFirst">Prénoms</label><input id="idFirst" autocomplete="given-name" autocapitalize="words" maxlength="40" placeholder="Ex : Awa Mariam">
+      <label for="idPin1">Code de verrouillage (4 chiffres)</label><input id="idPin1" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••" class="pinin">
+      <label for="idPin2">Confirme ce code</label><input id="idPin2" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••" class="pinin">
+      <p class="small muted" style="margin:8px 0 0">Il protège tes codes : l’application le demande après quelques minutes sans l’utiliser.</p>
+      <p class="err" id="idErr3" hidden></p>
+      <button class="btn" id="idGo3" style="margin-top:14px">Créer mon compte</button>
+      <button type="button" class="btn alt" id="idBack2" style="background:none;margin-top:8px">Changer de numéro</button>
+    </form>
+  </div>
+</main>
+<!-- verrouillage après une pause -->
+<div id="lockScr" hidden>
+  <div class="lk-in">
+    <div class="lk-av" id="lkAv">🔒</div>
+    <p class="lk-name" id="lkName"></p>
+    <p class="lk-sub" id="lkSub">Entre ton code de verrouillage</p>
+    <div id="lkPad"></div>
+    <button type="button" class="lk-out" id="lkOut">Ce n’est pas moi · changer de compte</button>
+  </div>
+</div>
+
 <!-- ============ CONNEXION ============ -->
 <main id="login" class="screen" hidden>
   <div class="lhead">
@@ -104,6 +152,7 @@
   <!-- Compte -->
   <section class="tab" id="t-me" hidden>
     <h2 class="ttl">Mon compte</h2>
+    <div class="card" id="mWho"></div>
     <div class="card" id="mInfo"></div>
     <div class="card" id="mCodes"><button type="button" id="mCodesBtn" aria-expanded="false" style="all:unset;box-sizing:border-box;display:flex;width:100%;align-items:center;justify-content:space-between;cursor:pointer"><h3 style="margin:0">Mes codes <span id="mCodesN" class="muted" style="font-weight:600"></span></h3><span id="mCodesChev" style="font-size:20px;transition:transform .2s">▾</span></button><div id="mCodesList" hidden style="margin-top:10px"></div></div>
     <div class="card list">

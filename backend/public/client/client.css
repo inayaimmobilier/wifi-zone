@@ -170,3 +170,25 @@ input:focus{border-color:var(--brand)}
 .op[data-op=mtn] .opl{color:#1a1a1a}
 .steps{margin:14px 0 0;padding-left:22px;line-height:1.55}
 .steps li{margin:4px 0}
+
+/* ---- compte Mon Wi-Fi : clavier du code de verrouillage, écran verrouillé ---- */
+#idScr{min-height:100vh;min-height:100dvh;background:linear-gradient(165deg,var(--brand) 0%,var(--brand2) 55%,var(--bg) 55.1%);padding:calc(28px + env(safe-area-inset-top,0px)) 16px 30px}
+.pinin{letter-spacing:10px;font-size:22px;font-weight:800;text-align:center}
+.pad-dots{display:flex;justify-content:center;gap:16px;margin:16px 0 18px}
+.pad-dots i{width:16px;height:16px;border-radius:50%;border:2px solid currentColor;opacity:.55;transition:.15s}
+.pad-dots i.on{background:currentColor;opacity:1;transform:scale(1.1)}
+.pad-dots.bad{animation:shake .35s}
+@keyframes shake{20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
+.pad-keys{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:290px;margin:0 auto}
+.pad-keys button{height:62px;border:0;border-radius:50%;width:62px;margin:0 auto;font-size:26px;font-weight:700;background:rgba(127,127,127,.14);color:inherit;cursor:pointer;font-family:inherit}
+.pad-keys button:active{background:rgba(127,127,127,.32)}
+.pad-keys button.k0{grid-column:2}.pad-keys button.kx{background:none;font-size:22px}
+.pad-keys:has(button:disabled){opacity:.5}
+#lockScr{position:fixed;inset:0;z-index:200;background:linear-gradient(165deg,var(--brand),#062B22);color:#fff;display:flex;align-items:center;justify-content:center;padding:24px}
+.lk-in{width:100%;max-width:340px;text-align:center}
+.lk-av{width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.16);display:grid;place-items:center;margin:0 auto 12px;font-size:30px;font-weight:800}
+.lk-name{font-size:20px;font-weight:800;margin:0}.lk-sub{margin:4px 0 0;opacity:.8;min-height:22px}
+.lk-out{margin-top:22px;background:none;border:0;color:#fff;opacity:.75;font:inherit;font-size:14px;text-decoration:underline;cursor:pointer}
+.who{display:flex;gap:12px;align-items:center}.who .av{width:48px;height:48px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:800;font-size:20px;flex:none}
+.who b{display:block;font-size:17px}.who small{color:var(--muted)}
+.who-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.who-acts button{flex:1;min-width:130px;border:1px solid var(--line);background:none;color:var(--ink);border-radius:12px;padding:10px;font:inherit;font-size:14px;font-weight:700;cursor:pointer}

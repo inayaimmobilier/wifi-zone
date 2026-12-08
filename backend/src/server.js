@@ -336,6 +336,17 @@ const migrated = (async () => {
     'alter table accounts add column if not exists ext_s integer not null default 0',
     'alter table accounts add column if not exists ext_at timestamptz',
     'alter table accounts add column if not exists ext_mb integer',
+    // Mon Wi-Fi : compte du client (numéro de téléphone + code de verrouillage, nom et prénoms) ; ses codes lui sont rattachés
+    `create table if not exists clients (
+       id bigserial primary key, phone text not null unique, last_name text, first_name text, pin_hash text not null,
+       zone_id uuid references zones(id) on delete set null, created_at timestamptz not null default now(), last_seen_at timestamptz)`,
+    `create table if not exists client_ids (
+       token_hash text primary key, client_id bigint not null references clients(id) on delete cascade,
+       created_at timestamptz not null default now(), seen_at timestamptz, expires_at timestamptz not null)`,
+    'alter table tickets add column if not exists client_id bigint',
+    'alter table payments add column if not exists client_id bigint',
+    'alter table support_threads add column if not exists client_id bigint',
+    'create index if not exists tickets_client on tickets(client_id) where client_id is not null',
     // Application client « Mon Wi-Fi » : sessions (compte client ou code de ticket)
     `create table if not exists client_sessions (
        token_hash text primary key, kind text not null, ref_id bigint not null, zone_id uuid not null references zones(id) on delete cascade,
@@ -845,6 +856,7 @@ async function pendingOf(z, tel, account, mac) {
 function pendingErr(res, pd) {
   return res.status(409).json({ pending: pd, error: `Tu as déjà un achat en attente (${pd.label} · ${pd.amount} F). Patiente jusqu’à sa validation par le gérant : ton code s’affichera tout seul. Si tu n’as pas payé, annule-le pour en faire un autre.` });
 }
+async function payOwner(req, ref) { const me = await idAuth(req).catch(() => null); if (me) await db.query('update payments set client_id=$2 where ref=$1', [ref, me.id]).catch(() => {}); }
 app.post('/api/pay', payLimiter, async (req, res) => {
   let z, p, tel, account;
   try { ({ z, p, tel, account } = await payCheck(req.body || {})); }
@@ -865,6 +877,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
       `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac)
        values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
       [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
+    await payOwner(req, ref);
 
     const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
     const cp = await cinetpay.initPayment({
@@ -926,6 +939,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
       const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(req.body.login || '') ? req.body.login : null;
       const { rows: [pay] } = await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac,method)
          values($1,$2,$3,$4,$5,$6,$7,$8,$9,'WAVE') returning id`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
+      await payOwner(req, ref);
       const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
       try {
         const w = await wave.createSession({ amount: p.price, ref, successUrl: back, errorUrl: back });
@@ -945,6 +959,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
     const ref = L.pre + crypto.randomBytes(12).toString('hex').toUpperCase();
     await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,account_id,mac,manual,method)
        values($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, account?.id || null, payMac(req.body.mac), L.method]);
+    await payOwner(req, ref);
     notify(`🔔 Un client attend son ticket — ${z.name}\n${account ? 'Recharge ' : ''}${p.label} · ${p.price} F · ${L.name} · +${tel}\nVérifie le paiement puis valide dans WiFi Pro → Moyens de paiement.`, z.id).catch(() => {});
     res.json({ ref, url, num, amount: p.price, op, name: L.name });
   } catch (e) { res.status(e.status || 400).json({ error: e.status ? e.message : 'Paiement indisponible, réessayez' }); }
@@ -2168,18 +2183,20 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
     const body = supText(b.body, 600);
     if (body.length < 2) throw new Error('Écris ton message');
     let t = null, token = null;
-    if (b.token) { t = await supThread(b.token); if (!t) throw new Error('Conversation introuvable : recharge la page'); token = b.token; }
+    const me = await idAuth(req).catch(() => null);   // compte Mon Wi-Fi : la conversation lui est rattachée (nom, numéro)
+    if (b.token) { t = await supThread(b.token); if (!t) throw new Error('Conversation introuvable : recharge la page'); token = b.token;
+      if (me && !t.client_id) await db.query('update support_threads set client_id=$2, phone=coalesce(phone,$3) where id=$1', [t.id, me.id, me.phone]); }
     else {
       const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [String(b.zone || '')]).catch(() => ({ rows: [] }));
       if (!z) throw new Error('Zone inconnue');
-      const name = supText(b.name, 40);
+      const name = supText(b.name, 40) || (me ? supText(`${me.first_name || ''} ${me.last_name || ''}`, 40) : '');
       if (name.length < 2) throw new Error('Entre ton nom');
       const phone = String(b.phone || '').replace(/\D/g, '') ? normalizePhone(b.phone, z.dial_code) : null;
       if (phone === null && String(b.phone || '').replace(/\D/g, '')) throw new Error('Numéro de téléphone invalide');
       const mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':');
       token = crypto.randomBytes(24).toString('hex');
-      ({ rows: [t] } = await db.query(`insert into support_threads(zone_id, token_hash, name, phone, mac, login)
-         values($1,$2,$3,$4,$5,$6) returning *`, [z.id, sha(token), name, phone || null, MAC_RE.test(mac) ? mac : null, supText(b.login, 40) || null]));
+      ({ rows: [t] } = await db.query(`insert into support_threads(zone_id, token_hash, name, phone, mac, login, client_id)
+         values($1,$2,$3,$4,$5,$6,$7) returning *`, [z.id, sha(token), name, phone || me?.phone || null, MAC_RE.test(mac) ? mac : null, supText(b.login, 40) || null, me?.id || null]));
     }
     if (t.closed) await db.query('update support_threads set closed=false where id=$1', [t.id]);
     await db.query('insert into support_msgs(thread_id, from_admin, body) values($1,false,$2)', [t.id, body]);
@@ -2234,6 +2251,111 @@ async function clientAuth(req, res) {
   return s;
 }
 const clientLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30 });
+// ---- Compte Mon Wi-Fi (identité du client) : numéro + code de verrouillage à 4 chiffres. Sert à savoir à qui
+// appartient chaque code (plus de confusion entre deux clients) et permet au gérant de joindre ses clients.
+const pinHash = (pin) => { const salt = crypto.randomBytes(12).toString('hex'); return salt + ':' + crypto.scryptSync(String(pin), salt, 32).toString('hex'); };
+const pinOk = (pin, h) => { const [salt, x] = String(h || '').split(':'); if (!salt || !x) return false;
+  return safeEq(crypto.scryptSync(String(pin), salt, 32).toString('hex'), x); };
+const PIN_RE = /^\d{4}$/;
+const cleanName = (v) => String(v || '').replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+async function idAuth(req) {
+  const tok = String(req.get('X-Client') || '');
+  if (!/^[a-f0-9]{48}$/.test(tok)) return null;
+  const { rows: [c] } = await db.query(`with s as (update client_ids set seen_at=now() where token_hash=$1 and expires_at > now() returning client_id)
+     update clients set last_seen_at=now() where id=(select client_id from s) returning id, phone, last_name, first_name, zone_id`, [sha(tok)]).catch(() => ({ rows: [] }));
+  return c || null;
+}
+// rattache un code au compte du client (seulement s'il n'appartient encore à personne)
+async function claimTicket(clientId, ticketId) {
+  if (clientId && ticketId) await db.query('update tickets set client_id=$1 where id=$2 and client_id is null', [clientId, ticketId]).catch(() => {});
+}
+async function idPhone(b) {
+  const { rows: [z] } = UUID.test(String(b.zone || '')) ? await db.query('select id, dial_code from zones where id=$1', [b.zone]).catch(() => ({ rows: [] })) : { rows: [] };
+  const tel = normalizePhone(b.phone, z?.dial_code || '225');
+  if (!tel) throw new Error('Numéro de téléphone invalide');
+  return { tel, zone: z?.id || null };
+}
+const idOut = (c) => ({ id: c.id, phone: c.phone, last_name: c.last_name, first_name: c.first_name });
+async function idSession(c, zone) {
+  const token = crypto.randomBytes(24).toString('hex');
+  await db.query("insert into client_ids(token_hash, client_id, expires_at) values($1,$2,now()+interval '365 days')", [sha(token), c.id]);
+  if (zone) await db.query('update clients set zone_id=$2, last_seen_at=now() where id=$1', [c.id, zone]).catch(() => {});
+  // son code encore valable le plus récent : l'application le suit tout de suite (même sur un nouveau téléphone)
+  let follow = null;
+  const { rows: [t] } = await db.query(`select id, zone_id from tickets where client_id=$1 and not retire and not disabled and not expired and merged_into is null
+     and redeemed_acct is null order by coalesce(first_used_at, sold_at, created_at) desc limit 1`, [c.id]).catch(() => ({ rows: [] }));
+  if (t) {
+    follow = crypto.randomBytes(24).toString('hex');
+    await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,'code',$2,$3,now()+interval '180 days')", [sha(follow), t.id, t.zone_id]);
+  }
+  return { id_token: token, client: idOut(c), follow };
+}
+const idLimiter = rateLimit({ windowMs: 15 * 60_000, max: 60 });
+app.post('/api/client/id/start', idLimiter, async (req, res) => {
+  try {
+    const { tel } = await idPhone(req.body || {});
+    const { rows: [c] } = await db.query('select first_name from clients where phone=$1', [tel]);
+    res.json({ exists: !!c, phone: tel, first_name: c?.first_name || undefined });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/client/id/register', idLimiter, async (req, res) => {
+  try {
+    const b = req.body || {}, { tel, zone } = await idPhone(b);
+    const last = cleanName(b.last_name), first = cleanName(b.first_name);
+    if (last.length < 2) throw new Error('Entre ton nom');
+    if (first.length < 2) throw new Error('Entre ton ou tes prénoms');
+    if (!PIN_RE.test(String(b.pin || ''))) throw new Error('Choisis un code de verrouillage à 4 chiffres');
+    if (/^(\d)\1{3}$|^(0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321|3210)$/.test(b.pin)) throw new Error('Code trop facile à deviner : choisis-en un autre');
+    const { rows: [c] } = await db.query(`insert into clients(phone, last_name, first_name, pin_hash, zone_id, last_seen_at) values($1,$2,$3,$4,$5,now())
+       on conflict (phone) do nothing returning *`, [tel, last, first, pinHash(b.pin), zone]);
+    if (!c) throw new Error('Ce numéro a déjà un compte : entre ton code de verrouillage');
+    res.json(await idSession(c, zone));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/client/id/login', idLimiter, async (req, res) => {
+  try {
+    const b = req.body || {}, { tel, zone } = await idPhone(b);
+    if (lockedOut('cid:' + tel, 5)) return res.status(429).json({ error: 'Trop d’essais : compte bloqué 30 minutes. Le gérant peut te donner un nouveau code.' });
+    const { rows: [c] } = await db.query('select * from clients where phone=$1', [tel]);
+    if (!c) throw new Error('Aucun compte avec ce numéro');
+    if (!pinOk(String(b.pin || ''), c.pin_hash)) { const n = failed('cid:' + tel); throw new Error(n >= 5 ? 'Code faux : compte bloqué 30 minutes.' : `Code faux (${5 - n} essai${5 - n > 1 ? 's' : ''} restant${5 - n > 1 ? 's' : ''})`); }
+    FAILS.delete('cid:' + tel);
+    res.json(await idSession(c, zone));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// déverrouillage après une pause : 5 erreurs et la session est fermée (il faut se reconnecter)
+app.post('/api/client/id/unlock', idLimiter, async (req, res) => {
+  const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  const { rows: [x] } = await db.query('select pin_hash from clients where id=$1', [c.id]);
+  if (pinOk(String(req.body?.pin || ''), x.pin_hash)) { FAILS.delete('cul:' + c.id); return res.json({ ok: true, client: idOut(c) }); }
+  const n = failed('cul:' + c.id);
+  if (n >= 5) { FAILS.delete('cul:' + c.id); await db.query('delete from client_ids where token_hash=$1', [sha(req.get('X-Client'))]); return res.status(401).json({ error: 'Trop d’erreurs : reconnecte-toi avec ton numéro.' }); }
+  res.status(403).json({ error: `Code faux (${5 - n} essai${5 - n > 1 ? 's' : ''} restant${5 - n > 1 ? 's' : ''})` });
+});
+app.get('/api/client/id/me', async (req, res) => {
+  const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  res.json({ client: idOut(c) });
+});
+app.post('/api/client/id/pin', idLimiter, async (req, res) => {
+  const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  const { rows: [x] } = await db.query('select pin_hash from clients where id=$1', [c.id]);
+  if (!pinOk(String(req.body?.old || ''), x.pin_hash)) return res.status(403).json({ error: 'Ancien code faux' });
+  if (!PIN_RE.test(String(req.body?.pin || ''))) return res.status(400).json({ error: 'Le nouveau code doit avoir 4 chiffres' });
+  await db.query('update clients set pin_hash=$2 where id=$1', [c.id, pinHash(req.body.pin)]);
+  res.json({ ok: true });
+});
+app.patch('/api/client/id/me', async (req, res) => {
+  const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  const last = cleanName(req.body?.last_name), first = cleanName(req.body?.first_name);
+  if (last.length < 2 || first.length < 2) return res.status(400).json({ error: 'Entre ton nom et tes prénoms' });
+  await db.query('update clients set last_name=$2, first_name=$3 where id=$1', [c.id, last, first]);
+  res.json({ ok: true, client: { ...idOut(c), last_name: last, first_name: first } });
+});
+app.post('/api/client/id/logout', async (req, res) => {
+  const tok = String(req.get('X-Client') || '');
+  if (/^[a-f0-9]{48}$/.test(tok)) await db.query('delete from client_ids where token_hash=$1', [sha(tok)]).catch(() => {});
+  res.json({ ok: true });
+});
 app.post('/api/client/login', clientLimiter, async (req, res) => {
   try {
     const b = req.body || {};
@@ -2255,6 +2377,7 @@ app.post('/api/client/login', clientLimiter, async (req, res) => {
       kind = 'acct';
     }
     const token = crypto.randomBytes(24).toString('hex');
+    if (kind === 'code') { const me = await idAuth(req); if (me) await claimTicket(me.id, row.id); }
     await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,$2,$3,$4,now()+interval '180 days')", [sha(token), kind, row.id, row.zone_id]);
     await db.query('delete from client_sessions where expires_at < now()').catch(() => {});
     res.json({ token, kind });
@@ -2388,6 +2511,7 @@ app.post('/api/client/stack', redeemLimit, async (req, res) => {
     await c.query(`update tickets set limit_s=$2, limit_mb=$3, validity_s=$4, edit_pending=true, flag_pending=true, flag_batch=null where id=$1`,
       [cur.id, limitS || null, limitMb, validity || null]);
     await c.query('commit');
+    { const me = await idAuth(req).catch(() => null); if (me) await claimTicket(me.id, cur.id); }
     res.json({ ok: true, code: cur.code, label: n.label, added_s: addS, total_s: limitS || null });
   } catch (e) { await c.query('rollback').catch(() => {}); console.error('stack', e.message); res.status(400).json({ error: 'Ajout impossible, réessaie.' }); }
   finally { c.release(); }
@@ -2397,33 +2521,26 @@ app.get('/api/client/codes', rateLimit({ windowMs: 60_000, max: 30 }), async (re
   const s = await clientAuth(req, res); if (!s) return;
   try {
     const extra = String(req.query.c || '').toUpperCase().split(',').map((x) => x.replace(/[^A-Z0-9]/g, '')).filter((x) => x.length >= 4 && x.length <= 20).slice(0, 30);
-    let ids = [], acct = null, cur = null, phone = null, alogin = null;
-    if (s.kind === 'acct') {
-      acct = s.ref_id;
-      ({ rows: [{ phone, login: alogin } = {}] } = await db.query('select phone, lower(login) as login from accounts where id=$1', [acct]));
-    } else {
-      cur = s.ref_id; ids = [cur];
-      ({ rows: [{ phone } = {}] } = await db.query('select phone from payments where ticket_id=$1 limit 1', [cur]));
+    let ids = [], acct = null, cur = null;
+    if (s.kind === 'acct') acct = s.ref_id; else { cur = s.ref_id; ids = [cur]; }
+    // compte Mon Wi-Fi : seulement SES codes (rattachés à son compte). Le code suivi et ceux gardés sur ce téléphone lui sont
+    // rattachés s'ils n'appartiennent encore à personne ; un code d'un autre compte n'apparaît jamais.
+    const me = await idAuth(req);
+    if (me) {
+      await claimTicket(me.id, cur);
+      if (extra.length) await db.query('update tickets set client_id=$1 where client_id is null and code = any($2::text[]) and not retire', [me.id, extra]).catch(() => {});
     }
-    // codes du client : le sien, ceux suivis par l'application, ajoutés à son code ou à son compte, achetés avec son numéro
-    // (celui de son achat, de son compte ou de sa conversation « Écrire au gérant ») et ceux envoyés dans sa conversation
     const { rows } = await db.query(`
-      with mine as (select code from tickets where zone_id=$1 and (id = any($2::bigint[]) or code = any($3::text[]) or redeemed_acct=$4 or merged_into=$5)),
-      th as (select id, phone from support_threads where zone_id=$1 and (upper(login) in (select code from mine) or ($7::text is not null and lower(login)=$7)
-               or (phone is not null and phone <> '' and phone = any($6::text[])))),
-      ph as (select unnest($6::text[]) as phone union select phone from th where phone is not null and phone <> ''),
-      linked as (
-        select id from tickets where zone_id=$1 and (id = any($2::bigint[]) or code = any($3::text[]) or redeemed_acct=$4 or merged_into=$5)
-        union select ticket_id from payments where zone_id=$1 and phone in (select phone from ph) and status='success' and ticket_id is not null
-                and account_id is null and completed_at > now() - interval '120 days'
-        union select t.id from support_msgs m join tickets t on t.zone_id=$1 and t.code=m.code where m.thread_id in (select id from th) and m.code is not null)
+      with mine as (select id from tickets where ($1::bigint is not null and client_id=$1) or id = any($2::bigint[]) or redeemed_acct=$3
+                      or ($1::bigint is null and code = any($4::text[]))),
+      linked as (select id from mine union select id from tickets where merged_into in (select id from mine))
       select t.id, t.code, p.label, t.first_used_at, t.last_used_at, t.sold_at, t.merged_at, t.redeemed_at, t.expired, t.disabled, t.removed_at,
              (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b,
              (t.redeemed_acct is not null) as in_acct, m.code as merged_code
         from tickets t join pricings p on p.id=t.pricing_id left join tickets m on m.id=t.merged_into
        where t.id in (select id from linked)
        order by coalesce(t.merged_at, t.redeemed_at, t.first_used_at, t.sold_at, t.created_at) desc limit 50`,
-      [s.zone_id, ids, extra, acct, cur, phone ? [phone] : [], alogin]);
+      [me?.id || null, ids, acct, extra]);
     res.json({ codes: rows.map((t) => ({
       code: t.code, label: t.label, current: t.id === cur, date: t.merged_at || t.redeemed_at || t.first_used_at || t.sold_at,
       bought: t.sold_at, first: t.first_used_at, last: t.last_used_at, data_b: t.data_b,
@@ -2570,6 +2687,9 @@ app.post('/api/reseller/support/:id/sell', supPerm, async (req, res) => {
     res.json(sale);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+const phonePerm = needPerm('phones', "Le gérant ne t'a pas donné le droit de voir les numéros des clients.");
+app.get('/api/reseller/clients', phonePerm, async (req, res) => res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.rs.zone_id, req.query.q) }));
+app.get('/api/reseller/clients/:id', phonePerm, async (req, res) => (/^\d+$/.test(req.params.id) ? res.json({ codes: await clientCodes(req.rs.zone_id, req.params.id) }) : res.status(400).json({ error: 'Requête invalide' })));
 app.post('/api/reseller/support/:id/reply', supPerm, async (req, res) => {
   try { (await SUP.reply(req.rs.zone_id, req.params.id, req.body?.body, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }
@@ -3385,6 +3505,7 @@ const SUP = {
     }
     if (!th) throw new Error('Choisis la conversation du client, ou entre son numéro');
     const { rows: [dup] } = await db.query('select 1 from support_msgs where thread_id=$1 and code=$2', [th.id, t.code]);
+    await db.query('update tickets set client_id=(select client_id from support_threads where id=$2) where id=$1 and client_id is null', [t.id, th.id]).catch(() => {});
     if (dup) return { ok: true, thread: th.id };
     const body = `🎟️ Ton code Wi-Fi : ${t.code} (${t.label}). Il est enregistré dans ton application Mon Wi-Fi.`;
     await db.query('update support_threads set last_at=now(), admin_unread=admin_unread+1, closed=false where id=$1', [th.id]);
@@ -3405,11 +3526,14 @@ const SUP = {
 };
 async function codeToThread(paymentId) {
   try {
-    const { rows: [x] } = await db.query(`select p.zone_id, p.phone, t.code, pr.label, r.name as rs
+    const { rows: [x] } = await db.query(`select p.zone_id, p.phone, p.client_id, t.id as tid, t.code, pr.label, r.name as rs
         from payments p join tickets t on t.id=p.ticket_id join pricings pr on pr.id=t.pricing_id left join resellers r on r.id=p.reseller_id
-       where p.id=$1 and p.status='success' and p.account_id is null and p.phone is not null and p.phone <> ''`, [paymentId]);
+       where p.id=$1 and p.status='success' and p.account_id is null`, [paymentId]);
     if (!x) return;
-    const { rows: [th] } = await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [x.zone_id, x.phone]);
+    await claimTicket(x.client_id, x.tid);   // acheté depuis Mon Wi-Fi : le code est à ce compte
+    const { rows: [th] } = x.client_id
+      ? await db.query('select id from support_threads where zone_id=$1 and client_id=$2 order by last_at desc limit 1', [x.zone_id, x.client_id])
+      : x.phone ? await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [x.zone_id, x.phone]) : { rows: [] };
     if (!th) return;
     const { rows: [dup] } = await db.query('select 1 from support_msgs where thread_id=$1 and code=$2', [th.id, x.code]);
     if (dup) return;
@@ -4054,6 +4178,47 @@ app.post('/api/admin/support/:id/sell', async (req, res) => {
     await SUP.sendCode(zone, { thread: t.id, code: sale.code }, 'Gérant', null);
     res.json({ ...sale, pid: undefined });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ---------------------------------------------------------------- CLIENTS MON WI-FI (comptes : numéro, nom, prénoms)
+// Le gérant et les revendeurs autorisés (« Voir les numéros ») voient leurs clients et peuvent les appeler ou leur écrire.
+async function zoneClients(zone, q) {
+  const term = String(q || '').trim().slice(0, 40), digits = term.replace(/\D/g, '');
+  const { rows } = await db.query(`
+    select c.id, c.phone, c.last_name, c.first_name, c.created_at, c.last_seen_at,
+           count(t.id)::int as codes, count(t.id) filter (where not t.expired and not t.disabled and not t.retire and t.merged_into is null)::int as valid,
+           max(coalesce(t.first_used_at, t.sold_at)) as last_code_at,
+           (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u join tickets x on x.zone_id=u.zone_id and x.code=u.login
+             where x.client_id=c.id and u.zone_id=$1 and u.hour > now() - interval '30 days')::float8 as data_30
+      from clients c left join tickets t on t.client_id=c.id and t.zone_id=$1
+     where (c.zone_id=$1 or t.id is not null)
+       and ($2 = '' or c.last_name ilike '%' || $2 || '%' or c.first_name ilike '%' || $2 || '%' or ($3 <> '' and c.phone like '%' || $3 || '%'))
+     group by c.id order by coalesce(c.last_seen_at, c.created_at) desc limit 300`, [zone, term, digits]);
+  return rows;
+}
+async function clientCodes(zone, id) {
+  const { rows } = await db.query(`select t.code, p.label, t.sold_at, t.first_used_at, t.last_used_at, t.expired, t.disabled, t.merged_into is not null as merged,
+      (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b
+     from tickets t join pricings p on p.id=t.pricing_id where t.client_id=$2 and t.zone_id=$1
+     order by coalesce(t.first_used_at, t.sold_at, t.created_at) desc limit 50`, [zone, id]);
+  return rows;
+}
+app.get('/api/admin/clients', async (req, res) => {
+  if (!UUID.test(String(req.query.zone || ''))) return res.status(400).json({ error: 'Zone inconnue' });
+  res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.query.zone, req.query.q) });
+});
+app.get('/api/admin/clients/:id', async (req, res) => {
+  if (!UUID.test(String(req.query.zone || '')) || !/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
+  res.json({ codes: await clientCodes(req.query.zone, req.params.id) });
+});
+// code de verrouillage oublié : le gérant en donne un nouveau (au téléphone), le client le change ensuite
+app.post('/api/admin/clients/:id/pin', async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
+  const pin = String(crypto.randomInt(1000, 10000));
+  const { rowCount } = await db.query('update clients set pin_hash=$2 where id=$1', [req.params.id, pinHash(pin)]);
+  if (!rowCount) return res.status(404).json({ error: 'Client introuvable' });
+  await db.query('delete from client_ids where client_id=$1', [req.params.id]);
+  res.json({ pin });
 });
 
 // ---------------------------------------------------------------- COMPTES CLIENTS (rechargeables)

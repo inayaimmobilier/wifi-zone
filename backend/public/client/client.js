@@ -40,11 +40,147 @@ function toast(t) { const e = $('toast'); e.textContent = t; e.hidden = false; c
 
 // ---------- serveur
 async function api(path, opt = {}) {
-  const r = await fetch('/api' + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(opt.headers || {}) } });
+  const r = await fetch('/api' + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(LS.get('mwId') ? { 'X-Client': LS.get('mwId') } : {}), ...(opt.headers || {}) } });
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && TOKEN && !path.startsWith('/client/login')) { logout(true); throw new Error(d.error || 'Session expirée'); }
+  if (r.status === 401 && path.startsWith('/client/id/') && !/\/(start|login|register)$/.test(path)) { idReset(d.error); throw new Error(d.error || 'Session expirée'); }
+  if (r.status === 401 && TOKEN && !path.startsWith('/client/login') && !path.startsWith('/client/id/')) { logout(true); throw new Error(d.error || 'Session expirée'); }
   if (!r.ok) { const e = new Error(d.error || 'Connexion impossible. Réessaie.'); e.data = d; throw e; }
   return d;
+}
+
+// ---------- compte Mon Wi-Fi : numéro de téléphone + code de verrouillage (4 chiffres), nom et prénoms
+// Chaque code acheté ou utilisé est rattaché à ce compte : deux personnes ne voient jamais les codes l'une de l'autre.
+let WHO = null; try { WHO = JSON.parse(LS.get('mwWho') || 'null'); } catch (e) {}
+const LOCK_MS = 5 * 60e3;   // verrouillage après 5 min sans utiliser l'application
+let locked = false, idTel = '';
+const touchAct = () => { if (!locked) LS.set('mwAct', String(Date.now())); };
+['pointerdown', 'keydown'].forEach((k) => document.addEventListener(k, () => { const t = +LS.get('mwAct') || 0; if (Date.now() - t > 15e3) touchAct(); }, true));
+const idle = () => Date.now() - (+LS.get('mwAct') || 0) > LOCK_MS;
+// clavier à 4 chiffres (connexion et déverrouillage)
+function pinPad(box, onDone) {
+  let v = '';
+  box.innerHTML = '<div class="pad-dots"><i></i><i></i><i></i><i></i></div><div class="pad-keys">'
+    + [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" data-k="${n}">${n}</button>`).join('')
+    + '<button type="button" class="k0" data-k="0">0</button><button type="button" class="kx" data-k="x" aria-label="Effacer">⌫</button></div>';
+  const dots = box.querySelector('.pad-dots'), keys = box.querySelector('.pad-keys');
+  const show = () => dots.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < v.length));
+  const api2 = {
+    reset(bad) { v = ''; show(); keys.querySelectorAll('button').forEach((b) => { b.disabled = false; }); if (bad) { dots.classList.remove('bad'); void dots.offsetWidth; dots.classList.add('bad'); navigator.vibrate?.(120); } },
+  };
+  const press = async (k) => {
+    if (v.length >= 4 && k !== 'x') return;
+    v = k === 'x' ? v.slice(0, -1) : v + k; show();
+    if (v.length === 4) { keys.querySelectorAll('button').forEach((b) => { b.disabled = true; }); await onDone(v, api2); }
+  };
+  keys.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b && !b.disabled) press(b.dataset.k); };
+  box.tabIndex = -1;
+  box.onkeydown = (e) => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('x'); };
+  return api2;
+}
+function idScreen(step) {
+  $('login').hidden = true; $('app').hidden = true; $('idScr').hidden = false;
+  $('idPhoneF').hidden = step !== 'phone'; $('idPinS').hidden = step !== 'pin'; $('idRegF').hidden = step !== 'reg';
+  ['idErr1', 'idErr2', 'idErr3'].forEach((k) => { $(k).hidden = true; });
+  if (step === 'phone') { if (LS.get('tel') && !$('idPhone').value) $('idPhone').value = LS.get('tel'); setTimeout(() => $('idPhone').focus(), 60); }
+}
+const idErr = (k, m) => { $(k).textContent = m; $(k).hidden = false; };
+$('idPhoneF').onsubmit = async (e) => {
+  e.preventDefault();
+  const phone = $('idPhone').value.trim();
+  if (phone.replace(/\D/g, '').length < 8) return idErr('idErr1', 'Entre ton numéro de téléphone.');
+  $('idGo1').disabled = true; $('idGo1').textContent = 'Un instant…';
+  try {
+    const r = await api('/client/id/start', { method: 'POST', body: JSON.stringify({ phone, zone: LS.get('mwZone') || undefined }) });
+    idTel = phone; LS.set('tel', phone);
+    if (r.exists) {
+      $('idHello').textContent = r.first_name ? 'Bonjour ' + r.first_name + ' !' : 'Bon retour !';
+      idScreen('pin');
+      const pad = pinPad($('idPad'), async (pin) => {
+        try { idDone(await api('/client/id/login', { method: 'POST', body: JSON.stringify({ phone: idTel, pin, zone: LS.get('mwZone') || undefined }) })); }
+        catch (x) { idErr('idErr2', x.message); pad.reset(true); }
+      });
+      $('idPad').focus();
+    } else { $('idRegTel').textContent = 'Numéro : ' + phone; idScreen('reg'); setTimeout(() => $('idLast').focus(), 60); }
+  } catch (x) { idErr('idErr1', x.message); }
+  $('idGo1').disabled = false; $('idGo1').textContent = 'Continuer';
+};
+['idPin1', 'idPin2'].forEach((k) => $(k).addEventListener('input', () => { $(k).value = $(k).value.replace(/\D/g, '').slice(0, 4); }));
+$('idBack1').onclick = $('idBack2').onclick = () => idScreen('phone');
+$('idRegF').onsubmit = async (e) => {
+  e.preventDefault();
+  const pin = $('idPin1').value;
+  if (!/^\d{4}$/.test(pin)) return idErr('idErr3', 'Choisis un code de 4 chiffres.');
+  if (pin !== $('idPin2').value) return idErr('idErr3', 'Les deux codes ne sont pas pareils.');
+  $('idGo3').disabled = true; $('idGo3').textContent = 'Création…';
+  try {
+    idDone(await api('/client/id/register', { method: 'POST', body: JSON.stringify({ phone: idTel, zone: LS.get('mwZone') || undefined,
+      last_name: $('idLast').value, first_name: $('idFirst').value, pin }) }));
+    $('idPin1').value = $('idPin2').value = '';
+  } catch (x) { idErr('idErr3', x.message); }
+  $('idGo3').disabled = false; $('idGo3').textContent = 'Créer mon compte';
+};
+// connecté : un autre compte sur ce téléphone → on oublie les codes de la personne précédente
+function idDone(r) {
+  const prev = WHO && WHO.id;
+  LS.set('mwId', r.id_token); WHO = r.client; LS.set('mwWho', JSON.stringify(WHO)); touchAct();
+  if (prev !== WHO.id) { LS.set('mwCodes', null); LS.set('mwToken', null); TOKEN = null; LS.set('mwWaveAuto', null); }
+  if (r.follow && !TOKEN) { TOKEN = r.follow; LS.set('mwToken', TOKEN); }
+  $('idScr').hidden = true;
+  toast('Bienvenue ' + (WHO.first_name || '') + ' 👋');
+  TOKEN ? start() : showLogin();
+}
+function idReset(msg) {
+  LS.set('mwId', null); LS.set('mwToken', null); TOKEN = null; ME = null; FEED = null; clearInterval(timer);
+  lockHide(); idScreen('phone'); if (msg) idErr('idErr1', msg);
+}
+async function idLogout() {
+  if (!confirm('Changer de compte ? Tes codes restent dans ton compte : tu les retrouveras en te reconnectant avec ton numéro.')) return;
+  api('/client/id/logout', { method: 'POST' }).catch(() => {});
+  if (TOKEN) fetch('/api/client/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN } }).catch(() => {});
+  LS.set('mwCodes', null); WHO = null; LS.set('mwWho', null); idReset();
+}
+// ---- verrouillage
+function lockShow() {
+  if (locked || !LS.get('mwId')) return;
+  locked = true; closeSheet?.();
+  const n = WHO ? `${WHO.first_name || ''} ${WHO.last_name || ''}`.trim() : '';
+  $('lkAv').textContent = n ? n[0].toUpperCase() : '🔒'; $('lkName').textContent = n || 'Mon Wi-Fi';
+  $('lkSub').textContent = 'Entre ton code de verrouillage';
+  $('lockScr').hidden = false;
+  document.querySelectorAll('video').forEach((v) => v.pause());
+  const pad = pinPad($('lkPad'), async (pin) => {
+    try { await api('/client/id/unlock', { method: 'POST', body: JSON.stringify({ pin }) }); lockHide(); touchAct(); if (TOKEN && ME) refresh(); }
+    catch (x) { $('lkSub').textContent = x.message; pad.reset(true); }
+  });
+  $('lkPad').focus();
+}
+function lockHide() { locked = false; $('lockScr').hidden = true; $('lkPad').innerHTML = ''; }
+$('lkOut').onclick = idLogout;
+document.addEventListener('visibilitychange', () => { if (document.hidden) touchAct(); else if (idle()) lockShow(); });
+setInterval(() => { if (!document.hidden && idle()) lockShow(); }, 20e3);
+// ---- carte « Mon compte »
+function renderWho() {
+  if (!WHO) { $('mWho').hidden = true; return; }
+  const n = `${WHO.first_name || ''} ${WHO.last_name || ''}`.trim();
+  $('mWho').hidden = false;
+  $('mWho').innerHTML = `<div class="who"><div class="av">${esc((n || '?')[0].toUpperCase())}</div><div><b>${esc(n)}</b><small>+${esc(WHO.phone)}</small></div></div>
+    <div class="who-acts"><button type="button" id="wName">✏️ Mon nom</button><button type="button" id="wPin">🔒 Mon code</button><button type="button" id="wOut">↺ Changer de compte</button></div>`;
+  $('wOut').onclick = idLogout;
+  $('wName').onclick = () => {
+    sheet(`<h3>Mon nom</h3><label for="wL">Nom</label><input id="wL" value="${esc(WHO.last_name || '')}" maxlength="40"><label for="wF">Prénoms</label><input id="wF" value="${esc(WHO.first_name || '')}" maxlength="40">
+      <p class="err" id="wE" hidden></p><button class="btn" id="wS">Enregistrer</button><button class="btn alt" id="wX" style="background:none">Annuler</button>`);
+    $('wX').onclick = closeSheet;
+    $('wS').onclick = async () => { try { const r = await api('/client/id/me', { method: 'PATCH', body: JSON.stringify({ last_name: $('wL').value, first_name: $('wF').value }) });
+      WHO = r.client; LS.set('mwWho', JSON.stringify(WHO)); closeSheet(); renderWho(); toast('Enregistré ✓'); } catch (x) { $('wE').textContent = x.message; $('wE').hidden = false; } };
+  };
+  $('wPin').onclick = () => {
+    sheet(`<h3>Changer mon code de verrouillage</h3><label for="wO">Code actuel</label><input id="wO" type="password" inputmode="numeric" maxlength="4" class="pinin">
+      <label for="wN">Nouveau code (4 chiffres)</label><input id="wN" type="password" inputmode="numeric" maxlength="4" class="pinin">
+      <p class="err" id="wE" hidden></p><button class="btn" id="wS">Changer</button><button class="btn alt" id="wX" style="background:none">Annuler</button>`);
+    $('wX').onclick = closeSheet;
+    $('wS').onclick = async () => { try { await api('/client/id/pin', { method: 'POST', body: JSON.stringify({ old: $('wO').value, pin: $('wN').value }) }); closeSheet(); toast('Code changé ✓'); }
+      catch (x) { $('wE').textContent = x.message; $('wE').hidden = false; } };
+  };
 }
 
 // ---------- couleurs de la zone (les mêmes que son portail)
@@ -593,6 +729,7 @@ async function paidSheet(ref, n = 0) {
 // ---------- compte
 function renderMe() {
   const m = ME, acct = m.kind === 'acct', ph = String(ZONE.support_phone || '');
+  renderWho();
   $('mInfo').innerHTML = (acct ? [['Nom', esc(m.name || '—')], ['Identifiant', `<span class="code">${esc(m.login)}</span>`], ['Téléphone', esc(m.phone || '—')], ['Forfait', esc(m.plan || '—')]]
     : [['Code', `<span class="code">${esc(m.code)}</span>`], ['Forfait', esc(m.plan)], ['1ʳᵉ connexion', m.first_used_at ? esc(dt(m.first_used_at)) : 'pas encore']])
     .concat([['Wi-Fi', esc(ZONE.name)]]).map(([k, v]) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`).join('');
@@ -681,7 +818,8 @@ $('mOut').onclick = () => { if (confirm('Se déconnecter de Mon Wi-Fi ?')) logou
 
 // ---------- démarrage
 if ('serviceWorker' in navigator && !window.Capacitor) navigator.serviceWorker.register('sw.js').catch(() => {});
-if (TOKEN) start(); else {
-  showLogin();
+if (!LS.get('mwId')) idScreen('phone');
+else if (TOKEN) { start(); if (idle()) lockShow(); } else {
+  showLogin(); if (idle()) lockShow();
   const p = sessionStorage.getItem('mwPaid'); if (p) { sessionStorage.removeItem('mwPaid'); paidSheet(p); }
 }
