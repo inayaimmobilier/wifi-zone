@@ -1337,7 +1337,7 @@
     v.innerHTML = `${back()}<p class="note">Ouvre <b>Wave Business</b> ou <b>Orange Money</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
       <div class="list">${d.list.map((p, i) => `<div class="item" style="align-items:flex-start;cursor:default">
         ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-img="${i}" style="width:74px;height:120px;object-fit:cover;border-radius:10px;flex:none;cursor:zoom-in">` : ''}
-        <div class="tx"><b>${p.method === 'OM' ? '🟠 Orange Money' : '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${dt(p.proof_at)}${p.recharge ? ' · recharge' : ''}</span>
+        <div class="tx"><b>${p.method === 'OM' ? '🟠 Orange Money' : '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${p.proof_at ? dt(p.proof_at) : 'sans capture : vérifie ce numéro'}${p.recharge ? ' · recharge' : ''}</span>
           <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-ok="${p.id}">✓ Valider</button><button class="btn ghost sm" data-no="${p.id}">✕ Refuser</button></div></div></div>`).join('')
         || emptyBox('wallet', 'Aucun paiement à vérifier.')}</div>`;
     bindBack(v);

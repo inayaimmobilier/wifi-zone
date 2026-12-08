@@ -53,13 +53,13 @@
     var go = document.getElementById('wz-upd-go');
     go.onclick = function () {
       document.getElementById('wz-upd-h').innerHTML = after;
-      progress(mode, go);
+      progress(mode, go, v);
     };
     var no = document.getElementById('wz-upd-no');
     if (no) no.onclick = function () { try { localStorage.setItem(KEY + ':' + v.code, String(Date.now())); } catch (e) {} bg.remove(); };
   }
   // Barre de progression : vraie progression quand l'application sait la donner (1.3 et plus), sinon barre animée
-  function progress(mode, go) {
+  function progress(mode, go, v) {
     var bar = document.getElementById('wz-upd-bar'), fill = document.getElementById('wz-upd-fill'),
       l = document.getElementById('wz-upd-l'), r = document.getElementById('wz-upd-r'), P = cap.Plugins && cap.Plugins.WZUpdate;
     bar.style.display = 'block';
@@ -67,8 +67,17 @@
     function indet(txt) { fill.style.width = '40%'; fill.style.animation = 'wzind 1.3s linear infinite'; l.textContent = txt; r.textContent = ''; }
     function again() { go.style.opacity = ''; go.style.pointerEvents = ''; go.textContent = 'Réessayer'; }
     if (mode !== 'ai' || !P || !P.progress) {
+      // ancienne application : elle ne sait pas suivre le téléchargement (c'est Android qui le fait, dans la notification)
       indet(mode === 'lan' ? 'Téléchargement dans le navigateur…' : 'Téléchargement en cours…');
-      setTimeout(again, 30000); return;
+      setTimeout(function () {
+        fill.style.animation = ''; fill.style.width = '100%'; l.textContent = 'Fichier envoyé au téléchargement'; r.textContent = '';
+        var h = document.getElementById('wz-upd-h');
+        h.innerHTML = '<b>Ensuite :</b> descends la barre de notifications et touche <b>« ' + (APP === 'monwifi' ? 'MonWiFi' : 'WiFiPro') + '.apk »</b>, puis <b>Installer</b>.<br>' +
+          'Pas de notification ? Ouvre l’application <b>Fichiers</b> → <b>Téléchargements</b> et touche le fichier <b>le plus récent</b>.' +
+          (v && v.ext ? '<br><a id="wz-upd-ext2" href="' + esc(v.ext) + '" style="display:inline-block;margin-top:8px;color:#126B57;font-weight:800;text-decoration:none">Ça ne marche pas ? Télécharger avec le navigateur</a>' : '');
+        again(); go.textContent = 'Télécharger à nouveau';
+      }, 12000);
+      return;
     }
     var mo = function (b) { return (b / 1048576).toFixed(1).replace('.', ',') + ' Mo'; }, t0 = Date.now();
     (function tick() {

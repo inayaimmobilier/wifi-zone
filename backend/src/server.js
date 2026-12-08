@@ -595,13 +595,14 @@ app.get('/api/zones/:id', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { rows: [z] } = await db.query(
-      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min from zones where id=$1', [req.params.id]);
+      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min, pay_ops, wave_link from zones where id=$1', [req.params.id]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
-      select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,p.data_mb,
+      select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,p.data_mb,p.pay_links,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
       from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [z.id]);
-    res.json({ zone: z, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined })) });
+    const pay = clientPay(z); delete z.pay_ops; delete z.wave_link;
+    res.json({ zone: { ...z, pay }, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
   } catch (e) { res.status(400).json({ error: 'Zone invalide' }); }
 });
 
@@ -3182,7 +3183,7 @@ const WAVE = {
   async list(zone, all) {
     const { rows } = await db.query(`select id, ref, method, pricing_label as label, amount, phone, status, created_at, proof_at, case when status='pending' then proof end as proof, review_note, reviewed_by, completed_at,
         (account_id is not null) as recharge, (select code from tickets t where t.id=payments.ticket_id) as code
-      from payments where zone_id=$1 and manual and (proof_at is not null or status <> 'pending')
+      from payments where zone_id=$1 and manual and (proof_at is not null or status <> 'pending' or created_at > now() - interval '24 hours')
         and (${all ? "created_at > now() - interval '30 days'" : "status='pending'"})
       order by (status='pending') desc, coalesce(proof_at, created_at) desc limit 60`, [zone]).catch(() => ({ rows: [] }));
     return { list: rows, pending: rows.filter((r) => r.status === 'pending').length };

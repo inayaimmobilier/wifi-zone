@@ -2163,7 +2163,7 @@ async function loadWave(auto) {
   $('wpList').innerHTML = d.list.length ? d.list.map((p) => `<div class="wpi" style="display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)">
       ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-wpimg style="width:92px;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;flex:none">` : ''}
       <div style="flex:1;min-width:0"><b>${p.method === 'OM' ? '🟠 Orange Money' : '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
-        <span class="muted">+${esc(p.phone)} · capture reçue ${p.proof_at ? esc(dt(p.proof_at)) : '—'}${p.recharge ? ' · recharge de compte' : ''}</span>
+        <span class="muted">+${esc(p.phone)} · ${p.proof_at ? 'capture reçue ' + esc(dt(p.proof_at)) : 'sans capture · demandé ' + esc(dt(p.created_at)) + ' : vérifie ce numéro dans ton application'}${p.recharge ? ' · recharge de compte' : ''}</span>
         ${p.code ? `<br>Code donné : <span class="code" style="font-size:13px">${esc(p.code)}</span>` : ''}
         ${p.reviewed_by && p.status !== 'pending' ? `<br><span class="muted">par ${esc(p.reviewed_by)}${p.review_note ? ' · « ' + esc(p.review_note) + ' »' : ''}</span>` : ''}
         ${p.status === 'pending' ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button type="button" class="small" data-wpok="${p.id}">✓ Paiement reçu : valider</button><button type="button" class="small ghost" data-wpno="${p.id}">✕ Refuser</button></div>` : ''}

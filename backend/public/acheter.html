@@ -37,13 +37,19 @@
   #accBox{padding:12px 14px}
   .card input{font-size:18px;padding:12px}
   .btn{padding:14px;font-size:17px}
+  .ops{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 12px}
+  .op{display:flex;align-items:center;gap:8px;margin:0;padding:10px;border-radius:12px;border:2px solid rgba(127,140,133,.3);background:none;color:inherit;font-weight:700;font-size:14px;box-shadow:none;min-height:48px}
+  .op.on{border-color:var(--c1);background:rgba(18,107,87,.10)}
+  .opl{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:#fff;font-size:11px;font-weight:900;flex:none}
+  .steps{margin:8px 0 12px;padding-left:20px;line-height:1.5;font-size:14.5px}.steps li{margin:4px 0}
+  #man .big{font-size:20px;font-weight:800;text-align:center;margin:4px 0}
 </style></head>
 <body><div class="wrap">
   <h1 id="zname">Wi-Fi</h1>
   <p class="sub">Paiement Mobile Money · ton code s'affiche tout de suite</p>
   <div class="pick none" id="pick">Choisis ton forfait ci-dessous</div>
-  <div class="oh" id="oh">Tous les forfaits</div>
-  <div class="olist"><div id="offers"></div><div class="omore" id="omore" hidden>↕ Fais défiler pour voir tous les forfaits</div></div>
+  <div id="plans"><div class="oh" id="oh">Tous les forfaits</div>
+  <div class="olist"><div id="offers"></div><div class="omore" id="omore" hidden>↕ Fais défiler pour voir tous les forfaits</div></div></div>
   <div class="card" id="accBox">
     <label class="acc"><input type="checkbox" id="isAcc" style="width:auto;margin:0"> Recharger mon compte client</label>
     <div id="accField" hidden style="margin-top:8px">
@@ -52,8 +58,9 @@
       <p class="muted" style="margin:6px 0 0;font-size:13px">La durée du forfait s'ajoute à ton crédit. Tu te connectes ensuite avec ton identifiant et ton mot de passe habituels.</p>
     </div>
   </div>
-  <div class="card">
-    <label for="phone">Votre numéro Mobile Money</label>
+  <div class="card" id="payCard">
+    <div id="opsBox" hidden><label>Choisis ton moyen de paiement</label><div class="ops" id="ops"></div></div>
+    <label for="phone" id="phoneLbl">Votre numéro Mobile Money</label>
     <input id="phone" type="tel" inputmode="numeric" placeholder="07 00 00 00 00" autocomplete="tel">
     <button id="pay" class="btn alt" disabled>Choisissez un forfait</button>
     <div id="err"></div>
@@ -61,6 +68,8 @@
     <p id="waNote" class="muted" hidden style="margin:6px 0 0;font-size:13.5px;text-align:center">WhatsApp s'ouvre avec ton forfait : le gérant te répond pour le paiement et t'envoie ton code.</p>
     <a id="supLnk" href="#" class="btn" style="margin-top:10px;background:none;color:var(--c1);border:2px solid var(--c1);text-decoration:none">💬 Écrire au gérant (gratuit, sans forfait)</a>
   </div>
+  <div class="card" id="man" hidden></div>
+  <div id="plansBelow"></div>
   <p class="center muted">Vous recevrez une demande de confirmation sur votre téléphone.<br>
     <a id="rec" href="retrouver.html">Retrouver un ticket déjà payé</a></p>
 </div>
@@ -103,6 +112,7 @@ fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => 
   if (d.error) return err(d.error);
   el('zname').textContent = d.zone.name; document.title = 'Acheter — ' + d.zone.name;
   ZONE = d.zone; OFFERS = d.offers;
+  manResume();
   const wa = String(d.zone.support_phone || '').replace(/\D/g, '');
   if (wa.length >= 8) { el('waPay').hidden = el('waNote').hidden = false; el('waPay').dataset.n = wa; }
   renderOffers();
@@ -115,7 +125,8 @@ const devs = (o) => (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1)
 // Carte du forfait choisi (grande), les autres restent en petites tuiles
 function showPick(o, ok) {
   const p = el('pick');
-  if (!o) { p.className = 'pick none'; p.textContent = 'Choisis ton forfait ci-dessous'; el('oh').textContent = 'Tous les forfaits'; return; }
+  if (!o) { p.className = 'pick none'; p.textContent = 'Choisis ton forfait ci-dessous'; el('oh').textContent = 'Tous les forfaits'; placePlans(false); return; }
+  placePlans(true);
   p.className = 'pick'; p.innerHTML = '';
   const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = accMode() ? 'Recharge choisie' : 'Ton forfait';
   const row = document.createElement('div'); row.className = 'row';
@@ -128,8 +139,13 @@ function showPick(o, ok) {
   p.append(lbl, row, det);
   el('oh').textContent = 'Changer de forfait';
 }
+function placePlans(below) {
+  const pl = el('plans');
+  if (below) el('plansBelow').appendChild(pl);
+  else el('pick').after(pl);
+}
 function renderOffers() {
-  el('offers').innerHTML = ''; chosen = null; showPick(null);
+  el('offers').innerHTML = ''; chosen = null; showPick(null); el('opsBox').hidden = true;
   el('pay').disabled = true; el('pay').textContent = 'Choisissez un forfait';
   const keep = q.get('offer');
   OFFERS.forEach(o => {
@@ -148,8 +164,11 @@ function renderOffers() {
     b.onclick = () => {
       chosen = o;
       document.querySelectorAll('.offer').forEach(x => x.classList.remove('sel'));
+      const first = !el('pick').classList.contains('none');
       b.classList.add('sel'); showPick(o, ok);
+      if (first) el('pick').scrollIntoView({ behavior: 'smooth', block: 'start' });
       el('pay').disabled = !ok; el('pay').textContent = ok ? 'Payer ' + fcfa(o.price) : 'Épuisé en ligne : passe par WhatsApp ↓';
+      renderOps();
     };
     el('offers').appendChild(b);
     if (ok && String(o.id) === keep) b.click();  // forfait choisi sur le portail
@@ -159,6 +178,79 @@ function renderOffers() {
   if (s) el('offers').scrollTop = Math.max(0, s.offsetTop - el('offers').offsetTop - 52);
 }
 
+// ---- moyen de paiement : Orange, MTN, Moov par CinetPay ; Wave et Orange Money par le lien du gérant (capture + validation)
+const OPS = [['orange', 'Orange Money', '#FF7900', 'OM'], ['mtn', 'MTN MoMo', '#FFCB05', 'MTN'], ['moov', 'Moov Money', '#0066B3', 'MV'], ['wave', 'Wave', '#1DC8F1', 'W']];
+const NAME = { wave: 'Wave', orange: 'Orange Money' };
+let OP = null;
+try { OP = localStorage.getItem('mwOp'); } catch (e) {}
+const lk = () => (chosen && chosen.links) || {};
+const byLink = (k) => k === 'wave' || (k === 'orange' && lk().orange);
+function opsFor() {
+  const pay = ZONE.pay || { orange: true, mtn: true, moov: true };
+  return OPS.filter(([k]) => (k === 'wave' ? pay.wave || (pay.wave_on && lk().wave) : pay[k]));
+}
+function renderOps() {
+  const list = chosen && !accMode() || chosen ? opsFor() : [];
+  el('opsBox').hidden = list.length < 1;
+  if (!list.find(([k]) => k === OP)) OP = list.length ? list[0][0] : null;
+  el('ops').innerHTML = list.map(([k, n, c, t]) => '<button type="button" class="op' + (k === OP ? ' on' : '') + '" data-op="' + k + '"><span class="opl" style="background:' + c + '">' + t + '</span>' + n + '</button>').join('');
+  el('phoneLbl').textContent = OP && byLink(OP) ? 'Ton numéro ' + NAME[OP] : 'Votre numéro Mobile Money';
+  if (chosen && !el('pay').disabled) el('pay').textContent = 'Payer ' + fcfa(chosen.price) + (OP && byLink(OP) ? ' avec ' + NAME[OP] : '');
+}
+el('ops').onclick = (e) => { const b = e.target.closest('[data-op]'); if (!b) return; OP = b.dataset.op; try { localStorage.setItem('mwOp', OP); } catch (x) {} renderOps(); };
+// ---- paiement par lien : 1) ouvrir le lien et payer, 2) capture (facultative), 3) le gérant valide -> le code s'affiche
+function manStep(m, note) {
+  el('payCard').hidden = true; el('man').hidden = false;
+  const n = m.op === 'orange' ? 'Orange Money' : 'Wave';
+  el('man').innerHTML = '<div class="big">Paiement ' + n + ' · ' + fcfa(m.amount) + '</div><p class="center muted" style="margin:0">' + esc(m.label) + '</p>' +
+    '<ol class="steps"><li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li><li>Reviens ici : envoie la <b>capture d\'écran</b> du reçu si tu peux (sinon le gérant retrouve ton paiement avec ton numéro).</li><li>Le gérant vérifie : ton code s\'affiche ici tout seul.</li></ol>' +
+    '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (m.op === 'orange' ? '#FF7900;color:#fff' : '#1DC8F1;color:#062a33') + '">Ouvrir ' + n + '</a>' +
+    (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">📷 Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
+    '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || '⏳ En attente de la vérification du gérant…') + '</p>' +
+    '<button class="btn" type="button" id="mDrop" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Annuler ce paiement</button>';
+  const f = el('mProof');
+  if (f) f.onchange = async () => {
+    const file = f.files[0]; if (!file) return;
+    el('mSt').textContent = 'Envoi de la capture…';
+    try {
+      const image = await shrink(file);
+      const r = await fetch('/api/pay/wave/' + encodeURIComponent(m.ref) + '/proof', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Envoi impossible');
+      m.sent = true; manSave(m); manStep(m);
+    } catch (x) { el('mSt').textContent = '⚠️ ' + x.message; }
+  };
+  el('mDrop').onclick = () => { if (confirm('Annuler ce paiement ? Ne le fais que si tu n\'as pas payé.')) { manSave(null); el('man').hidden = true; el('payCard').hidden = false; } };
+  manPoll(m);
+}
+let manT = null;
+async function manPoll(m) {
+  clearTimeout(manT);
+  try {
+    const d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json());
+    if (d.status === 'success' || d.status === 'paid_no_stock') { manSave(null); location.href = 'ticket.html?r=' + encodeURIComponent(m.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : ''); return; }
+    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = '❌ Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
+  } catch (e) {}
+  manT = setTimeout(() => manPoll(m), 5000);
+}
+function manSave(m) { try { m ? localStorage.setItem('wzMan:' + zoneId, JSON.stringify(m)) : localStorage.removeItem('wzMan:' + zoneId); } catch (e) {} }
+function manResume() { let m = null; try { m = JSON.parse(localStorage.getItem('wzMan:' + zoneId) || 'null'); } catch (e) {} if (m && m.ref) manStep(m); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function shrink(file) {
+  return new Promise((ok, ko) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      let q2 = 0.75, d = c.toDataURL('image/jpeg', q2);
+      while (d.length > 800000 && q2 > 0.3) { q2 -= 0.15; d = c.toDataURL('image/jpeg', q2); }
+      ok(d);
+    };
+    img.onerror = () => ko(new Error('Image illisible : choisis la capture d\'écran du paiement.'));
+    img.src = u;
+  });
+}
 el('pay').onclick = async () => {
   err('');
   const phone = el('phone').value.trim();
@@ -168,9 +260,19 @@ el('pay').onclick = async () => {
   try { localStorage.setItem('tel', phone); } catch (e) {}
   el('pay').disabled = true; el('pay').textContent = 'Redirection vers le paiement…';
   try {
+    if (OP && byLink(OP)) {
+      const r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, account: account || undefined, mac: q.get('mac') || undefined }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Erreur');
+      const m = { ref: d.ref, url: d.url, amount: d.amount, op: d.op || OP, label: chosen.label };
+      manSave(m); manStep(m);
+      el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price);
+      return;
+    }
     const r = await fetch('/api/pay', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, account: account || undefined, mac: q.get('mac') || undefined })
+      body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, op: OP || undefined, account: account || undefined, mac: q.get('mac') || undefined })
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Erreur');
