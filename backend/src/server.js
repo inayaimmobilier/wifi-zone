@@ -484,6 +484,7 @@ async function finalize(paymentId) {
     await creditPayment(paymentId, st.method);
   } else if (st.state === 'success') {
     await db.query('select assign_ticket($1,$2)', [paymentId, st.method]);
+    codeToThread(paymentId);
   } else if (st.state === 'failed') {
     await db.query("update payments set status='failed', completed_at=now() where id=$1 and status='pending'", [paymentId]);
   }
@@ -2393,25 +2394,36 @@ app.get('/api/client/codes', rateLimit({ windowMs: 60_000, max: 30 }), async (re
   const s = await clientAuth(req, res); if (!s) return;
   try {
     const extra = String(req.query.c || '').toUpperCase().split(',').map((x) => x.replace(/[^A-Z0-9]/g, '')).filter((x) => x.length >= 4 && x.length <= 20).slice(0, 30);
-    let ids = [], acct = null, cur = null, phone = null;
+    let ids = [], acct = null, cur = null, phone = null, alogin = null;
     if (s.kind === 'acct') {
       acct = s.ref_id;
-      ({ rows: [{ phone } = {}] } = await db.query('select phone from accounts where id=$1', [acct]));
+      ({ rows: [{ phone, login: alogin } = {}] } = await db.query('select phone, lower(login) as login from accounts where id=$1', [acct]));
     } else {
       cur = s.ref_id; ids = [cur];
       ({ rows: [{ phone } = {}] } = await db.query('select phone from payments where ticket_id=$1 limit 1', [cur]));
     }
+    // codes du client : le sien, ceux suivis par l'application, ajoutés à son code ou à son compte, achetés avec son numéro
+    // (celui de son achat, de son compte ou de sa conversation « Écrire au gérant ») et ceux envoyés dans sa conversation
     const { rows } = await db.query(`
-      select t.id, t.code, p.label, t.first_used_at, t.sold_at, t.merged_at, t.redeemed_at, t.expired, t.disabled, t.removed_at,
+      with mine as (select code from tickets where zone_id=$1 and (id = any($2::bigint[]) or code = any($3::text[]) or redeemed_acct=$4 or merged_into=$5)),
+      th as (select id, phone from support_threads where zone_id=$1 and (upper(login) in (select code from mine) or ($7::text is not null and lower(login)=$7)
+               or (phone is not null and phone <> '' and phone = any($6::text[])))),
+      ph as (select unnest($6::text[]) as phone union select phone from th where phone is not null and phone <> ''),
+      linked as (
+        select id from tickets where zone_id=$1 and (id = any($2::bigint[]) or code = any($3::text[]) or redeemed_acct=$4 or merged_into=$5)
+        union select ticket_id from payments where zone_id=$1 and phone in (select phone from ph) and status='success' and ticket_id is not null
+                and account_id is null and completed_at > now() - interval '120 days'
+        union select t.id from support_msgs m join tickets t on t.zone_id=$1 and t.code=m.code where m.thread_id in (select id from th) and m.code is not null)
+      select t.id, t.code, p.label, t.first_used_at, t.last_used_at, t.sold_at, t.merged_at, t.redeemed_at, t.expired, t.disabled, t.removed_at,
+             (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b,
              (t.redeemed_acct is not null) as in_acct, m.code as merged_code
         from tickets t join pricings p on p.id=t.pricing_id left join tickets m on m.id=t.merged_into
-       where t.zone_id=$1 and (t.id = any($2::bigint[]) or t.code = any($3::text[]) or t.redeemed_acct=$4 or t.merged_into=$5
-          or t.id in (select ticket_id from payments where zone_id=$1 and phone=$6 and status='success' and ticket_id is not null and account_id is null
-                        and completed_at > now() - interval '120 days'))
+       where t.id in (select id from linked)
        order by coalesce(t.merged_at, t.redeemed_at, t.first_used_at, t.sold_at, t.created_at) desc limit 50`,
-      [s.zone_id, ids, extra, acct, cur, phone || null]);
+      [s.zone_id, ids, extra, acct, cur, phone ? [phone] : [], alogin]);
     res.json({ codes: rows.map((t) => ({
       code: t.code, label: t.label, current: t.id === cur, date: t.merged_at || t.redeemed_at || t.first_used_at || t.sold_at,
+      bought: t.sold_at, first: t.first_used_at, last: t.last_used_at, data_b: t.data_b,
       state: t.merged_code ? 'merged' : t.in_acct ? 'acct' : t.expired || t.removed_at ? 'done' : t.disabled ? 'off' : t.first_used_at ? 'used' : 'new',
       into: t.merged_code || undefined,
     })) });
@@ -2632,12 +2644,16 @@ async function resellerSale(r, pricingId, { phone, accountLogin }) {
         [parent.id, parentShare, pb.balance, pay.id, `vente de ${r.name} · ${p.label}`]);
     }
     await c.query('commit');
-    return { code, account: account?.login || null, label: p.label, price: p.price, cost, commission, balance: b.balance };
+    return { code, account: account?.login || null, label: p.label, price: p.price, cost, commission, balance: b.balance, pid: pay.id };
   } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
   finally { c.release(); }
 }
 app.post('/api/reseller/sell', async (req, res) => {
-  try { res.json(await resellerSale(req.rs, req.body?.pricingId, { phone: req.body?.phone })); }
+  try {
+    const sale = await resellerSale(req.rs, req.body?.pricingId, { phone: req.body?.phone });
+    if (sale.pid && sale.code) codeToThread(sale.pid);
+    res.json({ ...sale, pid: undefined });
+  }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/reseller/recharge', async (req, res) => {
@@ -3365,6 +3381,8 @@ const SUP = {
       if (!th) throw new Error("Ce numéro n'a pas encore de conversation dans Mon Wi-Fi. Envoie le code par WhatsApp, ou demande au client d'ouvrir une fois « Écrire au gérant ».");
     }
     if (!th) throw new Error('Choisis la conversation du client, ou entre son numéro');
+    const { rows: [dup] } = await db.query('select 1 from support_msgs where thread_id=$1 and code=$2', [th.id, t.code]);
+    if (dup) return { ok: true, thread: th.id };
     const body = `🎟️ Ton code Wi-Fi : ${t.code} (${t.label}). Il est enregistré dans ton application Mon Wi-Fi.`;
     await db.query('update support_threads set last_at=now(), admin_unread=admin_unread+1, closed=false where id=$1', [th.id]);
     await db.query('insert into support_msgs(thread_id, from_admin, author, body, code) values($1,true,$2,$3,$4)', [th.id, author, body, t.code]);
@@ -3382,6 +3400,22 @@ const SUP = {
     return rowCount > 0;
   },
 };
+async function codeToThread(paymentId) {
+  try {
+    const { rows: [x] } = await db.query(`select p.zone_id, p.phone, t.code, pr.label, r.name as rs
+        from payments p join tickets t on t.id=p.ticket_id join pricings pr on pr.id=t.pricing_id left join resellers r on r.id=p.reseller_id
+       where p.id=$1 and p.status='success' and p.account_id is null and p.phone is not null and p.phone <> ''`, [paymentId]);
+    if (!x) return;
+    const { rows: [th] } = await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [x.zone_id, x.phone]);
+    if (!th) return;
+    const { rows: [dup] } = await db.query('select 1 from support_msgs where thread_id=$1 and code=$2', [th.id, x.code]);
+    if (dup) return;
+    const body = `🎟️ Ton code Wi-Fi : ${x.code} (${x.label}). Il est enregistré dans ton application Mon Wi-Fi.`;
+    await db.query('update support_threads set last_at=now(), closed=false where id=$1', [th.id]);
+    await db.query('insert into support_msgs(thread_id, from_admin, author, body, code) values($1,true,$2,$3,$4)', [th.id, x.rs || 'Gérant', body, x.code]);
+    rtPing('t:' + th.id, 'z:' + x.zone_id);
+  } catch (e) { console.error('codeToThread', e.message); }
+}
 const supNF = (res) => res.status(404).json({ error: 'Conversation inconnue' });
 app.get('/api/admin/support', async (req, res) => { const r = await SUP.listWait(req, req.query.zone); if (r) res.set('Cache-Control', 'no-store').json(r); });
 // Paiements Wave par lien : liste (avec la capture) et validation / refus
@@ -3410,6 +3444,7 @@ const WAVE = {
     if (p.account_id) await creditPayment(p.id, p.method || 'WAVE');
     else ({ rows: [{ assign_ticket: code }] } = await db.query('select assign_ticket($1,$2)', [p.id, p.method || 'WAVE']));
     const { rows: [n] } = await db.query('select status from payments where id=$1', [p.id]);
+    if (n.status === 'success') codeToThread(p.id);
     if (n.status === 'paid_no_stock') throw new Error('Paiement validé, mais plus aucun code en stock pour ce forfait : ajoute des codes, le client le recevra.');
     return { ok: true, status: n.status, code };
   },
@@ -3978,7 +4013,9 @@ app.post('/api/admin/zones/:id/telegram/detect', async (req, res) => {
 app.post('/api/admin/sell', async (req, res) => {
   try {
     const { zoneId, pricingId, method } = req.body || {};
-    res.json(await adminSale(zoneId, pricingId, method, req.body.phone));
+    const sale = await adminSale(zoneId, pricingId, method, req.body.phone);
+    if (sale.pid) codeToThread(sale.pid);
+    res.json({ ...sale, pid: undefined });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 async function adminSale(zoneId, pricingId, method, phoneIn) {
@@ -4001,7 +4038,7 @@ async function adminSale(zoneId, pricingId, method, phoneIn) {
       await db.query('delete from payments where id=$1', [pay.id]);
       throw new Error(`Plus aucun code « ${p.label} » disponible. Attends la prochaine synchro du routeur (2 min).`);
     }
-    return { code: r.code, label: p.label, price: p.price };
+    return { code: r.code, label: p.label, price: p.price, pid: pay.id };
   }
 }
 // Vendre un forfait depuis la conversation d'un client : vente enregistrée, code envoyé dans sa conversation Mon Wi-Fi
@@ -4012,7 +4049,7 @@ app.post('/api/admin/support/:id/sell', async (req, res) => {
     if (!t) return supNF(res);
     const sale = await adminSale(zone, req.body?.pricingId, req.body?.method || 'ESPECES', t.phone);
     await SUP.sendCode(zone, { thread: t.id, code: sale.code }, 'Gérant', null);
-    res.json(sale);
+    res.json({ ...sale, pid: undefined });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 

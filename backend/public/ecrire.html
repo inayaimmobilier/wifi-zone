@@ -87,6 +87,7 @@ const KEY = 'sup:' + zone;
 const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
 let token = LS.get(KEY), msgs = [], seen = false, typing = null, st = '', pending = [], zoneName = 'Service client', loopOn = false, unseenBelow = 0;
 if (history.length > 1) el('back').hidden = false;
+el('back').onclick = (e) => { if (window.mwHome) { e.preventDefault(); window.mwHome(); } };
 if (!zone) { el('list').innerHTML = '<div class="sys">Lien incomplet : ouvre cette page depuis le portail Wi-Fi ou l’application.</div>'; el('bar').hidden = true; }
 
 fetch('/api/zones/' + encodeURIComponent(zone)).then((r) => r.json()).then((d) => {
@@ -295,4 +296,5 @@ el('bar').onsubmit = (e) => {
   deliver(m);
 };
 if (zone) { render(); if (token) loop(); else setTimeout(() => el('fName')?.focus(), 200); }
-</script></body></html>
+</script><script src="/appback.js"></script>
+</body></html>

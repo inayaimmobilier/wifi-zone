@@ -199,7 +199,7 @@ function logout(expired) {
 async function start() {
   $('login').hidden = true; $('app').hidden = false;
   await refresh(true);
-  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
   let wa = null; try { wa = JSON.parse(LS.get('mwWaveAuto') || 'null'); } catch (e) {}
   if (wa && Date.now() - wa.t > 40 * 60e3) { LS.set('mwWaveAuto', null); wa = null; }   // session Wave expirée (30 min)
   const paid = sessionStorage.getItem('mwPaid'); if (paid) { sessionStorage.removeItem('mwPaid'); paidSheet(paid); } else if (wa) paidSheet(wa.ref); else waveResume();
@@ -208,6 +208,16 @@ async function start() {
 function tokenChanged() { const t = LS.get('mwToken'); if (t && t !== TOKEN) { TOKEN = t; ME = null; FEED = null; start(); return true; } return false; }
 window.addEventListener('pageshow', tokenChanged);
 document.addEventListener('visibilitychange', () => { if (document.hidden || tokenChanged()) return; if (TOKEN && ME) refresh(); });
+// synchronisation : retour du réseau ou de l'application au premier plan → tout se met à jour
+window.addEventListener('online', () => { if (TOKEN && ME && !document.hidden) refresh(); });
+try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.addListener) A.addListener('resume', () => { if (!tokenChanged() && TOKEN && ME) refresh(); }); } catch (e) {}
+// bouton retour du téléphone (appback.js) : publicité, fenêtre, onglet, puis l'application passe en arrière-plan
+window.mwBack = () => {
+  const ad = document.querySelector('.adfull'); if (ad) { const s = ad.querySelector('.skip'); if (s && !s.disabled) s.click(); return true; }
+  if (!$('sheet').hidden) { closeSheet(); return true; }
+  if (!$('app').hidden && TAB && TAB !== 'home') { go('home'); return true; }
+  return false;
+};
 async function refresh(full) {
   $('tRefresh').classList.add('spin');
   try {
@@ -610,7 +620,12 @@ async function loadCodes() {
     const box = $('mCodes'); if (!box) return;
     box.innerHTML = '<h3>Mes codes</h3>' + (r.codes.length ? r.codes.map((c) => {
       const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
-      return `<div class="pay"><div><b class="code">${esc(c.code)}</b><small>${esc(c.label)}${c.into ? ' · temps ajouté au code ' + esc(c.into) : ''}${c.date ? ' · ' + esc(dt(c.date)) : ''}</small></div>
+      // état, données utilisées avec ce code, dates (achat, 1re et dernière utilisation)
+      const lines = [esc(c.label) + (c.into ? ' · temps ajouté au code ' + esc(c.into) : '')];
+      if (c.data_b > 0) lines.push('📶 ' + bytes(c.data_b) + ' utilisées');
+      if (c.first) lines.push('🕒 utilisé ' + esc(dt(c.first)) + (c.last && new Date(c.last) - new Date(c.first) > 60e3 ? ' → ' + esc(dt(c.last)) : ''));
+      else if (c.bought) lines.push('🛒 acheté ' + esc(dt(c.bought)));
+      return `<div class="pay"><div><b class="code">${esc(c.code)}</b><small>${lines.join('<br>')}</small></div>
         <b style="color:${col};font-size:13px;text-align:right">${esc(t)}</b></div>`;
     }).join('') : '<p class="small muted">Aucun code pour le moment.</p>');
   } catch (e) {}
