@@ -220,6 +220,7 @@ const migrated = (async () => {
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, host text not null,
        kind text not null check (kind in ('allow','block')), note text, created_at timestamptz not null default now(), unique (zone_id, host))`,
     'alter table zones add column if not exists sites_hash text',
+    'alter table site_rules add column if not exists app text',   // application (Wave, Orange Money…) : groupe d'adresses
     // « Écrire au gérant » : conversations des clients (sans forfait), réponses du gérant
     `create table if not exists support_threads (
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, token_hash text not null unique,
@@ -1264,20 +1265,29 @@ async function sitesScript(zoneId) {
     '/ip firewall nat remove [find comment="wz-site"]',
   ];
   const allow = rows.filter((r) => r.kind === 'allow'), block = rows.filter((r) => r.kind === 'block');
+  // règles EN TÊTE du pare-feu (avant « connexions établies acceptées »), après les règles dynamiques du hotspot
+  const top = (r) => `:do { :local f [/ip firewall filter find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall filter add ${r} place-before=[:pick $f 0] } else={ /ip firewall filter add ${r} } }`;
+  const names = allow.filter((r) => SITE_RE.test(r.host));
+  if (names.length || block.length) {
+    // les téléphones passent par le DNS du routeur (le DNS chiffré 853 est refusé : ils reviennent au DNS normal)
+    cmds.push(top('chain=forward protocol=tcp dst-port=853 action=reject reject-with=tcp-reset comment="wz-site"'),
+      '/ip firewall nat add chain=dstnat in-interface=HOTSPOT protocol=udp dst-port=53 action=redirect to-ports=53 comment="wz-site"',
+      '/ip firewall nat add chain=dstnat in-interface=HOTSPOT protocol=tcp dst-port=53 action=redirect to-ports=53 comment="wz-site"');
+  }
   for (const { host: h } of allow) {
     if (IP4_RE.test(h)) { cmds.push(`/ip hotspot walled-garden ip add action=accept dst-address=${h} comment="wz-site"`); continue; }
     if (!SITE_RE.test(h)) continue;
     cmds.push(`/ip hotspot walled-garden add action=allow dst-host="${h}" comment="wz-site"`,
       `/ip hotspot walled-garden add action=allow dst-host="*.${h}" comment="wz-site"`,
-      `/ip hotspot walled-garden ip add action=accept dst-host="${h}" comment="wz-site"`);
+      `/ip hotspot walled-garden ip add action=accept dst-host="${h}" comment="wz-site"`,
+      // HTTPS : le walled garden ne connaît que des noms exacts. Les applications (Wave, Orange Money…) appellent
+      // beaucoup de sous-domaines (api., cdn.…) : le DNS du routeur ajoute chaque adresse demandée pour ce domaine
+      // ET ses sous-domaines à la liste wz-site-allow, autorisée avant connexion.
+      `:do { /ip dns static add name="${h}" match-subdomain=yes type=FWD forward-to=1.1.1.1 address-list=wz-site-allow address-list-timeout=1d comment="wz-site" } on-error={ :log warning "sync-tickets : sous-domaines de ${h} non suivis (RouterOS trop ancien ?)" }`);
   }
+  if (names.length) cmds.push(':do { /ip hotspot walled-garden ip add action=accept dst-address-list=wz-site-allow comment="wz-site" } on-error={ :log warning "sync-tickets : liste wz-site-allow non autorisee avant connexion" }');
   if (block.length) {
-    // règles de blocage EN TÊTE du pare-feu (avant « connexions établies acceptées »), après les règles dynamiques du hotspot
-    const top = (r) => `:do { :local f [/ip firewall filter find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall filter add ${r} place-before=[:pick $f 0] } else={ /ip firewall filter add ${r} } }`;
-    cmds.push(top('chain=forward protocol=tcp dst-port=853 action=reject reject-with=tcp-reset comment="wz-site"'),
-      top('chain=forward dst-address-list=wz-site-block action=reject reject-with=icmp-admin-prohibited comment="wz-site"'),
-      '/ip firewall nat add chain=dstnat in-interface=HOTSPOT protocol=udp dst-port=53 action=redirect to-ports=53 comment="wz-site"',
-      '/ip firewall nat add chain=dstnat in-interface=HOTSPOT protocol=tcp dst-port=53 action=redirect to-ports=53 comment="wz-site"');
+    cmds.push(top('chain=forward dst-address-list=wz-site-block action=reject reject-with=icmp-admin-prohibited comment="wz-site"'));
     for (const { host: h } of block) {
       if (IP4_RE.test(h)) { cmds.push(`/ip firewall address-list add list=wz-site-block address=${h} comment="wz-site"`); continue; }
       if (!SITE_RE.test(h)) continue;
@@ -1286,9 +1296,9 @@ async function sitesScript(zoneId) {
         top(`chain=forward protocol=tcp dst-port=443 tls-host="${h}" action=reject reject-with=tcp-reset comment="wz-site"`),
         top(`chain=forward protocol=tcp dst-port=443 tls-host="*.${h}" action=reject reject-with=tcp-reset comment="wz-site"`));
     }
-    // le cache DNS du routeur oublie les anciennes réponses
-    cmds.push(':do { /ip dns cache flush } on-error={}');
   }
+  // le cache DNS du routeur oublie les anciennes réponses (blocages et autorisations prennent effet tout de suite)
+  if (names.length || block.length) cmds.push(':do { /ip dns cache flush } on-error={}');
   return { cmds, hash: crypto.createHash('sha256').update(JSON.stringify(cmds)).digest('hex').slice(0, 16) };
 }
 
@@ -2834,7 +2844,7 @@ app.delete('/api/admin/support/:id', async (req, res) => {
 app.get('/api/admin/sites', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows: list }, { rows: [z] }] = await Promise.all([
-    db.query('select id, host, kind, note, created_at from site_rules where zone_id=$1 order by kind, host', [zone]).catch(() => ({ rows: [] })),
+    db.query('select id, host, kind, note, app, created_at from site_rules where zone_id=$1 order by kind, app nulls first, host', [zone]).catch(() => ({ rows: [] })),
     db.query('select sites_hash from zones where id=$1', [zone]).catch(() => ({ rows: [] })),
   ]);
   res.json({ list, applied: z ? (await sitesScript(zone)).hash === z.sites_hash : false });
@@ -2855,11 +2865,22 @@ app.post('/api/admin/sites', async (req, res) => {
     const { rows: other } = await db.query('select host from site_rules where zone_id=$1 and host = any($2) and kind<>$3', [z.id, hosts, kind]);
     if (other.length) throw new Error(`${other.map((o) => o.host).join(', ')} est déjà dans la liste ${kind === 'block' ? 'blanche' : 'noire'} : retire-le d'abord`);
     const note = String(b.note || '').trim().slice(0, 60) || null;
+    // application : nom affiché du groupe d'adresses (Wave, Orange Money…)
+    const appName = String(b.app || '').replace(/[^\p{L}\p{N} .&'+-]/gu, '').trim().slice(0, 30) || null;
+    if (b.app !== undefined && b.app !== null && b.app !== '' && (!appName || appName.length < 2)) throw new Error("Nom de l'application : 2 caractères minimum");
     for (const h of hosts)
-      await db.query(`insert into site_rules(zone_id,host,kind,note) values($1,$2,$3,$4) on conflict (zone_id, host) do update set note=coalesce(excluded.note, site_rules.note)`, [z.id, h, kind, note]);
+      await db.query(`insert into site_rules(zone_id,host,kind,note,app) values($1,$2,$3,$4,$5) on conflict (zone_id, host) do update set note=coalesce(excluded.note, site_rules.note), app=coalesce(excluded.app, site_rules.app)`, [z.id, h, kind, note, appName]);
     wake(z.id);
     res.json({ ok: true, added: hosts });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// retirer toute une application (toutes ses adresses)
+app.delete('/api/admin/sites', async (req, res) => {
+  const name = String(req.query.app || '');
+  if (!name) return res.status(400).json({ error: 'Application manquante' });
+  const { rowCount } = await db.query('delete from site_rules where zone_id=$1 and app=$2', [req.query.zone, name]).catch(() => ({ rowCount: 0 }));
+  if (rowCount) wake(req.query.zone);
+  rowCount ? res.json({ ok: true, removed: rowCount }) : res.status(404).json({ error: 'Application inconnue' });
 });
 app.delete('/api/admin/sites/:id', async (req, res) => {
   const { rowCount } = await db.query('delete from site_rules where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));

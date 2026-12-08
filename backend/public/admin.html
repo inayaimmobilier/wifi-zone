@@ -234,6 +234,14 @@ details.note summary{cursor:pointer;font-weight:650}
 .pltbl .pspec span{background:var(--c1s);color:var(--c1d);border-radius:99px;padding:1px 9px;font-size:12px;font-weight:650;white-space:nowrap}
 @media (prefers-color-scheme:dark){.pltbl .pspec span{color:var(--txt)}}
 .pltbl tr.off td{opacity:.55}
+.stapps{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.stapp{display:flex;align-items:center;gap:10px;border:1.5px solid rgba(127,140,133,.22);border-radius:12px;padding:10px 12px}
+.stapp.on{border-color:var(--c1);background:var(--c1s)}
+.stapp>div{flex:1;min-width:0}.stapp small{display:block;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:18px;flex:none}
+.stchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.stchips span{font-size:12px;background:rgba(127,140,133,.12);border-radius:99px;padding:2px 4px 2px 9px;display:inline-flex;align-items:center;gap:2px}
+.stchips button{border:0;background:none;color:var(--muted);font-size:14px;padding:0 4px;cursor:pointer;line-height:1}
 .supgrid{display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:16px;align-items:start}
 @media (max-width:820px){.supgrid{grid-template-columns:1fr}}
 .suplist{padding:10px;max-height:70vh;overflow-y:auto}
@@ -625,14 +633,21 @@ details.note summary{cursor:pointer;font-weight:650}
 
     <section class="page" id="p-sites">
       <div class="pagehead"><h2>Sites autorisés &amp; interdits <span id="stState" class="chip grey" style="font-size:12px;vertical-align:middle"></span></h2></div>
-      <div class="card"><h3>＋ Ajouter des sites</h3>
+      <div class="card"><h3>📱 Applications de paiement</h3>
+        <p class="note" style="margin-top:0">Un clic suffit : l'application marche <b>même sans forfait</b> (le client peut payer, consulter son solde, recevoir un transfert).
+          Le routeur suit aussi tous les sous-domaines de l'application.</p>
+        <div class="stapps" id="stApps"></div>
+      </div>
+      <div class="card"><h3>＋ Ajouter un site ou une autre application</h3>
         <form id="stForm" class="form">
           <label>Liste<select id="stKind"><option value="allow">✅ Liste blanche : passe avec ou sans forfait</option><option value="block">⛔ Liste noire : ne passe jamais, même avec un forfait</option></select></label>
-          <label>Adresse(s) du site<input id="stHost" required placeholder="Ex : orange.ci   ou plusieurs : mtn.ci, wave.com" autocapitalize="none" spellcheck="false"></label>
+          <label>Nom de l'application (facultatif)<input id="stApp" maxlength="30" placeholder="Ex : Djamo, Ma banque… (vide = simple site)"></label>
+          <label>Adresse(s)<input id="stHost" required placeholder="Ex : orange.ci   ou plusieurs : mtn.ci, wave.com" autocapitalize="none" spellcheck="false"></label>
           <label>Note (facultatif)<input id="stNote" maxlength="60" placeholder="Ex : paiement, école, site interdit par la direction"></label>
           <div class="formact"><button>Ajouter</button></div>
         </form>
-        <p class="note">Écris juste le nom du site (<b>facebook.com</b>), sans « https:// » : ses sous-domaines (www, m…) sont compris. Une adresse IP marche aussi.</p>
+        <p class="note">Écris juste le nom du site (<b>facebook.com</b>), sans « https:// » : ses sous-domaines (www, api, m…) sont compris. Une adresse IP marche aussi.
+          Pour une application, mets toutes ses adresses connues, séparées par des virgules ; tu pourras en ajouter d'autres plus tard sous le même nom.</p>
       </div>
       <div class="grid2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
         <div class="card"><h3>✅ Liste blanche <span class="muted" id="stAllowN" style="font-weight:600"></span></h3>
@@ -1980,20 +1995,60 @@ async function loadSites() {
   $('stState').textContent = d.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
   for (const k of ['allow', 'block']) {
     const l = d.list.filter((x) => x.kind === k), el = $(k === 'allow' ? 'stAllow' : 'stBlock');
-    $(k === 'allow' ? 'stAllowN' : 'stBlockN').textContent = l.length ? '· ' + l.length : '';
-    el.innerHTML = l.length ? l.map((x) => `<tr><td><b class="code" style="font-size:14px">${esc(x.host)}</b>${x.note ? `<div class="muted" style="font-size:12px">${esc(x.note)}</div>` : ''}</td>
-      <td style="text-align:right"><button class="small ghost" type="button" data-stdel="${x.id}">Retirer</button></td></tr>`).join('')
+    const apps = {}, sites = [];
+    l.forEach((x) => { if (x.app) (apps[x.app] = apps[x.app] || []).push(x); else sites.push(x); });
+    $(k === 'allow' ? 'stAllowN' : 'stBlockN').textContent = l.length ? '· ' + (Object.keys(apps).length ? Object.keys(apps).length + ' appli · ' : '') + sites.length + ' site(s)' : '';
+    const appRows = Object.entries(apps).map(([n, xs]) => `<tr><td><b>📱 ${esc(n)}</b><div class="stchips">${xs.map((x) => `<span class="code">${esc(x.host)}<button type="button" data-stdel="${x.id}" title="Retirer cette adresse">×</button></span>`).join('')}</div></td>
+      <td style="text-align:right;white-space:nowrap"><button class="small ghost" type="button" data-stmore="${esc(n)}" data-k="${k}" title="Ajouter une adresse à cette application">＋</button>
+      <button class="small ghost" type="button" data-stapp="${esc(n)}">Retirer</button></td></tr>`);
+    const siteRows = sites.map((x) => `<tr><td><b class="code" style="font-size:14px">${esc(x.host)}</b>${x.note ? `<div class="muted" style="font-size:12px">${esc(x.note)}</div>` : ''}</td>
+      <td style="text-align:right"><button class="small ghost" type="button" data-stdel="${x.id}">Retirer</button></td></tr>`);
+    el.innerHTML = l.length ? appRows.concat(siteRows).join('')
       : `<tr><td class="empty">${k === 'allow' ? 'Aucun site en liste blanche.' : 'Aucun site interdit.'}</td></tr>`;
   }
+  // applications prêtes à l'emploi : déjà autorisées ou à ajouter d'un clic
+  const have = new Set(d.list.filter((x) => x.kind === 'allow' && x.app).map((x) => x.app));
+  $('stApps').innerHTML = PAY_APPS.map((a, i) => `<div class="stapp ${have.has(a.n) ? 'on' : ''}"><span class="stico" style="background:${a.c}">${a.i}</span>
+    <div><b>${esc(a.n)}</b><small>${esc(a.h.join(', '))}</small></div>
+    ${have.has(a.n) ? '<span class="chip ok">✅ autorisée</span>' : `<button type="button" class="small" data-stpre="${i}">＋ Autoriser</button>`}</div>`).join('');
 }
+// Adresses connues des applications de paiement (Côte d'Ivoire). Chaque domaine couvre ses sous-domaines (api., pay., cdn.…).
+// Si une application ne s'ouvre pas sans forfait, ajoute l'adresse manquante avec ＋ sur sa ligne.
+const PAY_APPS = [
+  { n: 'Wave', i: '🐧', c: '#1DC8F2', h: ['wave.com', 'sendwave.com'] },
+  { n: 'Orange Money', i: '🟠', c: '#FF7900', h: ['orange.ci', 'orange.com', 'orange-money.com', 'orange-sonatel.com'] },
+  { n: 'MTN MoMo', i: '🟡', c: '#FFCB05', h: ['mtn.ci', 'mtn.com', 'momo.africa', 'mtn.co.za'] },
+  { n: 'Moov Money', i: '🔵', c: '#0067B1', h: ['moov-africa.ci', 'moov.ci', 'moov-africa.com'] },
+  { n: 'Djamo', i: '💳', c: '#6C3BF4', h: ['djamo.com', 'djamo.io', 'djamo.ci'] },
+  { n: 'CinetPay', i: '💰', c: '#1A9E5C', h: ['cinetpay.com', 'cinetpay.co', 'cinetpay.net'] },
+];
 $('stForm').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await api('/sites', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: $('stKind').value, host: $('stHost').value, note: $('stNote').value }) });
-    $('stHost').value = ''; $('stNote').value = ''; await loadSites();
+    await api('/sites', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: $('stKind').value, host: $('stHost').value, note: $('stNote').value, app: $('stApp').value.trim() || undefined }) });
+    $('stHost').value = ''; $('stNote').value = ''; $('stApp').value = ''; await loadSites();
   } catch (err) { oops(err); }
 };
 $('p-sites').addEventListener('click', async (e) => {
+  const p = e.target.closest('[data-stpre]');
+  if (p) {
+    const a = PAY_APPS[+p.dataset.stpre]; p.disabled = true;
+    try { await api('/sites', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: 'allow', host: a.h.join(','), app: a.n, note: 'Application de paiement' }) }); await loadSites(); }
+    catch (err) { p.disabled = false; oops(err); }
+    return;
+  }
+  const g = e.target.closest('[data-stapp]');
+  if (g) {
+    if (!confirm(`Retirer l'application « ${g.dataset.stapp} » et toutes ses adresses ?`)) return;
+    try { await api(`/sites?zone=${encodeURIComponent(ZID)}&app=${encodeURIComponent(g.dataset.stapp)}`, { method:'DELETE' }); await loadSites(); } catch (err) { oops(err); }
+    return;
+  }
+  const m = e.target.closest('[data-stmore]');
+  if (m) {
+    const v = prompt(`Adresse(s) à ajouter à « ${m.dataset.stmore} » (séparées par des virgules) :`, ''); if (!v || !v.trim()) return;
+    try { await api('/sites', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: m.dataset.k, host: v, app: m.dataset.stmore }) }); await loadSites(); } catch (err) { oops(err); }
+    return;
+  }
   const b = e.target.closest('[data-stdel]'); if (!b) return;
   const x = ST.list.find((v) => String(v.id) === b.dataset.stdel);
   if (!confirm(`Retirer ${x?.host} de la liste ${x?.kind === 'block' ? 'noire' : 'blanche'} ?`)) return;
