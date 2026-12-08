@@ -522,7 +522,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
           ${it('msgs', 'chat', 'Messages clients', 'Écrire au gérant : répondre aux clients')}
-          ${it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange Money : vérifier les captures')}
+          ${it('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, vérifier, valider')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
         <div class="sec-title">Offre</div><div class="list">
@@ -550,7 +550,7 @@
       v.innerHTML = `<div class="list">
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
-          ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange Money : vérifier les captures') : ''}
+          ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
           <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
         <p class="note" style="text-align:center;margin-top:18px"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
@@ -1332,15 +1332,35 @@
   // ---------- Paiements Wave (lien Wave Business) : capture envoyée par le client, à vérifier puis valider
   VIEWS.wave = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
-    setTitle('Paiements par lien', adm ? zoneObj().name : S.me?.zone);
+    setTitle(adm ? 'Moyens de paiement' : 'Paiements par lien', adm ? zoneObj().name : S.me?.zone);
     const d = await api('/wave' + q);
-    v.innerHTML = `${back()}<p class="note">Ouvre <b>Wave Business</b> ou <b>Orange Money</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
+    // le gérant choisit les moyens proposés aux clients (application Mon Wi-Fi et portail) et le numéro qui reçoit chacun
+    const z = adm ? zoneObj() : null, PO = [['wave', '🔵 Wave'], ['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money']];
+    const zo = z ? { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) } : {}, zn = (z && z.pay_nums) || {};
+    const opsCard = z ? `<details class="item" style="display:block;cursor:default" ${Object.keys(zn).length ? '' : 'open'}><summary style="font-weight:800;cursor:pointer;padding:4px 0">💳 Moyens de paiement proposés aux clients</summary>
+      <p class="note" style="margin:8px 0">Coche ceux que les clients peuvent choisir, décoche pour les retirer. Mets le <b>numéro qui reçoit</b> l'argent : le client y envoie le montant, puis tu valides ici.</p>
+      ${PO.map(([k, l]) => `<div style="display:flex;gap:10px;align-items:center;margin:8px 0"><label style="display:flex;gap:10px;align-items:center;font-weight:700;min-width:150px"><input type="checkbox" data-po="${k}" ${zo[k] ? 'checked' : ''} style="width:22px;height:22px"> ${l}</label>
+        <input class="in" data-pn="${k}" value="${esc(zn[k] || '')}" placeholder="Numéro qui reçoit" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0;margin:0"></div>`).join('')}
+      <button class="btn" id="poSave" style="margin-top:8px">Enregistrer</button></details>` : '';
+    v.innerHTML = `${back()}${opsCard}<p class="note">Ouvre <b>Wave Business</b>, <b>Orange Money</b>, <b>MTN MoMo</b> ou <b>Moov Money</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
       <div class="list">${d.list.map((p, i) => `<div class="item" style="align-items:flex-start;cursor:default">
         ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-img="${i}" style="width:74px;height:120px;object-fit:cover;border-radius:10px;flex:none;cursor:zoom-in">` : ''}
-        <div class="tx"><b>${p.method === 'OM' ? '🟠 Orange Money' : '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${p.proof_at ? dt(p.proof_at) : 'sans capture : vérifie ce numéro'}${p.recharge ? ' · recharge' : ''}</span>
+        <div class="tx"><b>${({ OM: '🟠 Orange Money', MTN: '🟡 MTN MoMo', MOOV: '🔵 Moov Money' })[p.method] || '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${p.proof_at ? dt(p.proof_at) : 'sans capture : vérifie ce numéro'}${p.recharge ? ' · recharge' : ''}</span>
           <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-ok="${p.id}">✓ Valider</button><button class="btn ghost sm" data-no="${p.id}">✕ Refuser</button></div></div></div>`).join('')
         || emptyBox('wallet', 'Aucun paiement à vérifier.')}</div>`;
     bindBack(v);
+    if ($('#poSave', v)) $('#poSave', v).onclick = async () => {
+      const pay_ops = {}, pay_nums = {};
+      $$('[data-po]', v).forEach((c) => { pay_ops[c.dataset.po] = c.checked; });
+      $$('[data-pn]', v).forEach((i) => { pay_nums[i.dataset.pn] = i.value.replace(/\D/g, ''); });
+      if (!Object.values(pay_ops).some(Boolean)) return toast('Garde au moins un moyen de paiement.');
+      const miss = PO.filter(([k]) => pay_ops[k] && !pay_nums[k] && !(k === 'wave' && z.wave_link)).map(([, l]) => l.slice(2).trim());
+      try {
+        await api('/zones/' + S.zone, { method: 'PATCH', body: { pay_ops, pay_nums } });
+        z.pay_ops = pay_ops; z.pay_nums = Object.fromEntries(Object.entries(pay_nums).filter(([, x]) => x));
+        toast(miss.length ? 'Enregistré ✓ Sans numéro : ' + miss.join(', ') + ' (lien de paiement ou CinetPay nécessaire)' : 'Enregistré ✓ visible tout de suite chez les clients');
+      } catch (e) { oops(e); }
+    };
     $$('[data-img]', v).forEach((im) => { im.onclick = () => sheet(`<img src="${esc(d.list[+im.dataset.img].proof)}" alt="Capture" style="width:100%;border-radius:12px">`); });
     $$('[data-ok]', v).forEach((b) => { b.onclick = async () => {
       if (!await confirmSheet('Valider ce paiement ?', 'Tu as vérifié dans Wave Business / Orange Money que le paiement est bien arrivé. Le client reçoit son code tout de suite.', 'Oui, paiement reçu')) return;

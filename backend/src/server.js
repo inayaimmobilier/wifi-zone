@@ -275,6 +275,7 @@ const migrated = (async () => {
     // Moyens de paiement proposés dans l'application (activés / désactivés par le gérant) et lien de paiement Wave Business
     "alter table zones add column if not exists pay_ops jsonb not null default '{}'::jsonb",
     'alter table zones add column if not exists wave_link text',
+    "alter table zones add column if not exists pay_nums jsonb not null default '{}'::jsonb",
     // Liens de paiement par forfait : { wave, orange } (lien Wave Business, lien Orange Money), montant déjà fixé dans le lien
     "alter table pricings add column if not exists pay_links jsonb not null default '{}'::jsonb",
     // Paiement Wave par lien : le client envoie la capture, le gérant (ou un revendeur autorisé) valide
@@ -563,6 +564,11 @@ function waveUrl(link, amount) {
 // Lien Orange Money (Max it / Orange Money Business) : adresse https, sans espace ni caractère spécial
 const LINK_RE = /^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,}(\/[^\s<>"'`]*)?$/;
 const LINK_OPS = { wave: { name: 'Wave', method: 'WAVE', pre: 'WV' }, orange: { name: 'Orange Money', method: 'OM', pre: 'OM' } };
+// paiement vérifié par le gérant : par lien, ou par simple transfert vers son numéro (Wave, Orange, MTN, Moov)
+const MAN_OPS = { ...LINK_OPS, mtn: { name: 'MTN MoMo', method: 'MTN', pre: 'MT' }, moov: { name: 'Moov Money', method: 'MOOV', pre: 'MV' } };
+const MAN_NAME = { WAVE: 'Wave', OM: 'Orange Money', MTN: 'MTN MoMo', MOOV: 'Moov Money' };
+// numéro qui reçoit les transferts, par opérateur (affiché au client au moment de payer)
+const payNums = (z) => { const n = z?.pay_nums || {}, o = {}; for (const k of Object.keys(MAN_OPS)) if (/^\d{8,15}$/.test(String(n[k] || ''))) o[k] = String(n[k]); return o; };
 // lien de paiement d'un forfait : celui du forfait, sinon (Wave) le lien général de la zone avec le montant
 function payLink(z, p, op) {
   const l = (p.pay_links || {})[op];
@@ -582,9 +588,12 @@ function cleanLinks(b) {
   return out;
 }
 // wave_on : Wave activé (les forfaits qui ont leur propre lien sont payables même sans lien général)
+// cp : Orange / MTN / Moov passent par CinetPay (en production) ; sinon par transfert au numéro du gérant (nums)
 const clientPay = (z) => {
-  const o = payOps(z);
-  return { orange: o.orange, mtn: o.mtn, moov: o.moov, wave: !!(o.wave && z.wave_link), wave_on: o.wave };
+  const o = payOps(z), n = payNums(z), cp = !cinetpay.isSandbox();
+  const via = (k) => !!(o[k] && (cp || n[k]));
+  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (z.wave_link || n.wave)), wave_on: o.wave,
+    on: { wave: o.wave, orange: o.orange, mtn: o.mtn, moov: o.moov }, nums: Object.fromEntries(Object.entries(n).filter(([k]) => o[k])), cp };
 };
 // pour l'application : quels forfaits ont un lien (jamais l'adresse elle-même avant le paiement)
 const linkFlags = (pl) => ({ wave: !!(pl || {}).wave, orange: !!(pl || {}).orange });
@@ -595,13 +604,13 @@ app.get('/api/zones/:id', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { rows: [z] } = await db.query(
-      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min, pay_ops, wave_link from zones where id=$1', [req.params.id]);
+      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min, pay_ops, wave_link, pay_nums from zones where id=$1', [req.params.id]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
       select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,p.data_mb,p.pay_links,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
       from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [z.id]);
-    const pay = clientPay(z); delete z.pay_ops; delete z.wave_link;
+    const pay = clientPay(z); delete z.pay_ops; delete z.wave_link; delete z.pay_nums;
     res.json({ zone: { ...z, pay }, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
   } catch (e) { res.status(400).json({ error: 'Zone invalide' }); }
 });
@@ -793,6 +802,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
   // opérateur choisi dans l'application : il doit être activé par le gérant (page d'achat du portail : au moins un)
   const ops = payOps(z), op = String(req.body?.op || '');
   if (op ? !(CP_OPS.includes(op) && ops[op]) : !CP_OPS.some((k) => ops[k])) return res.status(403).json({ error: 'Ce moyen de paiement est désactivé : choisis-en un autre.' });
+  if (cinetpay.isSandbox()) return res.status(503).json({ error: 'Ce moyen de paiement n’est pas encore ouvert : choisis-en un autre ou écris au gérant.' });
   try {
     const { login } = req.body || {};
 
@@ -853,16 +863,18 @@ app.get('/api/payment/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (re
 app.post('/api/pay/wave', payLimiter, async (req, res) => {
   try {
     const { z, p, tel, account } = await payCheck(req.body || {});
-    const op = LINK_OPS[req.body?.op] ? req.body.op : 'wave', L = LINK_OPS[op];
-    const url = payOps(z)[op] ? payLink(z, p, op) : null;
-    if (!url) throw new PayError(403, `Le paiement ${L.name} par lien n'est pas disponible pour ce forfait.`);
+    const op = MAN_OPS[req.body?.op] ? req.body.op : 'wave', L = MAN_OPS[op];
+    const on = payOps(z)[op], url = on && LINK_OPS[op] ? payLink(z, p, op) : null;
+    // sans lien : transfert au numéro du gérant (Wave toujours ; Orange / MTN / Moov quand CinetPay n'est pas en production)
+    const num = on && !url && (op === 'wave' || cinetpay.isSandbox()) ? payNums(z)[op] || null : null;
+    if (!url && !num) throw new PayError(403, `Le paiement ${L.name} n'est pas disponible pour ce forfait : choisis un autre moyen ou écris au gérant.`);
     // pas d'empilement : 3 paiements Wave en attente au plus par numéro
     const { rows: [n] } = await db.query("select count(*)::int n from payments where zone_id=$1 and phone=$2 and manual and status='pending' and created_at > now() - interval '2 days'", [z.id, tel]);
     if (n.n >= 3) throw new PayError(429, 'Tu as déjà des paiements en attente de vérification : patiente un peu, le gérant les vérifie.');
     const ref = L.pre + crypto.randomBytes(12).toString('hex').toUpperCase();
     await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,account_id,mac,manual,method)
        values($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, account?.id || null, payMac(req.body.mac), L.method]);
-    res.json({ ref, url, amount: p.price, op });
+    res.json({ ref, url, num, amount: p.price, op, name: L.name });
   } catch (e) { res.status(e.status || 400).json({ error: e.status ? e.message : 'Paiement indisponible, réessayez' }); }
 });
 const proofLimit = rateLimit({ windowMs: 10 * 60_000, max: 20, keyGenerator: (req) => 'pf:' + String(req.params.ref || '') });
@@ -873,7 +885,7 @@ app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {
     const { rows: [p] } = await db.query(`update payments set proof=$2, proof_at=now() where ref=$1 and manual and status='pending' returning id, zone_id, pricing_label, amount, phone, method`, [req.params.ref, img]);
     if (!p) throw new Error('Paiement introuvable ou déjà vérifié.');
     const { rows: [z] } = await db.query('select name from zones where id=$1', [p.zone_id]);
-    notify(`💰 Paiement ${p.method === 'OM' ? 'Orange Money' : 'Wave'} à vérifier — ${z?.name || ''}\n${p.pricing_label} · ${p.amount} F · +${p.phone}\nOuvre le tableau de bord → Paiements par lien pour voir la capture et valider.`, p.zone_id).catch(() => {});
+    notify(`💰 Paiement ${MAN_NAME[p.method] || 'Wave'} à vérifier — ${z?.name || ''}\n${p.pricing_label} · ${p.amount} F · +${p.phone}\nOuvre le tableau de bord → Paiements par lien pour voir la capture et valider.`, p.zone_id).catch(() => {});
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -2165,7 +2177,7 @@ app.post('/api/client/logout', async (req, res) => {
 app.get('/api/client/me', async (req, res) => {
   const s = await clientAuth(req, res); if (!s) return;
   try {
-    const { rows: [z] } = await db.query(`select z.id, z.name, z.locality, z.support_phone, z.dial_code, z.country, z.portal, z.pay_ops, z.wave_link, rs.sessions, rs.reported_at
+    const { rows: [z] } = await db.query(`select z.id, z.name, z.locality, z.support_phone, z.dial_code, z.country, z.portal, z.pay_ops, z.wave_link, z.pay_nums, rs.sessions, rs.reported_at
         from zones z left join router_status rs on rs.zone_id=z.id where z.id=$1`, [s.zone_id]);
     if (!z) return res.status(401).json({ error: 'Zone inconnue : reconnecte-toi' });
     const live = (user) => (z.reported_at && Date.now() - new Date(z.reported_at) < 10 * 60_000 ? (z.sessions || []) : [])
@@ -2708,7 +2720,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, z.pay_ops, z.wave_link, rs.wan,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, z.pay_ops, z.wave_link, z.pay_nums, rs.wan,
       (select count(*) from payments w where w.zone_id=z.id and w.manual and w.status='pending' and w.proof_at is not null)::int as wave_pending,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts,
       (select coalesce(sum(s.unread),0) from support_threads s where s.zone_id=z.id)::int as support_unread
@@ -2765,6 +2777,16 @@ function zoneFields(body, partial) {
     const o = {};
     for (const k of Object.keys(PAY_OPS_DEFAULT)) if (b.pay_ops?.[k] !== undefined) o[k] = Boolean(b.pay_ops[k]);
     out.pay_ops = JSON.stringify(o);
+  }
+  if (b.pay_nums !== undefined) {
+    const o = {};
+    for (const k of Object.keys(MAN_OPS)) {
+      const d = String(b.pay_nums?.[k] || '').replace(/\D/g, '');
+      if (!d) continue;
+      if (d.length < 8 || d.length > 15) throw new Error(`Numéro ${MAN_OPS[k].name} : 8 à 15 chiffres`);
+      o[k] = d;
+    }
+    out.pay_nums = JSON.stringify(o);
   }
   if (b.wave_link !== undefined) {
     const l = String(b.wave_link || '').trim();
@@ -3215,7 +3237,7 @@ const WAVE = {
     if (!p) throw new Error('Paiement inconnu');
     if (p.status !== 'pending') throw new Error('Déjà traité' + (p.reviewed_by ? ' par ' + p.reviewed_by : ''));
     if (b.action === 'no') {
-      const note = String(b.note || '').replace(/[<>]/g, '').trim().slice(0, 200) || (p.method === 'OM' ? 'Paiement non retrouvé sur le compte Orange Money.' : 'Paiement non retrouvé sur le compte Wave.');
+      const note = String(b.note || '').replace(/[<>]/g, '').trim().slice(0, 200) || `Paiement non retrouvé sur le compte ${MAN_NAME[p.method] || 'Wave'}.`;
       await db.query("update payments set status='failed', completed_at=now(), review_note=$2, reviewed_by=$3 where id=$1 and status='pending'", [p.id, note, who]);
       return { ok: true, status: 'failed' };
     }

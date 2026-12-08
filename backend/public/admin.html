@@ -642,11 +642,11 @@ details.note summary{cursor:pointer;font-weight:650}
 
     <section class="page" id="p-wavepay">
       <div class="pagehead"><h2>Paiements par lien</h2></div>
-      <div class="card" id="wpOps"><h3>💳 Moyens de paiement dans l'application Mon Wi-Fi</h3>
+      <div class="card" id="wpOps"><h3>💳 Moyens de paiement (application Mon Wi-Fi et portail)</h3>
         <p class="note" style="margin-top:0">Le client choisit son opérateur au moment de payer. Décoche ceux que tu ne veux pas proposer.
           Avec un <b>lien de paiement</b> (Wave, Orange Money) : le client paie dans son application, envoie la capture, et toi (ou un revendeur autorisé) tu valides ici.
           Sans lien, Orange Money, MTN MoMo et Moov Money passent par CinetPay (le code s'affiche tout seul).</p>
-        <div id="wpBoxes" style="display:flex;flex-wrap:wrap;gap:10px 22px;margin:6px 0 12px"></div>
+        <div id="wpBoxes" style="margin:6px 0 12px"></div>
         <label for="wpLink">Lien Wave Business général (facultatif)</label>
         <input id="wpLink" placeholder="https://pay.wave.com/m/M_ci_…/c/ci/" autocomplete="off" spellcheck="false">
         <p class="muted" style="font-size:13px;margin:6px 0 10px">Sert aux forfaits qui n'ont pas leur propre lien Wave ci-dessous : le montant du forfait y est ajouté automatiquement.
@@ -2140,13 +2140,16 @@ $('p-support').addEventListener('input', (e) => {
 $('p-support').addEventListener('keydown', (e) => { if (e.target.id === 'supTxt' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('supForm').requestSubmit(); });
 
 // ---------------------------------------------------------------- paiements Wave (lien Wave Business + capture)
-const WP_OPS = [['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money'], ['wave', '🔵 Wave (lien + capture)']];
+const WP_OPS = [['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money'], ['wave', '🔵 Wave']];
 let WPF = '0';
 async function loadWave(auto) {
   const zid = ZID, z = ZONES.find((x) => x.id === zid) || {};
   if (!auto) {
     const ops = { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) };
-    $('wpBoxes').innerHTML = WP_OPS.map(([k, l]) => `<label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:0"><input type="checkbox" data-wpop="${k}" ${ops[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
+    const nums = z.pay_nums || {};
+    $('wpBoxes').innerHTML = WP_OPS.map(([k, l]) => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 8px"><label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:0;min-width:210px"><input type="checkbox" data-wpop="${k}" ${ops[k] ? 'checked' : ''} style="width:auto"> ${l}</label>
+      <input data-wpnum="${k}" value="${esc(nums[k] || '')}" placeholder="Numéro qui reçoit (ex. 0707000000)" inputmode="numeric" autocomplete="off" style="flex:1;min-width:200px;max-width:280px"></div>`).join('') +
+      '<p class="muted" style="margin:4px 0 0;font-size:13px">Décoche un moyen pour le retirer de l’application et du portail, recoche-le pour le remettre. Le numéro sert quand il n’y a pas de lien de paiement (ou tant que CinetPay n’est pas en production) : le client envoie l’argent à ce numéro, puis tu valides dans la liste ci-dessous.</p>';
     $('wpLink').value = z.wave_link || '';
     const plans = await api('/paylinks?zone=' + encodeURIComponent(zid));
     if (zid !== ZID) return;
@@ -2162,7 +2165,7 @@ async function loadWave(auto) {
   const ST = { pending: '<span class="chip">à vérifier</span>', success: '<span class="chip ok">validé</span>', failed: '<span class="chip bad">refusé</span>', paid_no_stock: '<span class="chip warn">validé · sans stock</span>' };
   $('wpList').innerHTML = d.list.length ? d.list.map((p) => `<div class="wpi" style="display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)">
       ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-wpimg style="width:92px;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;flex:none">` : ''}
-      <div style="flex:1;min-width:0"><b>${p.method === 'OM' ? '🟠 Orange Money' : '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
+      <div style="flex:1;min-width:0"><b>${({ OM: '🟠 Orange Money', MTN: '🟡 MTN MoMo', MOOV: '🔵 Moov Money' })[p.method] || '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
         <span class="muted">+${esc(p.phone)} · ${p.proof_at ? 'capture reçue ' + esc(dt(p.proof_at)) : 'sans capture · demandé ' + esc(dt(p.created_at)) + ' : vérifie ce numéro dans ton application'}${p.recharge ? ' · recharge de compte' : ''}</span>
         ${p.code ? `<br>Code donné : <span class="code" style="font-size:13px">${esc(p.code)}</span>` : ''}
         ${p.reviewed_by && p.status !== 'pending' ? `<br><span class="muted">par ${esc(p.reviewed_by)}${p.review_note ? ' · « ' + esc(p.review_note) + ' »' : ''}</span>` : ''}
@@ -2197,11 +2200,12 @@ $('wpLinksSave').onclick = async () => {
 $('wpSave').onclick = async () => {
   const pay_ops = {}; document.querySelectorAll('[data-wpop]').forEach((c) => { pay_ops[c.dataset.wpop] = c.checked; });
   const wave_link = $('wpLink').value.trim();
-  if (pay_ops.wave && !wave_link && ![...document.querySelectorAll('#wpPlans [data-k="wave"]')].some((i) => i.value.trim())) return alert('Colle un lien de paiement Wave (général ou par forfait), ou décoche Wave.');
+  const pay_nums = {}; document.querySelectorAll('[data-wpnum]').forEach((i) => { pay_nums[i.dataset.wpnum] = i.value.replace(/\D/g, ''); });
+  if (pay_ops.wave && !wave_link && !pay_nums.wave && ![...document.querySelectorAll('#wpPlans [data-k="wave"]')].some((i) => i.value.trim())) return alert('Pour Wave : mets ton numéro Wave ou un lien de paiement (général ou par forfait), ou décoche Wave.');
   if (!Object.values(pay_ops).some(Boolean)) return alert('Garde au moins un moyen de paiement (sinon les clients ne pourront payer que par WhatsApp).');
   try {
-    await api('/zones/' + ZID, { method: 'PATCH', body: JSON.stringify({ pay_ops, wave_link }) });
-    const z = ZONES.find((x) => x.id === ZID); if (z) { z.pay_ops = pay_ops; z.wave_link = wave_link || null; }
+    await api('/zones/' + ZID, { method: 'PATCH', body: JSON.stringify({ pay_ops, wave_link, pay_nums }) });
+    const z = ZONES.find((x) => x.id === ZID); if (z) { z.pay_ops = pay_ops; z.wave_link = wave_link || null; z.pay_nums = Object.fromEntries(Object.entries(pay_nums).filter(([, v]) => v)); }
     $('wpMsg').textContent = 'Enregistré ✓ visible tout de suite dans l\'application.'; setTimeout(() => { $('wpMsg').textContent = ''; }, 4000);
   } catch (err) { oops(err); }
 };

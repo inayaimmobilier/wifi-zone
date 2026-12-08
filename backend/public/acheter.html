@@ -182,14 +182,16 @@ function renderOffers() {
 
 // ---- moyen de paiement : Orange, MTN, Moov par CinetPay ; Wave et Orange Money par le lien du gérant (capture + validation)
 const OPS = [['orange', 'Orange Money', '#FF7900', 'OM'], ['mtn', 'MTN MoMo', '#FFCB05', 'MTN'], ['moov', 'Moov Money', '#0066B3', 'MV'], ['wave', 'Wave', '#1DC8F1', 'W']];
-const NAME = { wave: 'Wave', orange: 'Orange Money' };
+const NAME = { wave: 'Wave', orange: 'Orange Money', mtn: 'MTN MoMo', moov: 'Moov Money' };
+const COLS = { wave: '#1DC8F1;color:#062a33', orange: '#FF7900;color:#fff', mtn: '#FFCB05;color:#222', moov: '#0066B3;color:#fff' };
 let OP = null;
 try { OP = localStorage.getItem('mwOp'); } catch (e) {}
 const lk = () => (chosen && chosen.links) || {};
-const byLink = (k) => k === 'wave' || (k === 'orange' && lk().orange);
+// vérifié par le gérant (lien ou transfert à son numéro) ; sinon CinetPay
+const byLink = (k) => k === 'wave' || !!lk()[k] || (ZONE.pay || {}).cp === false;
 function opsFor() {
-  const pay = ZONE.pay || { orange: true, mtn: true, moov: true };
-  return OPS.filter(([k]) => (k === 'wave' ? pay.wave || (pay.wave_on && lk().wave) : pay[k]));
+  const pay = ZONE.pay || { orange: true, mtn: true, moov: true }, on = pay.on || { wave: pay.wave_on };
+  return OPS.filter(([k]) => pay[k] || (on[k] && lk()[k]));
 }
 function renderOps() {
   const list = chosen && !accMode() || chosen ? opsFor() : [];
@@ -203,13 +205,17 @@ el('ops').onclick = (e) => { const b = e.target.closest('[data-op]'); if (!b) re
 // ---- paiement par lien : 1) ouvrir le lien et payer, 2) capture (facultative), 3) le gérant valide -> le code s'affiche
 function manStep(m, note) {
   el('payCard').hidden = true; el('man').hidden = false;
-  const n = m.op === 'orange' ? 'Orange Money' : 'Wave';
+  const n = NAME[m.op] || 'Wave', num = String(m.num || '').replace(/\D/g, '');
   el('man').innerHTML = '<div class="big">Paiement ' + n + ' · ' + fcfa(m.amount) + '</div><p class="center muted" style="margin:0">' + esc(m.label) + '</p>' +
-    '<ol class="steps"><li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li><li>Reviens ici : envoie la <b>capture d\'écran</b> du reçu si tu peux (sinon le gérant retrouve ton paiement avec ton numéro).</li><li>Le gérant vérifie : ton code s\'affiche ici tout seul.</li></ol>' +
-    '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (m.op === 'orange' ? '#FF7900;color:#fff' : '#1DC8F1;color:#062a33') + '">Ouvrir ' + n + '</a>' +
+    '<ol class="steps">' + (m.url ? '<li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li>'
+      : '<li>Envoie <b>' + fcfa(m.amount) + '</b> par ' + n + ' au numéro du gérant :<br><b style="font-size:20px;letter-spacing:.06em">' + esc(num.replace(/(\d{2})(?=\d)/g, '$1 ')) + '</b></li>') +
+    '<li>Reviens ici : envoie la <b>capture d\'écran</b> du reçu si tu peux (sinon le gérant retrouve ton paiement avec ton numéro).</li><li>Le gérant vérifie : ton code s\'affiche ici tout seul.</li></ol>' +
+    (m.url ? '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (COLS[m.op] || COLS.wave) + '">Ouvrir ' + n + '</a>'
+      : '<button class="btn" type="button" id="mCopy" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le numéro</button>') +
     (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">📷 Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
     '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || '⏳ En attente de la vérification du gérant…') + '</p>' +
     '<button class="btn" type="button" id="mDrop" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Annuler ce paiement</button>';
+  if (el('mCopy')) el('mCopy').onclick = () => { const b = el('mCopy'); (navigator.clipboard ? navigator.clipboard.writeText(num) : Promise.reject()).then(() => { b.textContent = 'Numéro copié ✓'; }, () => { b.textContent = num; }); };
   const f = el('mProof');
   if (f) f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
@@ -267,7 +273,7 @@ el('pay').onclick = async () => {
         body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, account: account || undefined, mac: q.get('mac') || undefined }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'Erreur');
-      const m = { ref: d.ref, url: d.url, amount: d.amount, op: d.op || OP, label: chosen.label };
+      const m = { ref: d.ref, url: d.url || null, num: d.num || null, amount: d.amount, op: d.op || OP, label: chosen.label };
       manSave(m); manStep(m);
       el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price);
       return;
