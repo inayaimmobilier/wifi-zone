@@ -826,10 +826,29 @@ async function payCheck(b) {
   }
   return { z, p, tel, account };
 }
+// Un seul achat en attente par client (même numéro, même compte ou même appareil) : il patiente jusqu'à la validation,
+// ou annule s'il n'a pas payé. Paiement vérifié par le gérant : 24 h ; Wave automatique / CinetPay : 15 min.
+const OP_OF = { WAVE: 'wave', OM: 'orange', MTN: 'mtn', MOOV: 'moov' };
+async function pendingOf(z, tel, account, mac) {
+  const { rows: [x] } = await db.query(`select p.ref, p.method, p.manual, p.pricing_label as label, p.amount, p.proof_at is not null as proof, p.provider_id, p.pricing_id, pr.pay_links, pr.price
+      from payments p left join pricings pr on pr.id=p.pricing_id
+     where p.zone_id=$1 and p.status='pending' and (p.phone=$2 or ($3::int is not null and p.account_id=$3) or ($4::text is not null and p.mac=$4))
+       and ((p.manual and p.created_at > now() - interval '24 hours') or (not p.manual and p.created_at > now() - interval '15 minutes'))
+     order by p.created_at desc limit 1`, [z.id, tel, account?.id || null, mac || null]);
+  if (!x) return null;
+  const op = OP_OF[x.method] || null;
+  const url = x.manual && op && LINK_OPS[op] ? payLink(z, { price: x.price, pay_links: x.pay_links }, op) : null;
+  return { ref: x.ref, op, label: x.label, amount: x.amount, manual: !!x.manual, proof: x.proof, auto: !x.manual && String(x.provider_id || '').startsWith('cos-'),
+    url, num: x.manual && op && !url ? payNums(z)[op] || null : null };
+}
+function pendingErr(res, pd) {
+  return res.status(409).json({ pending: pd, error: `Tu as déjà un achat en attente (${pd.label} · ${pd.amount} F). Patiente jusqu’à sa validation par le gérant : ton code s’affichera tout seul. Si tu n’as pas payé, annule-le pour en faire un autre.` });
+}
 app.post('/api/pay', payLimiter, async (req, res) => {
   let z, p, tel, account;
   try { ({ z, p, tel, account } = await payCheck(req.body || {})); }
   catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  try { const pd = await pendingOf(z, tel, account, payMac(req.body?.mac)); if (pd) return pendingErr(res, pd); } catch (e) { console.error('pendingOf', e.message); }
   // opérateur choisi dans l'application : il doit être activé par le gérant (page d'achat du portail : au moins un)
   const ops = payOps(z), op = String(req.body?.op || '');
   if (op ? !(CP_OPS.includes(op) && ops[op]) : !CP_OPS.some((k) => ops[k])) return res.status(403).json({ error: 'Ce moyen de paiement est désactivé : choisis-en un autre.' });
@@ -894,6 +913,8 @@ app.get('/api/payment/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (re
 app.post('/api/pay/wave', payLimiter, async (req, res) => {
   try {
     const { z, p, tel, account } = await payCheck(req.body || {});
+    const pd = await pendingOf(z, tel, account, payMac(req.body?.mac));
+    if (pd) return pendingErr(res, pd);
     const op = MAN_OPS[req.body?.op] ? req.body.op : 'wave', L = MAN_OPS[op];
     // Wave automatique : le client paie dans Wave, Wave nous prévient, le code s'affiche tout seul
     if (op === 'wave' && payOps(z).wave && wave.configured()) {
@@ -917,14 +938,30 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
     // sans lien : transfert au numéro du gérant (Wave toujours ; Orange / MTN / Moov quand CinetPay n'est pas en production)
     const num = on && !url && (op === 'wave' || cinetpay.isSandbox()) ? payNums(z)[op] || null : null;
     if (!url && !num) throw new PayError(403, `Le paiement ${L.name} n'est pas disponible pour ce forfait : choisis un autre moyen ou écris au gérant.`);
-    // pas d'empilement : 3 paiements Wave en attente au plus par numéro
-    const { rows: [n] } = await db.query("select count(*)::int n from payments where zone_id=$1 and phone=$2 and manual and status='pending' and created_at > now() - interval '2 days'", [z.id, tel]);
-    if (n.n >= 3) throw new PayError(429, 'Tu as déjà des paiements en attente de vérification : patiente un peu, le gérant les vérifie.');
     const ref = L.pre + crypto.randomBytes(12).toString('hex').toUpperCase();
     await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,account_id,mac,manual,method)
        values($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, account?.id || null, payMac(req.body.mac), L.method]);
+    notify(`🔔 Un client attend son ticket — ${z.name}\n${account ? 'Recharge ' : ''}${p.label} · ${p.price} F · ${L.name} · +${tel}\nVérifie le paiement puis valide dans WiFi Pro → Moyens de paiement.`, z.id).catch(() => {});
     res.json({ ref, url, num, amount: p.price, op, name: L.name });
   } catch (e) { res.status(e.status || 400).json({ error: e.status ? e.message : 'Paiement indisponible, réessayez' }); }
+});
+// Annuler un achat en attente (le client n'a pas payé). Impossible après l'envoi d'une capture : le gérant tranche.
+// Wave automatique : on demande d'abord à Wave, un paiement déjà fait n'est jamais annulé.
+app.post('/api/pay/:ref/cancel', rateLimit({ windowMs: 10 * 60_000, max: 20 }), async (req, res) => {
+  try {
+    const ref = String(req.params.ref || '');
+    if (!/^[A-Z]{2}[0-9A-F]{24}$/.test(ref)) throw new Error('Paiement inconnu');
+    const { rows: [p] } = await db.query('select id, status, provider_id, proof_at, manual from payments where ref=$1', [ref]);
+    if (!p) throw new Error('Paiement inconnu');
+    if (p.status === 'pending' && !p.manual) await finalize(p.id).catch(() => {});
+    const { rows: [x] } = await db.query(`update payments set status='cancelled', completed_at=now(), review_note=coalesce(review_note, 'Annulé par le client')
+       where id=$1 and status='pending' and proof_at is null returning id`, [p.id]);
+    if (x) return res.json({ ok: true });
+    const { rows: [n] } = await db.query('select status, proof_at from payments where id=$1', [p.id]);
+    if (n.status === 'success' || n.status === 'paid_no_stock') return res.json({ ok: false, paid: true });
+    if (n.status === 'pending') throw new Error('Ta capture est déjà envoyée : le gérant vérifie ce paiement, patiente.');
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 const proofLimit = rateLimit({ windowMs: 10 * 60_000, max: 20, keyGenerator: (req) => 'pf:' + String(req.params.ref || '') });
 app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {

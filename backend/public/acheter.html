@@ -228,7 +228,16 @@ function manStep(m, note) {
       m.sent = true; manSave(m); manStep(m);
     } catch (x) { el('mSt').textContent = '⚠️ ' + x.message; }
   };
-  el('mDrop').onclick = () => { if (confirm('Annuler ce paiement ? Ne le fais que si tu n\'as pas payé.')) { manSave(null); el('man').hidden = true; el('payCard').hidden = false; } };
+  el('mDrop').onclick = async () => {
+    if (!confirm('Annuler ce paiement ? Ne le fais que si tu n\'as pas payé.')) return;
+    try {
+      const r = await fetch('/api/pay/' + encodeURIComponent(m.ref) + '/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Annulation impossible');
+      if (d.paid) return manPoll(m);
+      manSave(null); clearTimeout(manT); el('man').hidden = true; el('payCard').hidden = false;
+    } catch (x) { el('mSt').textContent = '⚠️ ' + x.message; }
+  };
   manPoll(m);
 }
 let manT = null;
@@ -259,6 +268,17 @@ function shrink(file) {
     img.src = u;
   });
 }
+// un seul achat en attente : on reprend celui en cours (le client patiente, ou l'annule s'il n'a pas payé)
+function resumePending(pd) {
+  el('pay').disabled = false; if (chosen) el('pay').textContent = 'Payer ' + fcfa(chosen.price);
+  if (pd.manual) {
+    const m = { ref: pd.ref, url: pd.url || null, num: pd.num || null, amount: pd.amount, op: pd.op || 'wave', label: pd.label, sent: pd.proof };
+    manSave(m); manStep(m, '⏳ Tu as déjà cet achat en attente : patiente jusqu’à sa validation par le gérant, ou annule-le si tu n’as pas payé.');
+    return;
+  }
+  try { localStorage.setItem('lastPayment', pd.ref); } catch (e) {}
+  location.href = 'ticket.html?r=' + encodeURIComponent(pd.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : '');
+}
 el('pay').onclick = async () => {
   err('');
   const phone = el('phone').value.trim();
@@ -272,6 +292,7 @@ el('pay').onclick = async () => {
       const r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, account: account || undefined, mac: q.get('mac') || undefined }) });
       const d = await r.json();
+      if (r.status === 409 && d.pending) return resumePending(d.pending);
       if (!r.ok) throw new Error(d.error || 'Erreur');
       if (d.auto) {   // Wave automatique : la page Wave s'ouvre, puis la page du ticket affiche le code dès que Wave confirme
         try { localStorage.setItem('lastPayment', d.ref); } catch (e) {}
@@ -288,7 +309,8 @@ el('pay').onclick = async () => {
       body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, op: OP || undefined, account: account || undefined, mac: q.get('mac') || undefined })
     });
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'Erreur');
+    if (r.status === 409 && d.pending) return resumePending(d.pending);
+      if (!r.ok) throw new Error(d.error || 'Erreur');
     try { localStorage.setItem('lastPayment', d.payment_id); } catch (e) {}
     location.href = d.checkout_url;
   } catch (e) {

@@ -89,6 +89,52 @@
 
   // ---------- retours visuels
   let toastT;
+  // ---------- « Un client attend son ticket » : bips + bandeau tant qu'un paiement attend la validation
+  // (gérant, et revendeurs / caissiers à qui il a confié les paiements). Nouveau paiement : bip tout de suite ; ensuite toutes les 30 s.
+  const WAIT = { seen: new Set(), last: 0, ctx: null, mute: 0 };
+  function audio() { try { WAIT.ctx = WAIT.ctx || new (window.AudioContext || window.webkitAudioContext)(); if (WAIT.ctx.state === 'suspended') WAIT.ctx.resume(); } catch (e) {} return WAIT.ctx; }
+  document.addEventListener('pointerdown', audio, { once: true, capture: true });   // le son est autorisé après un premier toucher
+  function beep() {
+    const c = audio();
+    if (c) [0, 0.28, 0.56].forEach((t) => {
+      const o = c.createOscillator(), g = c.createGain(), at = c.currentTime + t;
+      o.type = 'square'; o.frequency.value = t === 0.28 ? 1560 : 1250;
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.3, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
+      o.connect(g); g.connect(c.destination); o.start(at); o.stop(at + 0.22);
+    });
+    try { navigator.vibrate && navigator.vibrate([220, 120, 220]); } catch (e) {}
+  }
+  function waitBar(list) {
+    let b = document.getElementById('waitBar');
+    if (!list.length) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement('div'); b.id = 'waitBar';
+      b.style.cssText = 'position:fixed;left:10px;right:10px;bottom:calc(74px + var(--safe-b, 0px));z-index:40;background:#B3261E;color:#fff;border-radius:14px;padding:11px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 18px rgba(0,0,0,.25);font-weight:700;animation:wpPulse 1.4s infinite';
+      document.body.appendChild(b);
+      if (!document.getElementById('wpPulseCss')) { const st = document.createElement('style'); st.id = 'wpPulseCss'; st.textContent = '@keyframes wpPulse{0%,100%{transform:none}50%{transform:scale(1.02)}}'; document.head.appendChild(st); }
+      b.onclick = (e) => {
+        if (e.target.closest('[data-mute]')) { WAIT.mute = Date.now() + 10 * 60_000; toast('Bips coupés 10 minutes'); return; }
+        b.remove(); go('more', 'wave');
+      };
+    }
+    const p = list[0], n = list.length;
+    b.innerHTML = `<span style="font-size:22px">🔔</span><span style="flex:1;min-width:0">${n > 1 ? n + ' clients attendent leur ticket' : 'Un client attend son ticket'}<br><small style="font-weight:600;opacity:.9">${esc(p.label)} · ${F(p.amount)} · +${esc(p.phone)} — touche pour valider</small></span>` +
+      `<button type="button" data-mute style="background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:10px;padding:8px 9px;font-weight:800">🔕</button>`;
+  }
+  async function pollWait() {
+    if (!S.token || document.hidden) return;
+    const adm = S.role === 'admin';
+    if (adm && !S.zone) return;
+    if (!adm) { if (!S.me) return; if (!S.me.perms?.payments) return waitBar([]); }
+    let d; try { d = await api('/wave' + (adm ? '?' + zq() : '')); } catch (e) { return; }
+    const list = (d.list || []).filter((p) => p.status === 'pending');
+    waitBar(S.sub === 'wave' || S.view === 'wave' ? [] : list);
+    const fresh = list.some((p) => !WAIT.seen.has(p.id));
+    list.forEach((p) => WAIT.seen.add(p.id));
+    if (list.length && Date.now() > WAIT.mute && (fresh || Date.now() - WAIT.last > 30_000)) { WAIT.last = Date.now(); beep(); }
+  }
+  setInterval(pollWait, 10_000);
+  setTimeout(pollWait, 3000);
   function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, 2600); }
   const oops = (e) => { if (e && e.message !== '401') toast(e.message || 'Erreur', true); };
   function sheet(html, mount) {
