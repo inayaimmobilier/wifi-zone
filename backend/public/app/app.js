@@ -581,6 +581,7 @@
           ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
           ${it('devices', 'shield', 'Accès libres', 'Appareils sans code, ou bloqués')}
           ${it('usage', 'chart', 'Consommation', 'Par heure, jour, mois · classement des clients')}
+          ${it('livebw', 'gauge', 'Bande passante en direct', 'Qui utilise internet maintenant, appareil par appareil')}
           ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}</div>
         <div class="sec-title">Administration</div><div class="list">
           ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
@@ -1377,6 +1378,49 @@
     })();
   };
   VIEWS.rmsg = VIEWS.msgs;
+  // ---------- Bande passante en direct : tous les appareils (avec code, accès libres, sans code, équipements)
+  let bwF = 'all', bwTok = 0;
+  const rate = (b) => { b = Number(b) || 0; return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1).replace('.', ',') + ' Mb/s' : b >= 1e3 ? Math.round(b / 1e3) + ' kb/s' : (b ? b + ' b/s' : '0'); };
+  VIEWS.livebw = async (v) => {
+    setTitle('Bande passante en direct', zoneObj().name);
+    const tok = ++bwTok, here = S.sub || S.view;
+    const KIND = { code: ['🎟️', 'Avec code'], free: ['🔓', 'Accès libre'], none: ['⏳', 'Sans code'] };
+    const ico = (x) => ({ phone: '📱', tablet: '📟', pc: '💻', tv: '📺' })[x.dt] || KIND[x.kind][0];
+    v.innerHTML = `${back()}<div id="bwTop"></div>
+      <div class="chips">${[['all', 'Tous'], ['code', 'Avec code'], ['free', 'Accès libres'], ['none', 'Sans code']].map(([k, l]) => `<button class="chip ${bwF === k ? 'on' : ''}" data-bf="${k}">${l}<span class="n" data-bn="${k}"></span></button>`).join('')}</div>
+      <div class="list" id="bwList"><p class="note">Chargement…</p></div>
+      <p class="note" style="margin-top:10px">Mis à jour toutes les 10 s pendant que cet écran est ouvert. Le volume « aujourd’hui » compte aussi les appareils sans code et les accès libres.</p>`;
+    bindBack(v);
+    $$('[data-bf]', v).forEach((b) => { b.onclick = () => { bwF = b.dataset.bf; $$('[data-bf]', v).forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
+    let d = null;
+    function draw() {
+      if (!d) return;
+      const tot = d.total || d.sum, max = Math.max(1, tot.down, d.sum.down);
+      $('#bwTop', v).innerHTML = `<div class="kpi hero" style="margin-bottom:12px"><div style="display:flex;justify-content:space-around;text-align:center;gap:10px">
+        <div><div style="font-size:12px;opacity:.8">↓ Réception</div><b style="font-size:26px">${rate(tot.down)}</b></div>
+        <div><div style="font-size:12px;opacity:.8">↑ Envoi</div><b style="font-size:26px">${rate(tot.up)}</b></div>
+        <div><div style="font-size:12px;opacity:.8">Appareils</div><b style="font-size:26px">${d.list.length}</b></div></div>
+        <div style="text-align:center;font-size:12px;opacity:.75;margin-top:6px">${d.age == null ? 'En attente du premier relevé du routeur (jusqu’à 1 min)…' : d.age > 40 ? '⚠️ dernier relevé il y a ' + d.age + ' s' : '● en direct · relevé il y a ' + d.age + ' s'}</div></div>`;
+      ['all', 'code', 'free', 'none'].forEach((k) => { const n = $(`[data-bn="${k}"]`, v); if (n) n.textContent = k === 'all' ? d.list.length : d.list.filter((x) => x.kind === k).length; });
+      const l = d.list.filter((x) => bwF === 'all' || x.kind === bwF);
+      $('#bwList', v).innerHTML = l.map((x) => {
+        const pct = Math.round(x.down * 100 / max), nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5));
+        const sub = [x.code ? `<span class="code">${esc(x.code)}</span>${x.plan ? ' · ' + esc(x.plan) : ''}` : KIND[x.kind][1], x.ip, x.phone ? '+' + esc(x.phone) : '',
+          (x.today_dl + x.today_ul) > 0 ? 'aujourd’hui ' + vol(x.today_dl + x.today_ul) : ''].filter(Boolean).join(' · ');
+        return `<div class="item" style="cursor:default;display:block"><div style="display:flex;gap:10px;align-items:center"><div class="av">${ico(x)}</div>
+          <div class="tx" style="flex:1;min-width:0"><b>${esc(nm)}</b><span>${sub}</span></div>
+          <div class="rt" style="text-align:right;white-space:nowrap"><b>↓ ${rate(x.down)}</b><span class="note">↑ ${rate(x.up)}</span></div></div>
+          <div style="height:6px;border-radius:3px;background:var(--line);margin-top:8px;overflow:hidden"><div style="height:100%;width:${Math.min(100, pct)}%;background:linear-gradient(90deg,var(--brand2),var(--accent));transition:width .6s"></div></div>
+          ${x.down > 0 ? `<div class="note" style="font-size:11px;margin-top:2px">${pct} % du débit reçu</div>` : ''}</div>`;
+      }).join('') || emptyBox('wifi', d.age == null ? 'Le routeur n’a pas encore envoyé de relevé.' : 'Aucun appareil dans cette catégorie.');
+    }
+    (async () => { while (tok === bwTok && (S.sub || S.view) === here && S.token && document.body.contains(v)) {
+      if (document.visibilityState === 'visible') {
+        try { d = await api('/bw-live?' + zq()); draw(); } catch (e) { if (!d) $('#bwList', v).innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+      }
+      await new Promise((r) => setTimeout(r, 4000));
+    } })();
+  };
   // ---------- Clients Mon Wi-Fi : chaque client a un compte (numéro, nom, prénoms) ; ses codes lui sont rattachés
   let cliQ = '';
   const vol = (b) => { b = Number(b) || 0; return b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' Go' : b >= 1048576 ? Math.round(b / 1048576) + ' Mo' : Math.round(b / 1024) + ' Ko'; };

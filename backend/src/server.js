@@ -1376,6 +1376,22 @@ app.get('/api/router/sync', async (req, res) => {
       ? `:do { :local k [/system scheduler find name="wz-watch"]; :if ([:len $k]=0) do={ /system scheduler add name=wz-watch interval=${ws}s on-event=wz-watch start-time=startup policy=ftp,reboot,read,write,test,policy; :log info "sync-tickets : veille rapide toutes les ${ws} s" } ` +
         `else={ :if ([/system scheduler get $k interval] != [:totime "${ws}s"]) do={ /system scheduler set $k interval=${ws}s } } } on-error={}`
       : ':do { /system scheduler remove [find name="wz-watch"] } on-error={}');
+    // Bande passante en direct : tous les appareils du réseau (avec code, accès libre, sans code, équipements)
+    const liveUrl = `${PUBLIC_URL}/api/router/live?zone=${z.id}&token=${z.router_token}`;
+    const lsrc = ':global wzLiveOn; :global wzLiveTick; :if ([:typeof $wzLiveOn] != "num") do={ :set wzLiveOn 0 }; :if ([:typeof $wzLiveTick] != "num") do={ :set wzLiveTick 0 }; ' +
+      ':set wzLiveTick ($wzLiveTick + 1); :local wan2 ([:len [/ip route find where comment="wz-wan2" active=yes]] > 0); ' +
+      ':if ((($wzLiveOn > 0) && !$wan2) || ($wzLiveTick >= 6)) do={ :set wzLiveTick 0; :if ($wzLiveOn > 0) do={ :set wzLiveOn ($wzLiveOn - 1) }; ' +
+      ':local d "v=1"; :do { :local q [/queue simple find name="TOTAL-VILLAGE"]; :if ([:len $q] > 0) do={ :set d ($d . "\\nt=" . [/queue simple get $q rate] . ";" . [/queue simple get $q bytes]) } } on-error={}; ' +
+      ':local n 0; :foreach h in=[/ip hotspot host find] do={ :set n ($n + 1); :if ($n <= 400) do={ :local f "-"; ' +
+      ':do { :if ([/ip hotspot host get $h bypassed]) do={ :set f "b" } else={ :if ([/ip hotspot host get $h authorized]) do={ :set f "a" } } } on-error={}; ' +
+      ':do { :set d ($d . "\\nx=" . [/ip hotspot host get $h mac-address] . ";" . [/ip hotspot host get $h address] . ";" . [/ip hotspot host get $h bytes-in] . ";" . [/ip hotspot host get $h bytes-out] . ";" . $f) } on-error={} } }; ' +
+      `:do { :local r [/tool fetch url="${liveUrl}" mode=https check-certificate=yes http-method=post http-header-field="Content-Type: text/plain" http-data=$d output=user as-value]; ` +
+      ':if (($r->"data") = "1") do={ :set wzLiveOn 6 } } on-error={} }';
+    const LV = rscStr(lsrc);
+    lines.push(`:do { :local s [/system script find name="wz-live"]; :if ([:len $s]=0) do={ /system script add name=wz-live policy=ftp,reboot,read,write,test,policy source="${LV}" } ` +
+      `else={ :if ([/system script get $s source] != "${LV}") do={ /system script set $s source="${LV}" } } } on-error={ :log warning "sync-tickets : suivi en direct non installe" }`);
+    lines.push(':do { :if ([:len [/system scheduler find name="wz-live"]]=0) do={ /system scheduler add name=wz-live interval=10s on-event=wz-live start-time=startup policy=ftp,reboot,read,write,test,policy; ' +
+      ':log info "sync-tickets : suivi de la bande passante en direct installe" } } on-error={}');
     // Fréquence de synchro choisie dans le tableau de bord (le routeur règle lui-même son planificateur)
     const iv = SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30;
     lines.push(`:do { :local s [/system scheduler find name="sync-tickets"]; :if ([/system scheduler get $s interval] != [:totime "${iv}s"]) do={ ` +
@@ -1849,6 +1865,45 @@ function devInfo(hn, mac) {
   for (const [re, brand, type, model] of DEV_BRANDS) if (re.test(name)) return { host: name, dt: type, db: brand + (model && !name.toLowerCase().startsWith(model.toLowerCase()) ? ' ' + model : '') };
   return name ? { host: name, dt: priv ? 'phone' : '', db: '' } : { dt: priv ? 'phone' : '', db: '', priv };
 }
+const BW = new Map();        // zone -> { at, total, hosts: Map(mac -> relevé et débit) }
+const BW_WATCH = new Map();  // zone -> fin de la période « quelqu'un regarde » (le routeur envoie alors toutes les 10 s)
+app.post('/api/router/live', express.text({ type: () => true, limit: '200kb' }), async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  try {
+    const now = Date.now(), cur = BW.get(z.id) || { hosts: new Map() }, hosts = new Map(), add = new Map();
+    let total = null;
+    for (const line of String(req.body || '').split(/\r?\n/)) {
+      const i = line.indexOf('='); if (i < 1) continue;
+      const k = line.slice(0, i), v = line.slice(i + 1);
+      if (k === 't') {   // file TOTAL-VILLAGE : débit "envoi/réception" (bit/s) ; octets
+        const [rate] = v.split(';'); const [up, down] = String(rate || '').split('/').map(Number);
+        if (Number.isFinite(up) && Number.isFinite(down)) total = { up, down };
+      } else if (k === 'x' && hosts.size < 400) {   // appareil : mac ; ip ; octets reçus du client ; octets envoyés au client ; a/b/-
+        const [m, ip, bi, bo, f] = v.split(';'); const mac = String(m || '').toUpperCase();
+        if (!MAC_RE.test(mac)) continue;
+        const h = { ip: IPV4.test(ip || '') ? ip : '', i: Number(bi) || 0, o: Number(bo) || 0, f: f === 'a' || f === 'b' ? f : '-', t: now, up: 0, down: 0 };
+        const p = cur.hosts.get(mac);
+        if (p) {
+          const dt = (now - p.t) / 1000, di = h.i >= p.i ? h.i - p.i : h.i, dO = h.o >= p.o ? h.o - p.o : h.o;
+          if (dt >= 3 && dt <= 400) { h.up = Math.round(di * 8 / dt); h.down = Math.round(dO * 8 / dt); }
+          if (h.f !== 'a' && dt <= 400 && di + dO > 0) add.set('dev:' + mac, { mac, dl: dO, ul: di });
+        }
+        hosts.set(mac, h);
+      }
+    }
+    BW.set(z.id, { at: now, total, hosts });
+    if (add.size) {
+      const tz = TIMEZONES[z.country] || 'Africa/Abidjan', rows = [...add];
+      const args = [z.id, rows.map((r) => r[0]), rows.map((r) => r[1].mac), rows.map((r) => r[1].dl), rows.map((r) => r[1].ul)];
+      const un = 'from unnest($2::text[],$3::text[],$4::bigint[],$5::bigint[]) x(l,m,d,u)';
+      await db.query(`insert into usage_hourly(zone_id,hour,login,mac,dl,ul) select $1, date_trunc('hour', now()), l, m, d, u ${un}
+        on conflict (zone_id, hour, login) do update set dl=usage_hourly.dl+excluded.dl, ul=usage_hourly.ul+excluded.ul, mac=excluded.mac`, args);
+      await db.query(`insert into usage_daily(zone_id,day,login,mac,dl,ul) select $1, (now() at time zone '${tz}')::date, l, m, d, u ${un}
+        on conflict (zone_id, day, login) do update set dl=usage_daily.dl+excluded.dl, ul=usage_daily.ul+excluded.ul, mac=excluded.mac`, args);
+    }
+    res.type('text/plain').send((BW_WATCH.get(z.id) || 0) > now ? '1' : '0');
+  } catch (e) { console.error('router/live', e.message); res.type('text/plain').send('0'); }
+});
 app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
@@ -3229,6 +3284,43 @@ app.get('/api/admin/stats', async (req, res) => {
 });
 
 // Suivi en direct d'une zone : état du routeur, clients connectés, courbe 24 h, alertes
+app.get('/api/admin/bw-live', async (req, res) => {
+  try {
+    const zone = String(req.query.zone || '');
+    if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+    BW_WATCH.set(zone, Date.now() + 45_000);
+    LIVE.set(zone, Date.now() + 60_000);
+    const b = BW.get(zone);
+    const [{ rows: [st] }, { rows: free }] = await Promise.all([
+      db.query('select sessions from router_status where zone_id=$1', [zone]),
+      db.query('select mac, name, kind from device_access where zone_id=$1', [zone]),
+    ]);
+    const sess = new Map((st?.sessions || []).map((x) => [String(x.mac || '').toUpperCase(), x]));
+    const fa = new Map(free.map((x) => [x.mac.toUpperCase(), x]));
+    const list = b ? [...b.hosts].map(([mac, h]) => {
+      const se = sess.get(mac), d = fa.get(mac);
+      return { mac, ip: h.ip, up: h.up, down: h.down, kind: h.f === 'a' ? 'code' : h.f === 'b' ? 'free' : 'none',
+        code: se?.user || null, name: d?.name || se?.host || '', dt: se?.dt || '', brand: se?.db || '' };
+    }) : [];
+    // nom du client (compte Mon Wi-Fi) et volume du jour de chaque appareil
+    const codes = list.filter((x) => x.code).map((x) => x.code);
+    const { rows: who } = codes.length ? await db.query(`select t.code, p.label, c.first_name, c.last_name, c.phone from tickets t join pricings p on p.id=t.pricing_id
+        left join clients c on c.id=t.client_id where t.zone_id=$1 and t.code = any($2)`, [zone, codes]) : { rows: [] };
+    const W = new Map(who.map((x) => [x.code, x]));
+    const keys = list.map((x) => (x.code || 'dev:' + x.mac));
+    const { rows: vol } = keys.length ? await db.query(`select login, sum(dl)::float8 as dl, sum(ul)::float8 as ul from usage_hourly
+        where zone_id=$1 and hour >= date_trunc('day', now()) and login = any($2) group by login`, [zone, keys]) : { rows: [] };
+    const V = new Map(vol.map((x) => [x.login, x]));
+    for (const x of list) {
+      const w = x.code && W.get(x.code); const v = V.get(x.code || 'dev:' + x.mac);
+      if (w) { x.plan = w.label; if (w.first_name) { x.who = `${w.first_name} ${w.last_name || ''}`.trim(); x.phone = w.phone; } }
+      x.today_dl = v ? v.dl : 0; x.today_ul = v ? v.ul : 0;
+    }
+    list.sort((a, b2) => (b2.down + b2.up) - (a.down + a.up) || (b2.today_dl - a.today_dl));
+    const sum = list.reduce((a, x) => ({ up: a.up + x.up, down: a.down + x.down }), { up: 0, down: 0 });
+    res.set('Cache-Control', 'no-store').json({ age: b ? Math.round((Date.now() - b.at) / 1000) : null, total: b?.total || null, sum, list });
+  } catch (e) { console.error('admin/bw-live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
 app.get('/api/admin/live', async (req, res) => {
   try {
     const zone = req.query.zone;
