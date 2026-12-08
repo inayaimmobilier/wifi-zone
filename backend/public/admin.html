@@ -637,6 +637,8 @@ details.note summary{cursor:pointer;font-weight:650}
         <p class="note" style="margin-top:0">Un clic suffit : l'application marche <b>même sans forfait</b> (le client peut payer, consulter son solde, recevoir un transfert).
           Le routeur suit aussi tous les sous-domaines de l'application.</p>
         <div class="stapps" id="stApps"></div>
+        <p class="note">💰 <b>CinetPay</b> (paiement des forfaits sur la page d'achat) est <b>toujours autorisé</b> : sans lui, personne ne pourrait acheter de forfait.
+          Retirer Wave ici bloque l'application Wave sans forfait (le client peut toujours payer par Orange Money, MTN ou Moov via CinetPay).</p>
       </div>
       <div class="card"><h3>＋ Ajouter un site ou une autre application</h3>
         <form id="stForm" class="form">
@@ -2015,12 +2017,11 @@ async function loadSites() {
 // Adresses connues des applications de paiement (Côte d'Ivoire). Chaque domaine couvre ses sous-domaines (api., pay., cdn.…).
 // Si une application ne s'ouvre pas sans forfait, ajoute l'adresse manquante avec ＋ sur sa ligne.
 const PAY_APPS = [
-  { n: 'Wave', i: '🐧', c: '#1DC8F2', h: ['wave.com', 'sendwave.com'] },
+  { n: 'Wave', i: '🐧', c: '#1DC8F2', h: ['wave.com', 'pay.wave.com', 'sendwave.com'] },
   { n: 'Orange Money', i: '🟠', c: '#FF7900', h: ['orange.ci', 'orange.com', 'orange-money.com', 'orange-sonatel.com'] },
   { n: 'MTN MoMo', i: '🟡', c: '#FFCB05', h: ['mtn.ci', 'mtn.com', 'momo.africa', 'mtn.co.za'] },
   { n: 'Moov Money', i: '🔵', c: '#0067B1', h: ['moov-africa.ci', 'moov.ci', 'moov-africa.com'] },
   { n: 'Djamo', i: '💳', c: '#6C3BF4', h: ['djamo.com', 'djamo.io', 'djamo.ci'] },
-  { n: 'CinetPay', i: '💰', c: '#1A9E5C', h: ['cinetpay.com', 'cinetpay.co', 'cinetpay.net'] },
 ];
 $('stForm').onsubmit = async (e) => {
   e.preventDefault();

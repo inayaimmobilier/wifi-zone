@@ -221,6 +221,13 @@ const migrated = (async () => {
        kind text not null check (kind in ('allow','block')), note text, created_at timestamptz not null default now(), unique (zone_id, host))`,
     'alter table zones add column if not exists sites_hash text',
     'alter table site_rules add column if not exists app text',   // application (Wave, Orange Money…) : groupe d'adresses
+    // Wave était ouverte d'office par la configuration de départ du routeur : elle passe dans la liste blanche de chaque zone
+    // (visible dans le tableau de bord, le gérant peut la retirer). Une seule fois par zone.
+    'alter table zones add column if not exists wave_seeded boolean not null default false',
+    `insert into site_rules(zone_id, host, kind, note, app)
+       select z.id, h, 'allow', 'Application de paiement', 'Wave' from zones z cross join unnest(array['wave.com','pay.wave.com','sendwave.com']) h
+        where not z.wave_seeded on conflict (zone_id, host) do nothing`,
+    'update zones set wave_seeded=true where not wave_seeded',
     // « Écrire au gérant » : conversations des clients (sans forfait), réponses du gérant
     `create table if not exists support_threads (
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, token_hash text not null unique,
@@ -1254,6 +1261,8 @@ function normSite(v) {
   h = h.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^\*?\./, '').replace(/^www\./, '').replace(/\.$/, '');
   return h;
 }
+const PAY_ALWAYS = ['cinetpay.com', 'cinetpay.co', 'cinetpay.net'];
+const PAY_ALWAYS_IP = ['cinetpay.com', 'checkout.cinetpay.com', 'api-checkout.cinetpay.com', 'api.cinetpay.co', 'api.cinetpay.net'];
 async function sitesScript(zoneId) {
   const { rows } = await db.query('select id, host, kind from site_rules where zone_id=$1 order by kind, host', [zoneId]);
   const cmds = [
@@ -1263,7 +1272,18 @@ async function sitesScript(zoneId) {
     '/ip firewall address-list remove [find comment="wz-site"]',
     '/ip firewall filter remove [find comment="wz-site"]',
     '/ip firewall nat remove [find comment="wz-site"]',
+    // Anciennes lignes fixes de la configuration de départ (Wave, CinetPay, WhatsApp) : invisibles dans le tableau de bord,
+    // elles ouvraient l'application Wave à tous. Désormais tout passe par la plateforme (ci-dessous + liste blanche).
+    ':do { /ip hotspot walled-garden remove [find dynamic=no comment~"^(Wave|CinetPay|WhatsApp)"] } on-error={}',
+    ':do { /ip hotspot walled-garden ip remove [find dynamic=no comment~"^(HTTPS CinetPay|HTTPS Wave|WhatsApp)"] } on-error={}',
+    '/ip hotspot walled-garden remove [find comment="wz-pay"]',
+    '/ip hotspot walled-garden ip remove [find comment="wz-pay"]',
   ];
+  // Paiement des forfaits (CinetPay) : toujours autorisé avant connexion, sinon personne ne peut acheter sans forfait
+  for (const h of PAY_ALWAYS) {
+    cmds.push(`/ip hotspot walled-garden add action=allow dst-host="*.${h}" comment="wz-pay"`, `/ip hotspot walled-garden add action=allow dst-host="${h}" comment="wz-pay"`);
+  }
+  for (const h of PAY_ALWAYS_IP) cmds.push(`/ip hotspot walled-garden ip add action=accept dst-host="${h}" comment="wz-pay"`);
   const allow = rows.filter((r) => r.kind === 'allow'), block = rows.filter((r) => r.kind === 'block');
   // règles EN TÊTE du pare-feu (avant « connexions établies acceptées »), après les règles dynamiques du hotspot
   const top = (r) => `:do { :local f [/ip firewall filter find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall filter add ${r} place-before=[:pick $f 0] } else={ /ip firewall filter add ${r} } }`;
@@ -2485,6 +2505,10 @@ app.post('/api/admin/zones', async (req, res) => {
       if (!f.support_phone) throw new Error('Numéro invalide');
     }
     const z = await createZone(db, { ...f, country });
+    // Wave autorisée d'office (paiement sans forfait), comme pour les zones existantes : le gérant peut la retirer
+    await db.query(`insert into site_rules(zone_id, host, kind, note, app) select $1, h, 'allow', 'Application de paiement', 'Wave'
+       from unnest(array['wave.com','pay.wave.com','sendwave.com']) h on conflict (zone_id, host) do nothing`, [z.id]).catch(() => {});
+    await db.query('update zones set wave_seeded=true where id=$1', [z.id]).catch(() => {});
     res.json({ id: z.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
