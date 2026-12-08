@@ -1001,8 +1001,11 @@ app.get('/api/router/sync', async (req, res) => {
     // Sites autorisés sans forfait / sites interdits : réappliqués quand la liste change
     const ss = await sitesScript(z.id);
     if (ss.hash !== (z.sites_hash || null) && !(ss.cmds.length === 6 && !z.sites_hash)) {
-      lines.push(`:do { ${ss.cmds.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=sites&h=${ss.hash}" mode=https check-certificate=yes output=none; ` +
-        `:log info "sync-tickets : sites autorises / interdits mis a jour" } on-error={ :log warning "sync-tickets : sites autorises / interdits non mis a jour" }`);
+      // Chaque étape est interprétée à part (:parse) : une commande que ce RouterOS refuse ne bloque plus toute la
+      // liste (avant, une seule erreur empêchait d'autoriser l'application). L'étape refusée est notée dans le journal.
+      const steps = ss.cmds.map((c, i) => `:do { [[:parse "${rscStr(c)}"]] } on-error={ :set e ($e + 1); :log warning "sync-tickets : sites, etape ${i + 1} refusee" }`);
+      lines.push(`:do { :local e 0; ${steps.join('; ')}; /tool fetch url="${PUBLIC_URL}/api/router/cfg-ack?zone=${z.id}&token=${z.router_token}&k=sites&h=${ss.hash}" mode=https check-certificate=yes output=none; ` +
+        `:log info ("sync-tickets : sites autorises / interdits mis a jour, erreurs : " . $e) } on-error={ :log warning "sync-tickets : sites autorises / interdits non mis a jour" }`);
     }
     // Portail : nouvelle version (réglages, nom, numéro ou mise à jour de la plateforme) -> le routeur la télécharge
     // dans son dossier hotspot, puis confirme. Si un téléchargement échoue, il réessaiera à la synchro suivante.
