@@ -614,7 +614,42 @@ function rememberCode(c) {
 }
 const CODE_ST = { merged: ['ajouté', '#18876C'], acct: ['ajouté au compte', '#18876C'], done: ['terminé', '#8696A0'], off: ['suspendu', '#C0392B'], used: ['utilisé', '#0A7FA0'], new: ['jamais utilisé', '#B7791F'] };
 // « Mes codes » replié : la liste ne se charge et ne s'affiche que quand le client touche le titre
-let codesOpen = false;
+let codesOpen = false, CODES = [];
+// code encore valable : jamais utilisé ou en cours d'utilisation (ni terminé, ni suspendu, ni ajouté à un autre)
+const codeOk = (c) => c.current ? !(ME && (ME.expired || ME.disabled)) : c.state === 'new' || c.state === 'used';
+const hsLink = (code) => 'http://login.wifi/login?username=' + encodeURIComponent(code) + '&password=' + encodeURIComponent(code);
+// toucher un code de la liste : me connecter avec, le suivre dans l'application, ou ajouter son temps au code actuel
+function myCodeSheet(c) {
+  const st = !c.current && c.state === 'new' && canStack();
+  sheet(`<h3 class="center">Code <span class="code">${esc(c.code)}</span></h3><p class="center small muted">${esc(c.label)}${c.current ? ' · code suivi par l’application' : c.state === 'used' ? ' · déjà commencé' : ' · jamais utilisé'}</p>
+    ${c.current ? '' : '<button class="btn" id="cUse">Utiliser ce code maintenant</button>'}
+    ${st ? `<button class="btn alt" id="cStack">Ajouter son temps à mon code ${esc(ME.code)}</button>` : ''}
+    <a class="btn ${c.current ? '' : 'alt'}" href="${hsLink(c.code)}" style="text-decoration:none">Me connecter au Wi-Fi avec ce code</a>
+    <button class="btn alt" id="cCopy" style="background:none">Copier le code</button>
+    <button class="btn alt" id="cX" style="background:none">Fermer</button>`);
+  $('cX').onclick = closeSheet;
+  $('cCopy').onclick = () => { navigator.clipboard?.writeText(c.code).then(() => toast('Code copié'), () => toast(c.code)); };
+  if ($('cUse')) $('cUse').onclick = async () => {
+    $('cUse').disabled = true; $('cUse').textContent = 'Un instant…';
+    try {
+      await useCode(c.code);
+      sheet(`<div class="ok-ic">✓</div><h3 class="center">L’application suit maintenant ${esc(c.code)}</h3>
+        <p class="center small muted">Connecte-toi au Wi-Fi avec ce code : son temps démarre à la 1<sup>re</sup> connexion.</p>
+        <a class="btn" href="${hsLink(c.code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>
+        <button class="btn alt" id="cOk" style="background:none">Plus tard</button>`);
+      $('cOk').onclick = closeSheet;
+    } catch (e) { toast(e.message || 'Impossible, réessaie.'); myCodeSheet(c); }
+  };
+  if ($('cStack')) $('cStack').onclick = async () => {
+    $('cStack').disabled = true; $('cStack').textContent = 'Ajout…';
+    try {
+      const r = await stackCode(c.code);
+      sheet(`<div class="ok-ic">✓</div><h3 class="center">Temps ajouté</h3><p class="center muted">${esc(r.label)} ajouté à ton code <b>${esc(r.code)}</b>${r.added_s ? ' (+' + dhm(r.added_s) + ')' : ''}.<br>Le routeur l’applique dans 1 à 2 minutes ; ta connexion se relance toute seule.</p><button class="btn" id="cOk">Super !</button>`);
+      $('cOk').onclick = closeSheet; refresh();
+    } catch (e) { toast(e.message || 'Ajout impossible, réessaie.'); myCodeSheet(c); }
+  };
+}
+$('mCodesList').addEventListener('click', (e) => { const b = e.target.closest('[data-mycode]'); if (!b) return; const c = CODES.find((x) => x.code === b.dataset.mycode); if (c) myCodeSheet(c); });
 $('mCodesBtn').onclick = () => {
   codesOpen = !codesOpen;
   $('mCodesList').hidden = !codesOpen; $('mCodesBtn').setAttribute('aria-expanded', String(codesOpen));
@@ -627,6 +662,7 @@ async function loadCodes() {
     const r = await api('/client/codes?c=' + encodeURIComponent((Array.isArray(l) ? l : []).join(',')));
     const box = $('mCodesList'); if (!box || !codesOpen) return;
     $('mCodesN').textContent = r.codes.length ? '(' + r.codes.length + ')' : '';
+    CODES = r.codes;
     box.innerHTML = (r.codes.length ? r.codes.map((c) => {
       const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
       // état, données utilisées avec ce code, dates (achat, 1re et dernière utilisation)
@@ -634,7 +670,9 @@ async function loadCodes() {
       if (c.data_b > 0) lines.push('📶 ' + bytes(c.data_b) + ' utilisées');
       if (c.first) lines.push('🕒 utilisé ' + esc(dt(c.first)) + (c.last && new Date(c.last) - new Date(c.first) > 60e3 ? ' → ' + esc(dt(c.last)) : ''));
       else if (c.bought) lines.push('🛒 acheté ' + esc(dt(c.bought)));
-      return `<div class="pay"><div><b class="code">${esc(c.code)}</b><small>${lines.join('<br>')}</small></div>
+      const ok = codeOk(c);
+      if (ok) lines.push('<span style="color:var(--c1,#18876C);font-weight:700">' + (c.current ? 'Toucher pour me connecter ›' : 'Toucher pour l’utiliser ›') + '</span>');
+      return `<div class="pay"${ok ? ` data-mycode="${esc(c.code)}" style="cursor:pointer"` : ''}><div><b class="code">${esc(c.code)}</b><small>${lines.join('<br>')}</small></div>
         <b style="color:${col};font-size:13px;text-align:right">${esc(t)}</b></div>`;
     }).join('') : '<p class="small muted">Aucun code pour le moment.</p>');
   } catch (e) { if (codesOpen && /Chargement/.test($('mCodesList').innerHTML)) $('mCodesList').innerHTML = '<p class="small muted">Liste indisponible : touche à nouveau « Mes codes » pour réessayer.</p>'; }
