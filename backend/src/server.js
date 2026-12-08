@@ -1277,8 +1277,9 @@ async function sitesScript(zoneId) {
     ':do { /ip firewall address-list remove [find list=wz-site-allow] } on-error={}',
     // Anciennes lignes fixes de la configuration de départ (Wave, CinetPay, WhatsApp) : invisibles dans le tableau de bord,
     // elles ouvraient l'application Wave à tous. Désormais tout passe par la plateforme (ci-dessous + liste blanche).
-    ':do { /ip hotspot walled-garden remove [find dynamic=no comment~"^(Wave|CinetPay|WhatsApp)"] } on-error={}',
-    ':do { /ip hotspot walled-garden ip remove [find dynamic=no comment~"^(HTTPS CinetPay|HTTPS Wave|WhatsApp)"] } on-error={}',
+    // (une par une : une ligne dynamique, non supprimable, ne doit pas empêcher de retirer les autres)
+    ':foreach i in=[/ip hotspot walled-garden find where comment~"^(Wave|CinetPay|WhatsApp)"] do={ :do { /ip hotspot walled-garden remove $i } on-error={} }',
+    ':foreach i in=[/ip hotspot walled-garden ip find where comment~"^(HTTPS CinetPay|HTTPS Wave|WhatsApp)"] do={ :do { /ip hotspot walled-garden ip remove $i } on-error={} }',
     '/ip hotspot walled-garden remove [find comment="wz-pay"]',
     '/ip hotspot walled-garden ip remove [find comment="wz-pay"]',
   ];
