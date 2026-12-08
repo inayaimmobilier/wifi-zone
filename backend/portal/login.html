@@ -383,9 +383,56 @@ function tab(t) {
   if (t === 'acc') setTimeout(function () { byId(byId('acc-user').value ? 'acc-pass' : 'acc-user').focus(); }, 50);
 }
 /* Connexion avec un compte client : l'identifiant est en minuscules */
+/* Forfaits smartphone : pas sur un ordinateur ni une télévision.
+   Type d'appareil d'après le navigateur ; avant de connecter un ordinateur ou une télé, on demande au serveur si le forfait le permet. */
+var DT = (function () {
+  var u = navigator.userAgent || '';
+  if (/smart-?tv|tizen|web0s|webos|netcast|bravia|hbbtv|crkey|android tv|googletv|roku|\bAFT[A-Z]|; ?tv\b/i.test(u)) return 'tv';
+  if (/android|iphone|ipad|ipod|mobile/i.test(u) || (/macintosh/i.test(u) && navigator.maxTouchPoints > 1)) return 'phone';
+  if (/windows nt|macintosh|x11|cros|linux x86_64/i.test(u)) return 'pc';
+  return '';
+})();
+var DEV_OK = {};
+function devMsg(d) {
+  var box = byId('devmsg');
+  if (!box) { box = document.createElement('div'); box.id = 'devmsg'; box.className = 'err'; var c = document.querySelector('.card'); c.insertBefore(box, c.firstChild); }
+  box.innerHTML = '<div class="err-head"><span class="ico">' + (d.dt === 'tv' ? '📺' : '💻') + '</span><span></span></div>';
+  box.querySelector('.err-head span:last-child').textContent = d.msg;
+  (d.offers || []).slice(0, 3).forEach(function (o) {
+    var a = document.createElement('a'); a.className = 'btn btn-go'; a.style.marginTop = '8px'; a.style.textDecoration = 'none'; a.style.display = 'block'; a.style.textAlign = 'center';
+    a.href = buyUrl(o.id); a.textContent = 'Acheter ' + o.label + ' · ' + fcfa(o.price) + ' F'; box.appendChild(a);
+  });
+  box.scrollIntoView && box.scrollIntoView({ block: 'center' });
+}
+function devGate(kind, user) {
+  if ((DT !== 'pc' && DT !== 'tv') || DEV_OK[user] || !SITE || !ZONE) return false;
+  var btn = byId(kind === 'acc' ? 'btn-acc' : 'btn-go'); btn.className = 'btn btn-go busy'; btn.disabled = true;
+  var x = new XMLHttpRequest(), done = false;
+  var go = function () {   // forfait permis (ou serveur injoignable) : on se connecte
+    if (done) return; done = true; DEV_OK[user] = 1;
+    if (kind === 'acc') { if (connexionCompte()) document.loginacc.submit(); } else if (seConnecter()) document.login.submit();
+  };
+  x.open('POST', SITE + '/api/portal/devcheck'); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 6000;
+  x.onload = function () {
+    var d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+    if (d.ok === false) { done = true; btn.className = 'btn btn-go'; btn.disabled = false; devMsg(d); return; }
+    go();
+  };
+  x.onerror = x.ontimeout = go;
+  var b = { zone: ZONE, mac: MAC, dt: DT }; b[kind === 'acc' ? 'login' : 'code'] = user;
+  x.send(JSON.stringify(b));
+  return true;
+}
+/* appareil déconnecté par le routeur parce que son forfait smartphone ne lui est pas permis : on lui explique */
+if (SITE && ZONE && MAC) (function () {
+  var x = new XMLHttpRequest(); x.open('POST', SITE + '/api/portal/devcheck'); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 8000;
+  x.onload = function () { var d = {}; try { d = JSON.parse(x.responseText); } catch (e) {} if (d.ok === false) devMsg(d); };
+  x.send(JSON.stringify({ zone: ZONE, mac: MAC, dt: DT }));
+})();
 function connexionCompte() {
   var u = byId('acc-user');
   u.value = u.value.trim().toLowerCase().replace(/\s+/g, '');
+  if (u.value && devGate('acc', u.value)) return false;
   try { localStorage.setItem('dernier_mode', 'acc'); localStorage.setItem('dernier_compte', u.value); } catch (e) {}
   byId('btn-acc').className = 'btn btn-go busy'; byId('btn-acc').disabled = true;
   return true;
@@ -493,6 +540,7 @@ function pasteCode() {
 function seConnecter() {
   var code = codeEl.value.trim().toUpperCase();
   if (code.length < 4) { codeEl.className = 'code'; void codeEl.offsetWidth; codeEl.className = 'code shake'; return false; }
+  if (devGate('code', code)) return false;
   try { localStorage.setItem('dernier_code', code); localStorage.setItem('dernier_mode', 'code'); } catch (e) {}
   byId('btn-go').className = 'btn btn-go busy'; byId('btn-go').disabled = true;
   // Connexion simple (http-pap) : le code est le mot de passe. Pas de CHAP : le routeur

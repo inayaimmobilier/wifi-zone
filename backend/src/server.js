@@ -1347,6 +1347,9 @@ app.get('/api/router/sync', async (req, res) => {
         // le client veut utiliser son code / compte sur un AUTRE appareil : on libère l'ancienne session
         cmdLines.push(`:do { :foreach a in=[/ip hotspot active find user="${c.arg}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; ` +
           `/ip hotspot cookie remove [find user="${c.arg}"]; ${ack}; :log info "sync-tickets : ${c.arg} libere pour un autre appareil" } on-error={}`);
+      else if (c.kind === 'kick_dev' && MAC_RE.test(c.arg || ''))
+        // forfait smartphone utilisé sur un ordinateur ou une télé : seule cette session est fermée (l'appareil reste sur le Wi-Fi et revoit le portail)
+        cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; ${ack}; :log info "sync-tickets : ${c.arg} forfait smartphone sur ordinateur ou tele, deconnecte" } on-error={}`);
       else if (c.kind === 'kick_all')
         cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
           RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
@@ -1872,6 +1875,52 @@ function devInfo(hn, mac) {
   for (const [re, brand, type, model] of DEV_BRANDS) if (re.test(name)) return { host: name, dt: type, db: brand + (model && !name.toLowerCase().startsWith(model.toLowerCase()) ? ' ' + model : '') };
   return name ? { host: name, dt: priv ? 'phone' : '', db: '' } : { dt: priv ? 'phone' : '', db: '', priv };
 }
+// ---- Forfaits smartphone : interdits sur ordinateur et télévision
+// Le portail vérifie avant la connexion (type d'appareil d'après le navigateur). Si un ordinateur ou une télé passe quand
+// même, le routeur le signale (nom de l'appareil sur le réseau) : sa session est fermée, le portail lui explique pourquoi.
+const DEV_REFUSED = new Map();   // zone:mac -> { at, dt } : appareil refusé récemment (message sur le portail)
+const WRONG_DT = { pc: 'un ordinateur', tv: 'une télévision' };
+async function planCats(zoneId, users) {
+  if (!users.length) return new Map();
+  const { rows } = await db.query(`select t.code as u, p.category from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)
+     union all select a.login, p.category from accounts a join pricings p on p.zone_id=a.zone_id and p.profile=a.profile and not p.archived
+      where a.zone_id=$1 and a.login = any($3)`, [zoneId, users.map((u) => String(u).toUpperCase()), users.map((u) => String(u).toLowerCase())]);
+  return new Map(rows.map((r) => [String(r.u).toUpperCase(), r.category]));
+}
+async function devRule(z, sessions) {
+  const out = new Set(), bad = sessions.filter((s) => WRONG_DT[s.dt] && MAC_RE.test(String(s.mac || '').toUpperCase()) && !/^T-/i.test(s.user || ''));
+  if (!bad.length) return out;
+  const cats = await planCats(z.id, bad.map((s) => s.user));
+  for (const s of bad) {
+    if (cats.get(String(s.user).toUpperCase()) !== 'smartphone') continue;
+    const mac = s.mac.toUpperCase(); out.add(s);
+    DEV_REFUSED.set(z.id + ':' + mac, { at: Date.now(), dt: s.dt });
+    const { rows: [dup] } = await db.query("select 1 from router_commands where zone_id=$1 and kind='kick_dev' and arg=$2 and status in ('pending','sent')", [z.id, mac]);
+    if (!dup) { await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_dev',$2,'forfait smartphone sur ' || $3)", [z.id, mac, WRONG_DT[s.dt]]); wake(z.id); }
+  }
+  return out;
+}
+// Le portail demande avant de connecter un ordinateur ou une télé (ou au chargement, pour un appareil déjà refusé)
+app.post('/api/portal/devcheck', rateLimit({ windowMs: 60_000, max: 30 }), express.json({ limit: '4kb' }), async (req, res) => {
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+  try {
+    const b = req.body || {}, zone = String(b.zone || '');
+    if (!UUID.test(zone)) return res.json({ ok: true });
+    const mac = String(b.mac || '').toUpperCase(), seen = MAC_RE.test(mac) && DEV_REFUSED.get(zone + ':' + mac);
+    const recent = seen && Date.now() - seen.at < 6 * 3600e3 ? seen : null;
+    const dt = WRONG_DT[b.dt] ? b.dt : recent ? recent.dt : '';
+    const user = String(b.code || b.login || '').trim();
+    let cat = null;
+    if (dt && user) cat = (await planCats(zone, [user])).get(user.toUpperCase()) || null;
+    // sans code : seulement un appareil déjà refusé ; avec un code inconnu : on laisse le routeur répondre (pas de test de codes ici)
+    if (!dt || (user ? cat !== 'smartphone' : !recent)) return res.json({ ok: true });
+    const { rows: offers } = await db.query(`select id, label, price, category from pricings where zone_id=$1 and active and not promo and not archived
+        and category = any($2) order by price`, [zone, dt === 'tv' ? ['tv', 'famille'] : ['ordinateur', 'famille']]);
+    res.json({ ok: false, dt, msg: `${user ? 'Ce forfait' : 'Ton forfait'} est fait pour les smartphones : il ne marche pas sur ${WRONG_DT[dt]}. ` +
+      (offers.length ? `Prends un forfait ${dt === 'tv' ? 'TV' : 'Ordinateur'} pour cet appareil.` : 'Demande au gérant un forfait pour cet appareil.'), offers });
+  } catch (e) { console.error('devcheck', e.message); res.json({ ok: true }); }
+});
+app.options('/api/portal/devcheck', (_, res) => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST' }).sendStatus(204));
 const BW = new Map();        // zone -> { at, total, hosts: Map(mac -> relevé et débit) }
 const BW_WATCH = new Map();  // zone -> fin de la période « quelqu'un regarde » (le routeur envoie alors toutes les 10 s)
 app.post('/api/router/live', express.text({ type: () => true, limit: '200kb' }), async (req, res) => {
@@ -1996,9 +2045,11 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
       }
     }
     await recordUsage(z, sessions).catch((e) => console.error('usage', e.message));
+    const refused = await devRule(z, sessions).catch((e) => { console.error('devRule', e.message); return new Set(); });
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
+    // (un forfait smartphone refusé sur un ordinateur ou une télé ne démarre pas pour autant)
     if (sessions.length) {
-      const codes = sessions.map((s) => s.user);
+      const codes = [...new Set(sessions.filter((s) => !refused.has(s)).map((s) => s.user))];
       await db.query('update tickets set first_used_at=coalesce(first_used_at, now()), last_used_at=now() where zone_id=$1 and code = any($2)', [z.id, codes]);
       await countPaperSales(z.id);   // un ticket papier qui se connecte = une vente (espèces chez le revendeur)
       await db.query('update accounts set last_seen_at=now(), started_at=coalesce(started_at, now()) where zone_id=$1 and login = any($2) and not expired', [z.id, codes]);
@@ -3455,7 +3506,7 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
-const CMD_LABEL = { kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant' };   // kick_user : demandé par le client lui-même (/api/takeover)
+const CMD_LABEL = { kick_dev: 'Forfait smartphone refusé sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows }, { rows: [st] }] = await Promise.all([
