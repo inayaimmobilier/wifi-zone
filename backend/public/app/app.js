@@ -51,6 +51,7 @@
     wifi: 'M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01',
     ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
     gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01',
+    chat: 'M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12zM8 12h.01M12 12h.01M16 12h.01',
   };
   const I = (n, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
@@ -210,7 +211,7 @@
   // ====================================================================== COQUILLE
   const NAV = {
     admin: [['home', 'Accueil', 'home'], ['live', 'En direct', 'live'], ['codes', 'Codes', 'ticket'], ['sales', 'Ventes', 'chart'], ['more', 'Plus', 'more']],
-    reseller: [['sell', 'Vendre', 'cash'], ['rcodes', 'Mes codes', 'ticket'], ['rstats', 'Stats', 'chart'], ['raccounts', 'Comptes', 'users'], ['more', 'Plus', 'more']],
+    reseller: [['sell', 'Vendre', 'cash'], ['rcodes', 'Mes codes', 'ticket'], ['rstats', 'Stats', 'chart'], ['raccounts', 'Comptes', 'users'], ['rmsg', 'Messages', 'chat'], ['more', 'Plus', 'more']],
   };
   function shell() {
     const nav = NAV[S.role].filter(([k]) => S.role === 'admin' || allowedR(k));
@@ -246,7 +247,7 @@
   }
   function allowedR(k) {
     const p = S.me?.perms || {};
-    return !!{ sell: p.sell, rcodes: p.codes, rstats: p.stats, raccounts: p.recharge || p.create_accounts, more: true }[k];
+    return !!{ sell: p.sell, rcodes: p.codes, rstats: p.stats, raccounts: p.recharge || p.create_accounts, rmsg: p.messages, more: true }[k];
   }
   function go(v, sub) { S.view = v; S.sub = sub || null; store.set('wp_view', v); render(); window.scrollTo(0, 0); }
   function setTitle(title, sub) { $('#tb-title').textContent = title; $('#tb-sub').textContent = sub || ''; }
@@ -518,6 +519,7 @@
       setTitle('Plus', zoneObj().name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
+          ${it('msgs', 'chat', 'Messages clients', 'Écrire au gérant : répondre aux clients')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
         <div class="sec-title">Offre</div><div class="list">
@@ -1275,6 +1277,54 @@
       } catch (x) { oops(x); }
     };
   };
+  // ---------- Messages des clients (« Écrire au gérant ») : le gérant, et les revendeurs à qui il les a confiés
+  let msgFilter = 'open', msgTimer;
+  VIEWS.msgs = async (v) => {
+    const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
+    setTitle('Messages clients', adm ? zoneObj().name : S.me?.zone);
+    const d = await api('/support' + q);
+    const list = d.list.filter((t) => (msgFilter === 'open' ? !t.closed : t.closed));
+    v.innerHTML = `${S.sub ? back() : ''}<p class="note">Les clients t'écrivent depuis le portail Wi-Fi ou l'application Mon Wi-Fi, même sans forfait. Ta réponse s'affiche chez eux avec ton nom.</p>
+      <div class="chips"><button class="chip ${msgFilter === 'open' ? 'on' : ''}" data-f="open">En cours<span class="n">${d.list.filter((t) => !t.closed).length}</span></button>
+        <button class="chip ${msgFilter === 'closed' ? 'on' : ''}" data-f="closed">Terminées<span class="n">${d.list.filter((t) => t.closed).length}</span></button></div>
+      <div class="list">${list.map((t) => `<div class="item" data-t="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
+        <div class="tx"><b>${esc(t.name)} ${t.unread ? `<span class="badge b-bad">${t.unread} nouveau${t.unread > 1 ? 'x' : ''}</span>` : ''}</b>
+        <span>${t.last_admin ? '↩ ' + esc(t.last_author || 'Gérant') + ' : ' : ''}${esc((t.last_body || '').slice(0, 70))}</span></div>
+        <div class="rt"><span class="note">${ago(t.last_at)}</span></div></div>`).join('') || emptyBox('chat', msgFilter === 'open' ? 'Aucun message en attente.' : 'Aucune conversation terminée.')}</div>`;
+    if (S.sub) bindBack(v);
+    $$('[data-f]', v).forEach((b) => { b.onclick = () => { msgFilter = b.dataset.f; render(); }; });
+    $$('[data-t]', v).forEach((b) => { b.onclick = () => openMsg(b.dataset.t); });
+    // nouveaux messages : la liste se met à jour toute seule tant qu'elle est affichée
+    clearTimeout(msgTimer);
+    const here = S.sub || S.view;
+    msgTimer = setTimeout(() => { if ((S.sub || S.view) === here && !$('#sheet-layer').innerHTML && document.visibilityState === 'visible') render(); }, 20000);
+  };
+  VIEWS.rmsg = VIEWS.msgs;
+  async function openMsg(id) {
+    const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
+    let d;
+    try { d = await api(`/support/${id}${q}`); } catch (e) { return oops(e); }
+    const t = d.thread;
+    const bub = (m) => `<div style="max-width:84%;margin:6px 0;padding:9px 12px;border-radius:14px;${m.from_admin ? 'margin-left:auto;background:var(--brand-soft)' : 'background:var(--bg);border:1px solid var(--line)'}">
+      ${m.from_admin ? `<div class="note" style="font-weight:800">${esc(m.author || 'Gérant')}</div>` : ''}<div style="white-space:pre-wrap;word-wrap:break-word">${esc(m.body)}</div>
+      <div class="note" style="text-align:right;font-size:11px">${dt(m.created_at)}</div></div>`;
+    const tel = String(t.phone || '').replace(/\D/g, '');
+    sheet(`<h2>${esc(t.name)}</h2><div class="sub">${t.phone ? (/^\d+$/.test(t.phone) ? `<a href="tel:+${tel}">+${esc(t.phone)}</a>` : esc(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''} · depuis ${dt(t.created_at)}</div>
+      <div id="mth" style="max-height:46vh;overflow:auto;margin:10px 0">${d.msgs.map(bub).join('')}</div>
+      <textarea class="in" id="mrep" rows="3" maxlength="1000" placeholder="Ta réponse…" style="resize:vertical"></textarea>
+      <div class="stack"><button class="btn" id="msend">Envoyer</button>
+        <button class="btn ghost" id="mclose">${t.closed ? 'Rouvrir la conversation' : 'Marquer comme terminée'}</button></div>`, (el, close) => {
+      const th = $('#mth', el); th.scrollTop = th.scrollHeight;
+      $('#msend', el).onclick = async () => {
+        const body = $('#mrep', el).value.trim(); if (!body) return toast('Écris ta réponse', true);
+        try { await api(`/support/${id}/reply`, { body: { body, zone: S.zone } }); close(); toast('Réponse envoyée ✓'); render(); } catch (e) { oops(e); }
+      };
+      $('#mclose', el).onclick = async () => {
+        try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); render(); } catch (e) { oops(e); }
+      };
+    });
+  }
+
   VIEWS.rmoves = async (v) => {
     setTitle('Mon solde', S.me?.name);
     const m = await api('/moves');

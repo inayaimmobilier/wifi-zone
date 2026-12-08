@@ -238,6 +238,9 @@ const migrated = (async () => {
        id bigserial primary key, thread_id bigint not null references support_threads(id) on delete cascade,
        from_admin boolean not null, body text not null, created_at timestamptz not null default now())`,
     'create index if not exists support_msgs_thread on support_msgs(thread_id, id)',
+    // Qui reçoit les messages des clients : le gérant (alertes Telegram, oui/non) et les revendeurs choisis (droit « messages »)
+    'alter table support_msgs add column if not exists author text',
+    'alter table zones add column if not exists support_admin boolean not null default true',
     // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
     `create table if not exists router_commands (
        id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
@@ -1934,8 +1937,8 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
     const last = supAlerted.get(t.id) || 0;
     if (Date.now() - last > 3 * 60_000) {
       supAlerted.set(t.id, Date.now());
-      const { rows: [z] } = await db.query('select name from zones where id=$1', [t.zone_id]);
-      notify(`💬 Message client — ${z?.name || ''}\n${t.name}${t.phone ? ' (+' + t.phone + ')' : ''} :\n« ${body.slice(0, 300)} »\nRéponds dans le tableau de bord → Messages clients.`, t.zone_id).catch(() => {});
+      const { rows: [z] } = await db.query('select name, support_admin from zones where id=$1', [t.zone_id]);
+      if (z?.support_admin !== false) notify(`💬 Message client — ${z?.name || ''}\n${t.name}${t.phone ? ' (+' + t.phone + ')' : ''} :\n« ${body.slice(0, 300)} »\nRéponds dans le tableau de bord → Messages clients.`, t.zone_id).catch(() => {});
     }
     res.json({ ok: true, token });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -1943,7 +1946,7 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
 app.get('/api/support/thread', supIpLimit, supReadLimit, async (req, res) => {
   const t = await supThread(req.get('X-Support-Token'));
   if (!t) return res.status(404).json({ error: 'Conversation introuvable' });
-  const { rows: msgs } = await db.query(`select id, from_admin, body, created_at from support_msgs where thread_id=$1 order by id desc limit 100`, [t.id]);
+  const { rows: msgs } = await db.query(`select id, from_admin, author, body, created_at from support_msgs where thread_id=$1 order by id desc limit 100`, [t.id]);
   if (t.admin_unread) await db.query('update support_threads set admin_unread=0 where id=$1', [t.id]);
   res.set('Cache-Control', 'no-store').json({ name: t.name, msgs: msgs.reverse() });
 });
@@ -2070,12 +2073,12 @@ app.post('/api/reseller/login', rateLimit({ windowMs: 15 * 60_000, max: 20 }), a
 });
 
 // ---- Droits d'un revendeur. Par défaut : vendre, recharger, voir ses statistiques et ses codes.
-const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false,
+const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false, messages: false,
   pricings: null, daily_limit: 0, overdraft: 0 };
 const rsPerms = (r) => ({ ...RS_DEFAULT, ...(r?.perms || {}) });
 function cleanPerms(p) {
   const o = {};
-  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
+  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs', 'messages']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
   if (p.pricings !== undefined) {
     if (p.pricings === null) o.pricings = null;
     else if (Array.isArray(p.pricings) && p.pricings.every((x) => Number.isInteger(Number(x)))) o.pricings = [...new Set(p.pricings.map(Number))].slice(0, 50);
@@ -2117,6 +2120,22 @@ async function reseller(req, res, next) {
 app.use('/api/reseller', (req, res, next) => (req.path === '/login' ? next() : reseller(req, res, next)));
 // Refus propre quand le gérant n'a pas donné le droit
 const needPerm = (k, msg) => (req, res, next) => (rsPerms(req.rs)[k] ? next() : res.status(403).json({ error: msg || "Le gérant ne t'a pas donné ce droit." }));
+
+// Messages des clients : seulement les revendeurs que le gérant a choisis (droit « messages »), pour leur zone
+const supPerm = needPerm('messages', "Le gérant ne t'a pas confié les messages des clients.");
+app.get('/api/reseller/support', supPerm, async (req, res) => {
+  const out = await SUP.list(req.rs.zone_id);
+  if (!rsPerms(req.rs).phones) out.list.forEach((t) => { t.phone = maskPhone(t.phone); t.mac = null; });
+  res.json(out);
+});
+app.get('/api/reseller/support/:id', supPerm, async (req, res) => {
+  const r = await SUP.get(req.rs.zone_id, req.params.id, rsPerms(req.rs).phones); r ? res.json(r) : supNF(res);
+});
+app.post('/api/reseller/support/:id/reply', supPerm, async (req, res) => {
+  try { (await SUP.reply(req.rs.zone_id, req.params.id, req.body?.body, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/reseller/support/:id', supPerm, async (req, res) => ((await SUP.close(req.rs.zone_id, req.params.id, req.body?.closed)) ? res.json({ ok: true }) : supNF(res)));
 
 app.get('/api/reseller/me', async (req, res) => {
   const r = req.rs;
@@ -2440,7 +2459,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, rs.wan,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, rs.wan,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts,
       (select coalesce(sum(s.unread),0) from support_threads s where s.zone_id=z.id)::int as support_unread
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
@@ -2491,6 +2510,7 @@ function zoneFields(body, partial) {
     if (!WATCH_INTERVALS.includes(n)) throw new Error('Veille rapide : 3 s, 5 s, 10 s ou désactivée');
     out.watch_s = n;
   }
+  if (b.support_admin !== undefined) out.support_admin = Boolean(b.support_admin);
   if (b.support_phone !== undefined) {
     const d = String(b.support_phone || '').replace(/\D/g, '');
     if (d && (d.length < 8 || d.length > 15)) throw new Error('Numéro : 8 à 15 chiffres');
@@ -2834,35 +2854,45 @@ app.delete('/api/admin/devices/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Appareil inconnu' });
 });
 
-// « Écrire au gérant » : conversations dans le tableau de bord
-app.get('/api/admin/support', async (req, res) => {
-  const { rows } = await db.query(`select t.id, t.name, t.phone, t.mac, t.login, t.created_at, t.last_at, t.unread, t.closed,
+// « Écrire au gérant » : conversations dans le tableau de bord (et dans WiFi Pro pour les revendeurs choisis)
+const SUP = {
+  async list(zone) {
+    const { rows } = await db.query(`select t.id, t.name, t.phone, t.mac, t.login, t.created_at, t.last_at, t.unread, t.closed,
       (select body from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_body,
-      (select from_admin from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_admin
-      from support_threads t where t.zone_id=$1 order by t.closed, t.last_at desc limit 200`, [req.query.zone]).catch(() => ({ rows: [] }));
-  res.json({ list: rows, unread: rows.reduce((n, t) => n + (t.unread || 0), 0) });
-});
-app.get('/api/admin/support/:id', async (req, res) => {
-  const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed from support_threads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rows: [] }));
-  if (!t) return res.status(404).json({ error: 'Conversation inconnue' });
-  const { rows: msgs } = await db.query('select id, from_admin, body, created_at from support_msgs where thread_id=$1 order by id', [t.id]);
-  await db.query('update support_threads set unread=0 where id=$1', [t.id]);
-  res.json({ thread: t, msgs });
-});
-app.post('/api/admin/support/:id/reply', async (req, res) => {
-  try {
-    const body = supText(req.body?.body, 1000);
+      (select from_admin from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_admin,
+      (select author from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_author
+      from support_threads t where t.zone_id=$1 order by t.closed, t.last_at desc limit 200`, [zone]).catch(() => ({ rows: [] }));
+    return { list: rows, unread: rows.reduce((n, t) => n + (t.unread || 0), 0) };
+  },
+  async get(zone, id, phones = true) {
+    const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
+    if (!t) return null;
+    const { rows: msgs } = await db.query('select id, from_admin, author, body, created_at from support_msgs where thread_id=$1 order by id', [t.id]);
+    await db.query('update support_threads set unread=0 where id=$1', [t.id]);
+    if (!phones) { t.phone = maskPhone(t.phone); t.mac = null; }
+    return { thread: t, msgs };
+  },
+  async reply(zone, id, text, author) {
+    const body = supText(text, 1000);
     if (!body) throw new Error('Écris ta réponse');
-    const { rowCount } = await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1 and zone_id=$2', [req.params.id, req.body?.zone]);
-    if (!rowCount) return res.status(404).json({ error: 'Conversation inconnue' });
-    await db.query('insert into support_msgs(thread_id, from_admin, body) values($1,true,$2)', [req.params.id, body]);
-    res.json({ ok: true });
-  } catch (e) { res.status(400).json({ error: e.message }); }
+    const { rowCount } = await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1 and zone_id=$2', [id, zone]);
+    if (!rowCount) return false;
+    await db.query('insert into support_msgs(thread_id, from_admin, author, body) values($1,true,$2,$3)', [id, author, body]);
+    return true;
+  },
+  async close(zone, id, closed) {
+    const { rowCount } = await db.query('update support_threads set closed=$3, unread=0 where id=$1 and zone_id=$2', [id, zone, !!closed]).catch(() => ({ rowCount: 0 }));
+    return rowCount > 0;
+  },
+};
+const supNF = (res) => res.status(404).json({ error: 'Conversation inconnue' });
+app.get('/api/admin/support', async (req, res) => res.json(await SUP.list(req.query.zone)));
+app.get('/api/admin/support/:id', async (req, res) => { const r = await SUP.get(req.query.zone, req.params.id); r ? res.json(r) : supNF(res); });
+app.post('/api/admin/support/:id/reply', async (req, res) => {
+  try { (await SUP.reply(req.body?.zone, req.params.id, req.body?.body, 'Gérant')) ? res.json({ ok: true }) : supNF(res); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
-app.patch('/api/admin/support/:id', async (req, res) => {
-  const { rowCount } = await db.query('update support_threads set closed=$3, unread=0 where id=$1 and zone_id=$2', [req.params.id, req.body?.zone, !!req.body?.closed]).catch(() => ({ rowCount: 0 }));
-  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Conversation inconnue' });
-});
+app.patch('/api/admin/support/:id', async (req, res) => ((await SUP.close(req.body?.zone, req.params.id, req.body?.closed)) ? res.json({ ok: true }) : supNF(res)));
 app.delete('/api/admin/support/:id', async (req, res) => {
   const { rowCount } = await db.query('delete from support_threads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Conversation inconnue' });

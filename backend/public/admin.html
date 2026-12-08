@@ -321,7 +321,8 @@ details.note summary{cursor:pointer;font-weight:650}
 
     <section class="page" id="p-support">
       <div class="pagehead"><h2>Messages clients</h2></div>
-      <p class="note" style="margin:-6px 0 12px">Les clients t'écrivent depuis le portail, la page d'achat ou l'application, <b>même sans forfait</b>. Tu es prévenu sur Telegram ; réponds ici : le client voit ta réponse sur sa page.</p>
+      <p class="note" style="margin:-6px 0 12px">Les clients t'écrivent depuis le portail, la page d'achat ou l'application, <b>même sans forfait</b>. Réponds ici ou dans l'application WiFi Pro : le client voit la réponse sur sa page, avec le nom de celui qui a répondu.</p>
+      <div class="card" id="supWho"></div>
       <div class="supgrid">
         <div class="card suplist"><div class="supf"><button type="button" class="small" data-supf="open">En cours</button><button type="button" class="small ghost" data-supf="closed">Terminées</button></div><div id="supList"></div></div>
         <div class="card supconv" id="supConv"><p class="empty" style="margin:30px 0">Choisis une conversation.</p></div>
@@ -1932,8 +1933,38 @@ $('dvTbl').addEventListener('click', async (e) => {
 // ---------------------------------------------------------------- messages clients (« Écrire au gérant »)
 let SUP = { list: [], cur: null, f: 'open', sig: '' };
 const supTel = (p) => p ? '+' + p : '';
+// Qui reçoit les messages des clients : le gérant (alerte Telegram) et les grossistes / revendeurs choisis
+async function loadSupWho() {
+  const zid = ZID;
+  const rows = await api('/resellers?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  const z = ZONES.find((x) => x.id === ZID) || {};
+  const me = z.support_admin !== false;
+  const kind = (r) => r.parent_id ? 'Détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? 'Grossiste' : 'Revendeur';
+  const on = rows.filter((r) => r.perms?.messages && r.active);
+  $('supWho').innerHTML = `<h3 style="margin:0 0 6px">👥 Qui reçoit les messages des clients</h3>
+    <p class="note" style="margin:0 0 10px">Coche les personnes qui voient les messages et peuvent répondre. Les revendeurs cochés les retrouvent dans l'application <b>WiFi Pro</b>, onglet <b>Messages</b>. Le premier qui répond s'en occupe ; les autres voient sa réponse.</p>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-supwho="admin" ${me ? 'checked' : ''} style="width:auto"> 👑 Moi, le gérant <span class="muted" style="font-weight:500">· alerte Telegram à chaque nouveau message (tu gardes toujours l'accès ici)</span></label>
+      ${rows.map((r) => `<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-supwho="${r.id}" ${r.perms?.messages ? 'checked' : ''} style="width:auto"> ${esc(r.name)} <span class="muted" style="font-weight:500">· ${kind(r)}${r.active ? '' : ' · suspendu'}</span></label>`).join('')
+        || '<p class="muted" style="margin:4px 0">Aucun revendeur dans cette zone : crée-les dans « Revendeurs » pour leur confier les messages.</p>'}
+    </div>
+    ${!me && !on.length ? '<p class="note" style="color:var(--bad);margin:10px 0 0">⚠️ Personne n\'est prévenu des nouveaux messages : coche au moins une personne.</p>' : ''}`;
+  SUP.whoZ = zid;
+}
+document.getElementById('supWho').addEventListener('change', async (e) => {
+  const c = e.target.closest('[data-supwho]'); if (!c) return;
+  try {
+    if (c.dataset.supwho === 'admin') {
+      await api('/zones/' + ZID, { method: 'PATCH', body: JSON.stringify({ support_admin: c.checked }) });
+      const z = ZONES.find((x) => x.id === ZID); if (z) z.support_admin = c.checked;
+    } else await api('/resellers/' + c.dataset.supwho, { method: 'PATCH', body: JSON.stringify({ zone: ZID, perms: { messages: c.checked } }) });
+  } catch (err) { c.checked = !c.checked; oops(err); }
+  loadSupWho().catch(oops);
+});
 async function loadSupport() {
   const zid = ZID;
+  if (SUP.whoZ !== zid) loadSupWho().catch(oops);
   const d = await api('/support?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;
   SUP.list = d.list;
@@ -1941,7 +1972,7 @@ async function loadSupport() {
   const l = d.list.filter((t) => SUP.f === 'closed' ? t.closed : !t.closed);
   $('supList').innerHTML = l.length ? l.map((t) => `<button type="button" class="supi ${String(t.id) === String(SUP.cur) ? 'on' : ''}" data-supo="${t.id}">
       <span class="supn"><b>${esc(t.name)}</b>${t.unread ? `<span class="badge">${t.unread}</span>` : ''}<small>${esc(dt(t.last_at))}</small></span>
-      <span class="supl">${t.last_admin ? '↩ ' : ''}${esc(String(t.last_body || '').slice(0, 80))}</span></button>`).join('')
+      <span class="supl">${t.last_admin ? '↩ ' + (t.last_author && t.last_author !== 'Gérant' ? esc(t.last_author) + ' : ' : '') : ''}${esc(String(t.last_body || '').slice(0, 80))}</span></button>`).join('')
     : `<p class="empty">${SUP.f === 'closed' ? 'Aucune conversation terminée.' : 'Aucun message pour le moment.'}</p>`;
   if (SUP.cur) await openSupport(SUP.cur, true);
 }
@@ -1958,7 +1989,7 @@ async function openSupport(id, auto) {
   $('supConv').innerHTML = `<div class="suph"><div><b>${esc(t.name)}</b><small>${t.phone ? esc(supTel(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''}${t.mac ? ' · ' + esc(t.mac) : ''}</small></div>
       <div class="supact">${t.phone ? `<a class="small ghost btnlike" href="tel:${esc(supTel(t.phone))}">📞</a><a class="small ghost btnlike" href="${esc(wa)}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
       <button type="button" class="small ghost" data-supclose="${t.closed ? 0 : 1}">${t.closed ? '↺ Rouvrir' : '✓ Terminer'}</button><button type="button" class="small ghost" data-supdel title="Supprimer">🗑</button></div></div>
-    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${esc(m.body)}<time>${esc(dt(m.created_at))}</time></div>`).join('')}</div>
+    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${esc(m.body)}<time>${esc(dt(m.created_at))}</time></div>`).join('')}</div>
     <form id="supForm" class="supform"><textarea id="supTxt" rows="2" maxlength="1000" placeholder="Ta réponse… (le client la voit sur sa page)"></textarea><button>Envoyer</button></form>`;
   $('supTxt').value = keep;
   $('supMsgs').scrollTop = $('supMsgs').scrollHeight;
@@ -2414,13 +2445,13 @@ $('rsTbl').addEventListener('click', async (e) => {
 // ---------- droits des revendeurs
 const PERM_LABELS = { subs: '🏬 Créer et gérer ses détaillants (grossiste)', sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes clients', create_accounts: '➕ Créer des comptes clients',
   stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes vendus et leur état', suspend: '⛔ Suspendre / réactiver ses codes',
-  phones: '📞 Voir les numéros des clients' };
+  phones: '📞 Voir les numéros des clients', messages: '💬 Recevoir les messages des clients et y répondre' };
 const LEVELS = {
   vendeur: { sell: true, recharge: false, create_accounts: false, stats: false, codes: false, suspend: false, phones: false },
   revendeur: { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true },
   partenaire: { sell: true, recharge: true, create_accounts: true, stats: true, codes: true, suspend: true, phones: true },
 };
-function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
+function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs' && x !== 'messages').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
 function levelName(p) {
   if (!p) return '';
   if (p.subs) return '🏬 Grossiste' + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '');
@@ -2443,7 +2474,7 @@ async function openPerms(r) {
   $('pDaily').value = p.daily_limit || ''; $('pOver').value = p.overdraft || '';
   $('rsPerm').hidden = false; $('rsPerm').scrollIntoView({ behavior: 'smooth' });
 }
-$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked; if (L) drawBoxes({ ...L, subs: g }); };
+$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked, m = document.querySelector('[data-perm=messages]')?.checked; if (L) drawBoxes({ ...L, subs: g, messages: m }); };
 $('pBoxes').addEventListener('change', () => {
   const p = {}; document.querySelectorAll('[data-perm]').forEach((c) => { p[c.dataset.perm] = c.checked; });
   $('pLevel').value = levelOf(p);
@@ -2457,7 +2488,7 @@ $('pSave').onclick = async () => {
   perms.pricings = on.length === all.length ? null : on;
   perms.daily_limit = parseInt($('pDaily').value || '0', 10) || 0; perms.overdraft = parseInt($('pOver').value || '0', 10) || 0;
   try { await api(`/resellers/${PERM_RS.id}`, { method: 'PATCH', body: JSON.stringify({ zone: ZID, perms }) });
-    $('rsPerm').hidden = true; alert(`Droits de ${PERM_RS.name} enregistrés. Ils s'appliquent tout de suite.`); loadResellers(); }
+    $('rsPerm').hidden = true; SUP.whoZ = null; alert(`Droits de ${PERM_RS.name} enregistrés. Ils s'appliquent tout de suite.`); loadResellers(); }
   catch (err) { oops(err); }
 };
 

@@ -65,7 +65,7 @@ function render(msgs) {
   const L = el('list'); L.innerHTML = '';
   msgs.forEach((m) => {
     const d = document.createElement('div'); d.className = 'msg ' + (m.from_admin ? 'him' : 'me');
-    if (m.from_admin) { const w = document.createElement('div'); w.className = 'who'; w.textContent = 'Gérant'; d.appendChild(w); }
+    if (m.from_admin) { const w = document.createElement('div'); w.className = 'who'; w.textContent = m.author || 'Gérant'; d.appendChild(w); }
     d.appendChild(document.createTextNode(m.body));   // texte brut : jamais de HTML venant d'un message
     const t = document.createElement('time'); t.textContent = hm(m.created_at); d.appendChild(t);
     L.appendChild(d);
