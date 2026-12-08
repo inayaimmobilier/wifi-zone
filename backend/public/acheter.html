@@ -1,18 +1,50 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Acheter un ticket Wi-Fi</title><link rel="stylesheet" href="style.css"></head>
+<title>Acheter un ticket Wi-Fi</title><link rel="stylesheet" href="style.css">
+<style>
+  .wrap{padding-top:14px}
+  h1{font-size:21px;margin:2px 0 2px}
+  .sub{margin:0 0 12px;font-size:13px}
+  /* forfait choisi : mis en avant */
+  .pick{border-radius:18px;padding:16px 18px;margin-bottom:12px;color:#fff;background:linear-gradient(135deg,#18876C,var(--c1) 60%,#0B4D3E);
+    box-shadow:0 8px 22px rgba(18,107,87,.28);position:relative;overflow:hidden}
+  .pick::after{content:"";position:absolute;right:-40px;top:-50px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.08)}
+  .pick .lbl{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.8}
+  .pick .row{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:4px}
+  .pick .nm{font-size:22px;font-weight:800;line-height:1.2}
+  .pick .pr{font-size:26px;font-weight:900;color:#FFD38A;white-space:nowrap}
+  .pick .det{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .pick .det span{background:rgba(255,255,255,.15);border-radius:99px;padding:3px 10px;font-size:12.5px;font-weight:600}
+  .pick.none{background:var(--card);color:var(--muted);box-shadow:0 2px 10px rgba(0,0,0,.06);text-align:center;font-weight:700;font-size:15px}
+  .pick.none::after{display:none}
+  /* autres forfaits : petites tuiles */
+  .oh{font-size:12.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:0 2px 6px}
+  #offers{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+  .offer{display:block;margin:0;padding:9px 11px;font-size:14px;border-radius:12px;border:1.5px solid rgba(127,140,133,.25);box-shadow:none;position:relative}
+  .offer .t{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:16px}
+  .offer small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .offer b{display:block;font-size:15px;margin-top:3px}
+  .offer.sel{border-color:var(--c1);background:rgba(18,107,87,.09)}
+  .offer.sel::after{content:"✓";position:absolute;top:7px;right:9px;width:18px;height:18px;border-radius:50%;background:var(--c1);color:#fff;font-size:11px;font-weight:900;display:grid;place-items:center}
+  .acc{display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px;margin:0}
+  #accBox{padding:12px 14px}
+  .card input{font-size:18px;padding:12px}
+  .btn{padding:14px;font-size:17px}
+</style></head>
 <body><div class="wrap">
   <h1 id="zname">Wi-Fi</h1>
-  <p class="sub">Choisissez votre forfait, payez par Mobile Money, recevez votre code tout de suite.</p>
-  <div class="card" id="accBox" style="margin-bottom:12px">
-    <label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" id="isAcc" style="width:auto;margin:0"> Recharger mon compte client</label>
+  <p class="sub">Paiement Mobile Money · ton code s'affiche tout de suite</p>
+  <div class="pick none" id="pick">Choisis ton forfait ci-dessous</div>
+  <div class="oh" id="oh">Tous les forfaits</div>
+  <div id="offers"></div>
+  <div class="card" id="accBox">
+    <label class="acc"><input type="checkbox" id="isAcc" style="width:auto;margin:0"> Recharger mon compte client</label>
     <div id="accField" hidden style="margin-top:8px">
       <label for="acc">Identifiant du compte</label>
       <input id="acc" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Ex : 0707840431">
-      <p class="muted" style="margin:6px 0 0;font-size:14px">La durée du forfait s'ajoute à ton crédit. Tu te connectes ensuite avec ton identifiant et ton mot de passe habituels.</p>
+      <p class="muted" style="margin:6px 0 0;font-size:13px">La durée du forfait s'ajoute à ton crédit. Tu te connectes ensuite avec ton identifiant et ton mot de passe habituels.</p>
     </div>
   </div>
-  <div id="offers"></div>
   <div class="card">
     <label for="phone">Votre numéro Mobile Money</label>
     <input id="phone" type="tel" inputmode="numeric" placeholder="07 00 00 00 00" autocomplete="tel">
@@ -67,33 +99,49 @@ fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => 
   renderOffers();
 }).catch(() => err('Connexion impossible. Réessayez.'));
 
+const ICON = { smartphone:'📱', ordinateur:'💻', tv:'📺', famille:'👨‍👩‍👧' };
+const vol = (mb) => mb >= 1024 ? (+(mb / 1024).toFixed(1)).toLocaleString('fr-FR') + ' Go' : mb + ' Mo';
+const speed = (o) => (o.rate_down_k / 1000).toLocaleString('fr-FR') + ' Mb/s';
+const devs = (o) => (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1) > 1 ? 's' : '');
+// Carte du forfait choisi (grande), les autres restent en petites tuiles
+function showPick(o, ok) {
+  const p = el('pick');
+  if (!o) { p.className = 'pick none'; p.textContent = 'Choisis ton forfait ci-dessous'; el('oh').textContent = 'Tous les forfaits'; return; }
+  p.className = 'pick'; p.innerHTML = '';
+  const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = accMode() ? 'Recharge choisie' : 'Ton forfait';
+  const row = document.createElement('div'); row.className = 'row';
+  const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + o.label;
+  const pr = document.createElement('div'); pr.className = 'pr'; pr.textContent = fcfa(o.price);
+  row.append(nm, pr);
+  const det = document.createElement('div'); det.className = 'det';
+  [o.data_mb && !accMode() ? vol(o.data_mb) : (accMode() ? '' : 'Données illimitées'), o.rate_down_k ? 'Jusqu\'à ' + speed(o) : '', devs(o), ok ? '' : 'Épuisé en ligne']
+    .filter(Boolean).forEach((t) => { const s = document.createElement('span'); s.textContent = t; det.appendChild(s); });
+  p.append(lbl, row, det);
+  el('oh').textContent = 'Changer de forfait';
+}
 function renderOffers() {
-  el('offers').innerHTML = ''; chosen = null;
+  el('offers').innerHTML = ''; chosen = null; showPick(null);
   el('pay').disabled = true; el('pay').textContent = 'Choisissez un forfait';
+  const keep = q.get('offer');
   OFFERS.forEach(o => {
     const ok = o.available || accMode();   // une recharge de compte ne consomme pas de code
     const b = document.createElement('button');
-    b.className = 'offer'; b.disabled = !ok && el('waPay').hidden;   // épuisé : encore possible via WhatsApp
+    b.type = 'button'; b.className = 'offer'; b.disabled = !ok && el('waPay').hidden;   // épuisé : encore possible via WhatsApp
     if (!ok) b.style.opacity = '.6';
-    const ICON = { smartphone:'📱', ordinateur:'💻', tv:'📺', famille:'👨‍👩‍👧' };
-    const name = document.createElement('span');
-    name.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + (accMode() ? 'Recharge ' : '') + o.label + (ok ? '' : ' (épuisé)');
-    if (o.rate_down_k) {
-      const det = document.createElement('small'); det.style.cssText = 'display:block;font-weight:400;opacity:.75;font-size:13px';
-      det.textContent = (o.data_mb && !accMode() ? (o.data_mb >= 1024 ? (+(o.data_mb / 1024).toFixed(1)).toLocaleString('fr-FR') + ' Go' : o.data_mb + ' Mo') + ' · ' : '') +
-        'Jusqu\'à ' + (o.rate_down_k / 1000).toLocaleString('fr-FR') + ' Mb/s · ' + (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1) > 1 ? 's' : '');
-      name.appendChild(det);
-    }
+    const name = document.createElement('span'); name.className = 't';
+    name.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + o.label;
+    const det = document.createElement('small');
+    det.textContent = ok ? [o.data_mb && !accMode() ? vol(o.data_mb) : '', o.rate_down_k ? speed(o) : '', (o.shared_users || 1) > 1 ? devs(o) : ''].filter(Boolean).join(' · ') : 'épuisé · WhatsApp';
     const price = document.createElement('b'); price.textContent = fcfa(o.price);
-    b.append(name, price);
+    b.append(name, det, price);
     b.onclick = () => {
       chosen = o;
       document.querySelectorAll('.offer').forEach(x => x.classList.remove('sel'));
-      b.classList.add('sel');
+      b.classList.add('sel'); showPick(o, ok);
       el('pay').disabled = !ok; el('pay').textContent = ok ? 'Payer ' + fcfa(o.price) : 'Épuisé en ligne : passe par WhatsApp ↓';
     };
     el('offers').appendChild(b);
-    if (ok && String(o.id) === q.get('offer')) b.click();  // forfait choisi sur le portail
+    if (ok && String(o.id) === keep) b.click();  // forfait choisi sur le portail
   });
 }
 
