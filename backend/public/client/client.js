@@ -178,7 +178,8 @@ function render() {
       <i style="height:${Math.max(4, Math.round(d.b / max * 70))}px"></i><span>${new Date(d.day + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</span></div>`).join('')}</div>`;
   // ---- recharges
   $('hPays').hidden = !(acct && m.payments.length);
-  if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${F(p.amount)}</b></div>`).join('');
+  if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${p.method === 'CODE' ? '🎟️ code' : F(p.amount)}</b></div>`).join('');
+  $('hRedeem').hidden = $('bRedeem').hidden = !acct;
   renderFeed(); renderBuy(); renderMe();
 }
 
@@ -206,6 +207,31 @@ document.addEventListener('play', (e) => { document.querySelectorAll('video').fo
 
 // ---------- acheter / recharger
 const ICON = { smartphone: '📱', ordinateur: '💻', tv: '📺', famille: '👨‍👩‍👧' };
+// Ajouter un code (ticket) à son compte : le forfait du code s'ajoute au crédit du compte
+function redeemSheet(err, val) {
+  sheet(`<h3>Ajouter un code à mon compte</h3>
+    <p class="small muted">Entre le code d’un ticket acheté chez le gérant, un revendeur ou en ligne : son forfait s’ajoute à ton compte <b>${esc(ME.login)}</b>. Le code ne pourra plus servir seul ensuite.</p>
+    <label for="rCode">Code du ticket</label>
+    <input id="rCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="Ex. K7M2QX9A" value="${esc(val || '')}" style="text-transform:uppercase;letter-spacing:2px;font-weight:700">
+    <p class="err" id="rErr" ${err ? '' : 'hidden'}>${esc(err || '')}</p>
+    <button class="btn" id="rGo">Ajouter à mon compte</button>
+    <button class="btn alt" type="button" id="rX" style="background:none">Annuler</button>`);
+  $('rX').onclick = closeSheet;
+  const go = async () => {
+    const code = $('rCode').value.trim();
+    if (code.replace(/[^A-Za-z0-9]/g, '').length < 4) { $('rErr').textContent = 'Entre le code du ticket.'; $('rErr').hidden = false; return; }
+    $('rGo').disabled = true; $('rGo').textContent = 'Ajout…';
+    try {
+      const r = await api('/client/redeem', { method: 'POST', body: JSON.stringify({ code }) });
+      sheet(`<div class="ok-ic">✓</div><h3 class="center">Forfait ajouté</h3><p class="center muted">${esc(r.label)} ajouté à ton compte.<br>Crédit restant : <b>${dhm(r.remaining_s)}</b></p><button class="btn" id="rOk">Super !</button>`);
+      $('rOk').onclick = closeSheet; refresh();
+    } catch (e) { redeemSheet(e.message || 'Ajout impossible, réessaie.', code); }
+  };
+  $('rGo').onclick = go;
+  $('rCode').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  setTimeout(() => $('rCode')?.focus(), 50);
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-redeem]')) redeemSheet(); });
 function renderBuy() {
   const acct = ME.kind === 'acct', offers = FEED?.offers || [];
   $('bTtl').textContent = acct ? 'Recharger mon compte' : 'Acheter un code';

@@ -319,6 +319,9 @@ const migrated = (async () => {
     'alter table tickets add column if not exists note text',
     'alter table tickets add column if not exists old_code text',
     'alter table tickets add column if not exists edit_pending boolean not null default false',
+    // Code ajouté à un compte client (Mon Wi-Fi) : son forfait est passé sur le compte, le code ne sert plus
+    'alter table tickets add column if not exists redeemed_acct integer',
+    'alter table tickets add column if not exists redeemed_at timestamptz',
     // Prolongation automatique (comptes clients) : si à la fin du délai le client a utilisé MOINS de ext_min_mb Mo,
     // son délai est prolongé de ext_h heures (une fois par recharge). ext_s = secondes ajoutées (auto + gérant).
     'alter table pricings add column if not exists ext_min_mb integer',
@@ -437,6 +440,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // On ne croit JAMAIS la notification seule : on redemande le statut à CinetPay.
 // Le montant est fixé par NOTRE serveur à la création : il ne vient jamais du navigateur.
 // Recharge de compte : la durée du forfait s'AJOUTE au crédit du compte (idempotent : une seule fois par paiement)
+// Ajouter le forfait d'un tarif à un compte (achat, ou code ajouté au compte)
+async function creditAccount(c, accountId, pricingId) {
+  const { rows: [pr] } = await c.query('select profile, uptime, validity_s from pricings where id=$1', [pricingId]);
+  // Le temps s'ajoute ; un crédit déjà expiré est perdu. Le délai d'utilisation repart à la prochaine connexion.
+  await c.query(`update accounts set credit_s = case when expired then used_s else credit_s end + $2,
+      profile=$3, validity_s=$4, validity_override_s=null, started_at=null, expired=false, ext_s=0, ext_at=null, ext_mb=null, sync_pending=true, sync_batch=null where id=$1`,
+    [accountId, durSec(pr.uptime), pr.profile, pr.validity_s || durSec(pr.uptime)]);
+}
 async function creditPayment(paymentId, method, outer) {
   // outer : transaction déjà ouverte par l'appelant (vente d'un revendeur) -> on l'utilise telle quelle
   const c = outer || await db.connect();
@@ -445,13 +456,7 @@ async function creditPayment(paymentId, method, outer) {
     const { rows: [p] } = await c.query(
       `update payments set status='success', method=$2, completed_at=now()
         where id=$1 and status='pending' and account_id is not null returning account_id, pricing_id`, [paymentId, method]);
-    if (p) {
-      const { rows: [pr] } = await c.query('select profile, uptime, validity_s from pricings where id=$1', [p.pricing_id]);
-      // Le temps s'ajoute ; un crédit déjà expiré est perdu. Le délai d'utilisation repart à la prochaine connexion.
-      await c.query(`update accounts set credit_s = case when expired then used_s else credit_s end + $2,
-          profile=$3, validity_s=$4, validity_override_s=null, started_at=null, expired=false, ext_s=0, ext_at=null, ext_mb=null, sync_pending=true, sync_batch=null where id=$1`,
-        [p.account_id, durSec(pr.uptime), pr.profile, pr.validity_s || durSec(pr.uptime)]);
-    }
+    if (p) await creditAccount(c, p.account_id, p.pricing_id);
     if (!outer) await c.query('commit');
     return Boolean(p);
   } catch (e) { if (!outer) await c.query('rollback').catch(() => {}); throw e; }
@@ -2179,8 +2184,11 @@ app.get('/api/client/me', async (req, res) => {
           from accounts a left join pricings p on p.zone_id=a.zone_id and p.profile=a.profile and not p.archived
          where a.id=$1`, [s.ref_id]);
       if (!a) return res.status(401).json({ error: 'Compte supprimé : contacte le service client' });
-      const { rows: pays } = await db.query(`select completed_at, pricing_label as label, amount, method from payments
-         where account_id=$1 and status='success' order by completed_at desc limit 10`, [s.ref_id]);
+      const { rows: pays } = await db.query(`select * from (
+           select completed_at, pricing_label as label, amount, method from payments where account_id=$1 and status='success'
+           union all
+           select t.redeemed_at, p.label || ' (code ' || t.code || ')', null, 'CODE' from tickets t join pricings p on p.id=t.pricing_id where t.redeemed_acct=$1
+         ) x order by completed_at desc limit 10`, [s.ref_id]);
       me = { kind: 'acct', ...a, payments: pays };
       login = a.login;
     } else {
@@ -2199,6 +2207,39 @@ app.get('/api/client/me', async (req, res) => {
         left join usage_daily u on u.zone_id=$1 and u.login=$2 and u.day=d::date group by d order by d`, [z.id, login]).catch(() => ({ rows: [] }));
     res.json({ zone, me: { ...me, sessions: live(login), days } });
   } catch (e) { console.error('client/me', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+// Ajouter un code (ticket acheté chez le gérant, un revendeur ou en ligne) à son compte : le forfait du code passe sur le
+// compte, et le code est désactivé sur le routeur (il ne peut plus servir seul). Seulement un code jamais utilisé.
+const redeemLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, keyGenerator: (req) => 'rd:' + sha((req.get('Authorization') || '').slice(-48)) });
+app.post('/api/client/redeem', redeemLimit, async (req, res) => {
+  const s = await clientAuth(req, res); if (!s) return;
+  if (s.kind !== 'acct') return res.status(400).json({ error: 'Connecte-toi à ton compte pour y ajouter un code.' });
+  const code = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 4 || code.length > 20) return res.status(400).json({ error: 'Entre le code du ticket.' });
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    // code de la zone, vendu (ou ticket papier), jamais utilisé, ni suspendu, ni expiré, ni code promo partagé
+    const { rows: [t] } = await c.query(`update tickets set disabled=true, flag_pending=true, flag_batch=null, redeemed_acct=$3, redeemed_at=now(),
+          status='sold', sold_at=coalesce(sold_at, now()), note=coalesce(note, 'Ajouté au compte')
+        where zone_id=$1 and code=$2 and redeemed_acct is null and first_used_at is null and not disabled and not expired and not retire
+          and promo_id is null and (status='sold' or channel='paper')
+        returning id, pricing_id`, [s.zone_id, code, s.ref_id]);
+    if (!t) {
+      const { rows: [x] } = await c.query('select redeemed_acct, first_used_at, disabled, expired from tickets where zone_id=$1 and code=$2', [s.zone_id, code]);
+      await c.query('rollback');
+      return res.status(400).json({ error: !x ? 'Code inconnu : vérifie les lettres et les chiffres.'
+        : x.redeemed_acct ? 'Ce code a déjà été ajouté à un compte.'
+        : x.first_used_at ? 'Ce code a déjà été utilisé pour se connecter : il ne peut plus être ajouté à un compte.'
+        : x.expired ? 'Ce code a expiré.' : 'Ce code n\'est pas valable.' });
+    }
+    await creditAccount(c, s.ref_id, t.pricing_id);
+    await c.query('commit');
+    const { rows: [p] } = await db.query('select label from pricings where id=$1', [t.pricing_id]);
+    const { rows: [a] } = await db.query('select greatest(credit_s - used_s, 0)::float8 as remaining_s from accounts where id=$1', [s.ref_id]);
+    res.json({ ok: true, label: p.label, remaining_s: a.remaining_s });
+  } catch (e) { await c.query('rollback').catch(() => {}); console.error('redeem', e.message); res.status(400).json({ error: 'Ajout impossible, réessaie.' }); }
+  finally { c.release(); }
 });
 // Promos, produits (publicités de la zone, images et vidéos) et forfaits à acheter
 app.get('/api/client/feed', async (req, res) => {

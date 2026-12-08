@@ -115,8 +115,8 @@ function bubble(m, prev) {
   if (m.code && m.from_admin && /^[A-Z0-9]{4,14}$/.test(m.code)) {
     const c = document.createElement('div'); c.className = 'codec';
     const st = LS.get('mwCode:' + m.id);
-    c.innerHTML = '<div class="cd">' + m.code + '</div><div class="ok">' + (st === 'ok' ? '✓ Enregistré dans Mon Wi-Fi' : st === 'acct' ? '' : 'Enregistrement…') + '</div>' +
-      '<a href="http://login.wifi/login?username=' + m.code + '&password=' + m.code + '">Me connecter au Wi-Fi</a>' + (st === 'acct' ? ' <button type="button" data-use="' + m.id + '">Suivre ce code</button>' : '');
+    c.innerHTML = '<div class="cd">' + m.code + '</div><div class="ok">' + (st === 'ok' ? '✓ Enregistré dans Mon Wi-Fi' : st === 'added' ? '✓ Ajouté à ton compte' : st === 'acct' ? '' : 'Enregistrement…') + '</div>' +
+      '<a href="http://login.wifi/login?username=' + m.code + '&password=' + m.code + '">Me connecter au Wi-Fi</a>' + (st === 'acct' ? ' <button type="button" data-add="' + m.id + '">Ajouter à mon compte</button> <button type="button" data-use="' + m.id + '">Utiliser seul</button>' : '');
     d.appendChild(c);
   }
   const meta = document.createElement('span'); meta.className = 'meta';
@@ -174,7 +174,16 @@ async function useCode(m) {
   if (!r.ok || !d.token) throw new Error(d.error || 'Code non enregistré');
   LS.set('mwToken', d.token); LS.set('mwCode:' + m.id, 'ok'); render();
 }
+// connecté avec un compte : le forfait du code s'ajoute au compte
+async function addCode(m) {
+  const r = await fetch('/api/client/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LS.get('mwToken') }, body: JSON.stringify({ code: m.code }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Ajout impossible');
+  LS.set('mwCode:' + m.id, 'added'); render(); flash('Forfait ' + d.label + ' ajouté à ton compte ✓');
+}
 document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-add]');
+  if (a) { const m = msgs.find((x) => String(x.id) === a.dataset.add); if (m) addCode(m).catch((x) => flash(x.message)); return; }
   const b = e.target.closest('[data-use]'); if (!b) return;
   const m = msgs.find((x) => String(x.id) === b.dataset.use);
   if (m && confirm('Suivre ce code dans Mon Wi-Fi ? Ton compte sera déconnecté de l’application (tu pourras t’y reconnecter).')) useCode(m).catch((x) => flash(x.message));
