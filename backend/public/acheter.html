@@ -202,20 +202,48 @@ function renderOps() {
   if (chosen && !el('pay').disabled) el('pay').textContent = 'Payer ' + fcfa(chosen.price) + (OP && byLink(OP) ? ' avec ' + NAME[OP] : '');
 }
 el('ops').onclick = (e) => { const b = e.target.closest('[data-op]'); if (!b) return; OP = b.dataset.op; try { localStorage.setItem('mwOp', OP); } catch (x) {} renderOps(); };
+// fenêtre « Se connecter au Wi-Fi » d'Android ou d'iPhone : elle n'ouvre ni les applications (Wave) ni le Play Store
+const UA = navigator.userAgent;
+const CAPTIVE = !window.Capacitor && (/; wv\)/.test(UA) || (/iPhone|iPad|iPod/.test(UA) && !/Safari/.test(UA)));
+function copyBtn(id, text, done) {
+  const b = el(id); if (!b) return;
+  b.onclick = () => {
+    const ok = () => { b.textContent = done; };
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(ok, fallback);
+    fallback();
+    function fallback() { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy') ? ok() : (b.textContent = text); } catch (e) { b.textContent = text; } t.remove(); }
+  };
+}
+const LINK_HELP = '<li>Touche « Copier le lien », puis ouvre <b>Chrome</b> (ou ton navigateur) et colle-le dans la barre d\'adresse : Wave s\'ouvre, paie <b>';
+// Wave automatique dans la fenêtre du portail : lien à coller dans Chrome, le code s'affiche ici dès que Wave confirme
+function autoCaptive(d) {
+  el('payCard').hidden = true; el('man').hidden = false;
+  el('man').innerHTML = '<div class="big">Paiement Wave · ' + fcfa(d.amount) + '</div><p class="center muted" style="margin:0">' + esc(chosen ? chosen.label : '') + '</p>' +
+    '<p class="center" style="margin:8px 0;font-size:14px">Cette fenêtre Wi-Fi ne peut pas ouvrir l\'application Wave.</p>' +
+    '<ol class="steps">' + LINK_HELP + fcfa(d.amount) + '</b>.</li><li>Reviens ici : ton code s\'affiche tout seul.</li></ol>' +
+    '<button class="btn" type="button" id="mLink" style="background:' + COLS.wave + '">Copier le lien</button>' +
+    '<p class="center" style="margin:8px 0 0"><a href="' + esc(d.url) + '" style="font-size:13px;color:var(--muted)">Essayer d\'ouvrir Wave ici</a></p>' +
+    '<p class="center muted" id="mSt" style="margin:10px 0 0">⏳ En attente du paiement Wave…</p>';
+  copyBtn('mLink', d.url, 'Lien copié ✓ : colle-le dans Chrome');
+  manPoll({ ref: d.ref, auto: true });
+}
 // ---- paiement par lien : 1) ouvrir le lien et payer, 2) capture (facultative), 3) le gérant valide -> le code s'affiche
 function manStep(m, note) {
   el('payCard').hidden = true; el('man').hidden = false;
   const n = NAME[m.op] || 'Wave', num = String(m.num || '').replace(/\D/g, '');
   el('man').innerHTML = '<div class="big">Paiement ' + n + ' · ' + fcfa(m.amount) + '</div><p class="center muted" style="margin:0">' + esc(m.label) + '</p>' +
-    '<ol class="steps">' + (m.url ? '<li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li>'
+    '<ol class="steps">' + (m.url && CAPTIVE ? LINK_HELP + fcfa(m.amount) + '</b>.</li>'
+      : m.url ? '<li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li>'
       : '<li>Envoie <b>' + fcfa(m.amount) + '</b> par ' + n + ' au numéro du gérant :<br><b style="font-size:20px;letter-spacing:.06em">' + esc(num.replace(/(\d{2})(?=\d)/g, '$1 ')) + '</b></li>') +
     '<li>Reviens ici : envoie la <b>capture d\'écran</b> du reçu si tu peux (sinon le gérant retrouve ton paiement avec ton numéro).</li><li>Le gérant vérifie : ton code s\'affiche ici tout seul.</li></ol>' +
-    (m.url ? '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (COLS[m.op] || COLS.wave) + '">Ouvrir ' + n + '</a>'
+    (m.url && CAPTIVE ? '<button class="btn" type="button" id="mLink" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le lien</button>'
+      : m.url ? '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (COLS[m.op] || COLS.wave) + '">Ouvrir ' + n + '</a>'
       : '<button class="btn" type="button" id="mCopy" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le numéro</button>') +
     (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">📷 Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
     '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || '⏳ En attente de la vérification du gérant…') + '</p>' +
     '<button class="btn" type="button" id="mDrop" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Annuler ce paiement</button>';
-  if (el('mCopy')) el('mCopy').onclick = () => { const b = el('mCopy'); (navigator.clipboard ? navigator.clipboard.writeText(num) : Promise.reject()).then(() => { b.textContent = 'Numéro copié ✓'; }, () => { b.textContent = num; }); };
+  copyBtn('mCopy', num, 'Numéro copié ✓');
+  if (m.url) copyBtn('mLink', m.url, 'Lien copié ✓ : colle-le dans Chrome');
   const f = el('mProof');
   if (f) f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
@@ -246,7 +274,7 @@ async function manPoll(m) {
   try {
     const d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json());
     if (d.status === 'success' || d.status === 'paid_no_stock') { manSave(null); location.href = 'ticket.html?r=' + encodeURIComponent(m.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : ''); return; }
-    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = '❌ Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
+    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = m.auto ? '❌ Paiement Wave annulé ou expiré : recommence.' : '❌ Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
   } catch (e) {}
   manT = setTimeout(() => manPoll(m), 5000);
 }
@@ -290,12 +318,13 @@ el('pay').onclick = async () => {
   try {
     if (OP && byLink(OP)) {
       const r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, account: account || undefined, mac: q.get('mac') || undefined }) });
+        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, account: account || undefined, mac: q.get('mac') || undefined, captive: CAPTIVE || undefined }) });
       const d = await r.json();
       if (r.status === 409 && d.pending) return resumePending(d.pending);
       if (!r.ok) throw new Error(d.error || 'Erreur');
       if (d.auto) {   // Wave automatique : la page Wave s'ouvre, puis la page du ticket affiche le code dès que Wave confirme
         try { localStorage.setItem('lastPayment', d.ref); } catch (e) {}
+        if (CAPTIVE) { autoCaptive(d); el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price); return; }
         location.href = d.url;
         return;
       }

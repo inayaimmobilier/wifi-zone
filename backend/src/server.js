@@ -918,7 +918,10 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
     if (pd) return pendingErr(res, pd);
     const op = MAN_OPS[req.body?.op] ? req.body.op : 'wave', L = MAN_OPS[op];
     // Wave automatique : le client paie dans Wave, Wave nous prévient, le code s'affiche tout seul
-    if (op === 'wave' && payOps(z).wave && wave.configured()) {
+    // fenêtre « Se connecter au Wi-Fi » du téléphone : elle ne peut pas ouvrir l'application Wave (la page Wave
+    // renvoie vers le Play Store, bloqué sans ticket) → transfert au numéro du gérant quand il en a un
+    const captive = !!req.body?.captive && !!payNums(z)[op];
+    if (op === 'wave' && payOps(z).wave && wave.configured() && !captive) {
       const ref = 'WA' + crypto.randomBytes(12).toString('hex').toUpperCase();
       const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(req.body.login || '') ? req.body.login : null;
       const { rows: [pay] } = await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac,method)
@@ -935,7 +938,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
         // sinon : paiement par lien ou par numéro, vérifié par le gérant
       }
     }
-    const on = payOps(z)[op], url = on && LINK_OPS[op] ? payLink(z, p, op) : null;
+    const on = payOps(z)[op], url = on && LINK_OPS[op] && !(captive && op === 'wave') ? payLink(z, p, op) : null;
     // sans lien : transfert au numéro du gérant (Wave toujours ; Orange / MTN / Moov quand CinetPay n'est pas en production)
     const num = on && !url && (op === 'wave' || cinetpay.isSandbox()) ? payNums(z)[op] || null : null;
     if (!url && !num) throw new PayError(403, `Le paiement ${L.name} n'est pas disponible pour ce forfait : choisis un autre moyen ou écris au gérant.`);
