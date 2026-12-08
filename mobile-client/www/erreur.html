@@ -12,5 +12,14 @@
   <div class="ic"><svg width="46" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2.4" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg></div>
   <h1>Pas de connexion</h1>
   <p>Connecte-toi au Wi-Fi de ta zone (même sans forfait) ou active tes données mobiles.</p>
-  <button onclick="location.href='https://wifi-zone-production.up.railway.app/client/'">Réessayer</button>
+  <button onclick="go()">Réessayer</button>
+  <p id="st" style="margin:16px 0 0;font-size:13px;opacity:.65">Nouvel essai automatique…</p>
+<script>
+  var URL0 = 'https://wifi-zone-production.up.railway.app/client/';
+  function go() { location.replace(URL0); }
+  // dès que le serveur répond (Wi-Fi de la zone ou données mobiles), l'application revient toute seule
+  setInterval(function () {
+    fetch('https://wifi-zone-production.up.railway.app/api/health', { mode: 'no-cors', cache: 'no-store' }).then(go, function () {});
+  }, 4000);
+</script>
 </body></html>

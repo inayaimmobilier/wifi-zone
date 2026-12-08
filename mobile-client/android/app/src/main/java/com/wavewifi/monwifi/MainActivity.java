@@ -25,6 +25,9 @@ import java.io.File;
    puis l'installation reprend au retour dans l'application. */
 public class MainActivity extends BridgeActivity {
     private long pendingId = -1;
+    // Wi-Fi de la zone sans forfait : l'application passe par ce Wi-Fi (le serveur y est autorisé), pas par les données mobiles
+    private WifiZone wifiZone;
+    private static final String START = "https://wifi-zone-production.up.railway.app/client/";
     private File pendingApk = null;     // téléchargé, en attente de l'autorisation « installer des applications »
 
     private final BroadcastReceiver done = new BroadcastReceiver() {
@@ -50,6 +53,13 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(UpdatePlugin.class);   // barre de progression de la mise à jour
         super.onCreate(savedInstanceState);
+        wifiZone = new WifiZone(this, () -> runOnUiThread(() -> {
+            try {   // l'écran « Pas de connexion » était affiché : on recharge l'application tout de suite
+                android.webkit.WebView w = getBridge().getWebView(); String u = w.getUrl();
+                if (u == null || u.contains("erreur.html") || u.startsWith("about:")) w.loadUrl(START);
+            } catch (Exception ignored) {}
+        }));
+        wifiZone.start();
         ContextCompat.registerReceiver(this, done, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED);
         getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> {
             try {
@@ -118,6 +128,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         try { unregisterReceiver(done); } catch (Exception ignored) {}
+        if (wifiZone != null) wifiZone.stop();
         super.onDestroy();
     }
 }
