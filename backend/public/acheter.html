@@ -59,6 +59,7 @@
     <div id="err"></div>
     <button id="waPay" class="btn" type="button" hidden style="margin-top:10px;background:#25D366;color:#fff">💬 Payer via WhatsApp</button>
     <p id="waNote" class="muted" hidden style="margin:6px 0 0;font-size:13.5px;text-align:center">WhatsApp s'ouvre avec ton forfait : le gérant te répond pour le paiement et t'envoie ton code.</p>
+    <a id="supLnk" href="#" class="btn" style="margin-top:10px;background:none;color:var(--c1);border:2px solid var(--c1);text-decoration:none">💬 Écrire au gérant (gratuit, sans forfait)</a>
   </div>
   <p class="center muted">Vous recevrez une demande de confirmation sur votre téléphone.<br>
     <a id="rec" href="retrouver.html">Retrouver un ticket déjà payé</a></p>
@@ -76,6 +77,7 @@ function err(m) {
 }
 try { const saved = localStorage.getItem('tel'); if (saved) el('phone').value = saved; } catch (e) {}
 el('rec').href = 'retrouver.html?zone=' + encodeURIComponent(zoneId || '');
+el('supLnk').href = 'ecrire.html?zone=' + encodeURIComponent(zoneId || '') + (q.get('mac') ? '&mac=' + encodeURIComponent(q.get('mac')) : '');
 // Recharge de compte (lien « Recharger mon compte » du portail : ?compte=identifiant)
 let OFFERS = [], ZONE = {};
 // Payer via WhatsApp : l'essai gratuit du routeur s'active (pour que le message parte), puis la page wa.html ouvre WhatsApp

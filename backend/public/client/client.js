@@ -286,6 +286,10 @@ function renderMe() {
   $('mCall').href = ph ? 'tel:' + ph.replace(/\s/g, '') : '#';
   const wa = waLink(`Bonjour, j'ai besoin d'aide pour mon ${acct ? 'compte « ' + m.login + ' »' : 'code ' + m.code} (${ZONE.name}).`);
   $('mWa').hidden = !wa; if (wa) $('mWa').href = wa;
+  const sp = new URLSearchParams({ zone: ZONE.id });
+  if (acct) { if (m.name) sp.set('name', m.name); if (m.phone) sp.set('phone', String(m.phone).replace(/^225(?=\d{10}$)/, '')); sp.set('login', m.login); }
+  else sp.set('login', m.code);
+  $('mSup').href = '/ecrire.html?' + sp;
 }
 $('mOut').onclick = () => { if (confirm('Se déconnecter de Mon Wi-Fi ?')) logout(); };
 

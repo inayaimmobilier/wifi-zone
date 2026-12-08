@@ -220,6 +220,16 @@ const migrated = (async () => {
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, host text not null,
        kind text not null check (kind in ('allow','block')), note text, created_at timestamptz not null default now(), unique (zone_id, host))`,
     'alter table zones add column if not exists sites_hash text',
+    // « Écrire au gérant » : conversations des clients (sans forfait), réponses du gérant
+    `create table if not exists support_threads (
+       id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, token_hash text not null unique,
+       name text not null, phone text, mac text, login text, created_at timestamptz not null default now(), last_at timestamptz not null default now(),
+       unread integer not null default 0, admin_unread integer not null default 0, closed boolean not null default false)`,
+    'create index if not exists support_threads_zone on support_threads(zone_id, last_at desc)',
+    `create table if not exists support_msgs (
+       id bigserial primary key, thread_id bigint not null references support_threads(id) on delete cascade,
+       from_admin boolean not null, body text not null, created_at timestamptz not null default now())`,
+    'create index if not exists support_msgs_thread on support_msgs(thread_id, id)',
     // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
     `create table if not exists router_commands (
        id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
@@ -1845,6 +1855,64 @@ function startMonitor() {
   setInterval(run, 60_000);
 }
 
+// ============================================================ « ÉCRIRE AU GÉRANT » (messagerie sans forfait)
+// WhatsApp ne peut pas être ouvert sans forfait (le routeur ne peut pas le limiter au seul numéro du gérant).
+// Le client écrit donc ici : la page est servie par ce serveur, autorisé avant connexion. Le gérant est prévenu
+// (Telegram / WhatsApp d'alerte) et répond depuis le tableau de bord ; le client voit la réponse sur la même page.
+// Une conversation = un jeton secret gardé par le téléphone du client (haché ici, comme les mots de passe).
+// Tous les clients d'une zone sortent par la même adresse IP (celle du routeur) : limites par conversation et par zone.
+const SUP_TOK_RE = /^[a-f0-9]{48}$/;
+const supText = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+const supIpLimit = rateLimit({ windowMs: 10 * 60_000, max: 600 });
+const supNewLimit = rateLimit({ windowMs: 60 * 60_000, max: 40, keyGenerator: (req) => 'sn:' + String(req.body?.zone || ''),
+  skip: (req) => SUP_TOK_RE.test(String(req.body?.token || '')), handler: (req, res) => res.status(429).json({ error: 'Beaucoup de messages en ce moment : réessaie dans quelques minutes.' }) });
+const supMsgLimit = rateLimit({ windowMs: 10 * 60_000, max: 15, keyGenerator: (req) => 'sm:' + String(req.body?.token || req.body?.zone || ''),
+  handler: (req, res) => res.status(429).json({ error: 'Tu as envoyé beaucoup de messages : attends quelques minutes, le gérant va te répondre.' }) });
+const supReadLimit = rateLimit({ windowMs: 60_000, max: 40, keyGenerator: (req) => 'sr:' + String(req.get('X-Support-Token') || '') });
+const supAlerted = new Map();   // conversation -> dernière alerte (une alerte toutes les 3 min au plus, par conversation)
+async function supThread(token) {
+  if (!SUP_TOK_RE.test(String(token || ''))) return null;
+  const { rows: [t] } = await db.query('select * from support_threads where token_hash=$1', [sha(token)]).catch(() => ({ rows: [] }));
+  return t || null;
+}
+app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const body = supText(b.body, 600);
+    if (body.length < 2) throw new Error('Écris ton message');
+    let t = null, token = null;
+    if (b.token) { t = await supThread(b.token); if (!t) throw new Error('Conversation introuvable : recharge la page'); token = b.token; }
+    else {
+      const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [String(b.zone || '')]).catch(() => ({ rows: [] }));
+      if (!z) throw new Error('Zone inconnue');
+      const name = supText(b.name, 40);
+      if (name.length < 2) throw new Error('Entre ton nom');
+      const phone = String(b.phone || '').replace(/\D/g, '') ? normalizePhone(b.phone, z.dial_code) : null;
+      if (phone === null && String(b.phone || '').replace(/\D/g, '')) throw new Error('Numéro de téléphone invalide');
+      const mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':');
+      token = crypto.randomBytes(24).toString('hex');
+      ({ rows: [t] } = await db.query(`insert into support_threads(zone_id, token_hash, name, phone, mac, login)
+         values($1,$2,$3,$4,$5,$6) returning *`, [z.id, sha(token), name, phone || null, MAC_RE.test(mac) ? mac : null, supText(b.login, 40) || null]));
+    }
+    if (t.closed) await db.query('update support_threads set closed=false where id=$1', [t.id]);
+    await db.query('insert into support_msgs(thread_id, from_admin, body) values($1,false,$2)', [t.id, body]);
+    await db.query('update support_threads set last_at=now(), unread=unread+1 where id=$1', [t.id]);
+    const last = supAlerted.get(t.id) || 0;
+    if (Date.now() - last > 3 * 60_000) {
+      supAlerted.set(t.id, Date.now());
+      const { rows: [z] } = await db.query('select name from zones where id=$1', [t.zone_id]);
+      notify(`💬 Message client — ${z?.name || ''}\n${t.name}${t.phone ? ' (+' + t.phone + ')' : ''} :\n« ${body.slice(0, 300)} »\nRéponds dans le tableau de bord → Messages clients.`, t.zone_id).catch(() => {});
+    }
+    res.json({ ok: true, token });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/support/thread', supIpLimit, supReadLimit, async (req, res) => {
+  const t = await supThread(req.get('X-Support-Token'));
+  if (!t) return res.status(404).json({ error: 'Conversation introuvable' });
+  const { rows: msgs } = await db.query(`select id, from_admin, body, created_at from support_msgs where thread_id=$1 order by id desc limit 100`, [t.id]);
+  if (t.admin_unread) await db.query('update support_threads set admin_unread=0 where id=$1', [t.id]);
+  res.set('Cache-Control', 'no-store').json({ name: t.name, msgs: msgs.reverse() });
+});
 // ============================================================ APPLICATION CLIENT (« Mon Wi-Fi »)
 // Le client se connecte avec son compte (identifiant + mot de passe) ou avec son code de ticket.
 // L'application est servie par ce serveur (/client/) : elle marche même sans forfait, car l'adresse du serveur
@@ -2339,7 +2407,8 @@ app.get('/api/admin/zones', async (_, res) => {
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
       (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, rs.wan,
-      (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts
+      (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts,
+      (select coalesce(sum(s.unread),0) from support_threads s where s.zone_id=z.id)::int as support_unread
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
   res.json(rows);
 });
@@ -2725,6 +2794,40 @@ app.post('/api/admin/devices', async (req, res) => {
 app.delete('/api/admin/devices/:id', async (req, res) => {
   const { rowCount } = await db.query('delete from device_access where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Appareil inconnu' });
+});
+
+// « Écrire au gérant » : conversations dans le tableau de bord
+app.get('/api/admin/support', async (req, res) => {
+  const { rows } = await db.query(`select t.id, t.name, t.phone, t.mac, t.login, t.created_at, t.last_at, t.unread, t.closed,
+      (select body from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_body,
+      (select from_admin from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_admin
+      from support_threads t where t.zone_id=$1 order by t.closed, t.last_at desc limit 200`, [req.query.zone]).catch(() => ({ rows: [] }));
+  res.json({ list: rows, unread: rows.reduce((n, t) => n + (t.unread || 0), 0) });
+});
+app.get('/api/admin/support/:id', async (req, res) => {
+  const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed from support_threads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rows: [] }));
+  if (!t) return res.status(404).json({ error: 'Conversation inconnue' });
+  const { rows: msgs } = await db.query('select id, from_admin, body, created_at from support_msgs where thread_id=$1 order by id', [t.id]);
+  await db.query('update support_threads set unread=0 where id=$1', [t.id]);
+  res.json({ thread: t, msgs });
+});
+app.post('/api/admin/support/:id/reply', async (req, res) => {
+  try {
+    const body = supText(req.body?.body, 1000);
+    if (!body) throw new Error('Écris ta réponse');
+    const { rowCount } = await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1 and zone_id=$2', [req.params.id, req.body?.zone]);
+    if (!rowCount) return res.status(404).json({ error: 'Conversation inconnue' });
+    await db.query('insert into support_msgs(thread_id, from_admin, body) values($1,true,$2)', [req.params.id, body]);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/admin/support/:id', async (req, res) => {
+  const { rowCount } = await db.query('update support_threads set closed=$3, unread=0 where id=$1 and zone_id=$2', [req.params.id, req.body?.zone, !!req.body?.closed]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Conversation inconnue' });
+});
+app.delete('/api/admin/support/:id', async (req, res) => {
+  const { rowCount } = await db.query('delete from support_threads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Conversation inconnue' });
 });
 
 // Sites : liste blanche (passe avec ou sans forfait) et liste noire (ne passe jamais)
