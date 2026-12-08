@@ -150,6 +150,13 @@ const migrated = (async () => {
        ad_id integer primary key references ads(id) on delete cascade, mime text not null, data bytea not null,
        size integer not null, created_at timestamptz not null default now())`,
     'alter table ads add column if not exists video_v integer',
+    // Où diffuser la pub : portail du Wi-Fi et/ou application Mon Wi-Fi ; l'application peut avoir sa propre période et sa durée
+    'alter table ads add column if not exists on_portal boolean not null default true',
+    'alter table ads add column if not exists on_app boolean not null default true',
+    'alter table ads add column if not exists app_own boolean not null default false',
+    'alter table ads add column if not exists app_starts_at timestamptz',
+    'alter table ads add column if not exists app_ends_at timestamptz',
+    'alter table ads add column if not exists app_seconds integer',
     // Promos gratuites : un forfait caché à 0 F (promo=true, jamais en vente) ; le client prend son code gratuit sur le portail
     'alter table pricings drop constraint if exists pricings_price_check',
     'alter table pricings add column if not exists promo boolean not null default false',
@@ -1030,7 +1037,7 @@ async function checkRouter(req, res) {
 const MAX_LIVE_ADS = 5;   // au-delà, le portail devient trop lourd pour le routeur et les téléphones
 async function withAds(z) {
   const { rows } = await db.query(`select id, title, image, text, link_kind, link, placement, seconds, weight, auto_close, coalesce(moment,'before') as moment, audience, video_v from ads
-     where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
+     where zone_id=$1 and active and on_portal and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
      order by id limit ${MAX_LIVE_ADS}`, [z.id]).catch(() => ({ rows: [] }));
   // promos gratuites en cours (bouton 🎁 du portail) ; le portail se met à jour au début et à la fin de chaque promo
   // Code partagé : affiché seulement quand il existe sur le routeur et qu'il est encore valable
@@ -2605,7 +2612,11 @@ app.get('/api/client/codes', rateLimit({ windowMs: 60_000, max: 30 }), async (re
   } catch (e) { console.error('client/codes', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 // Promos, produits (publicités de la zone, images et vidéos) et forfaits à acheter
-const APP_AD_COLS = 'id, title, advertiser, image, text, link_kind, link, video_v, placement, seconds, auto_close, weight';
+const APP_AD_COLS = 'id, title, advertiser, image, text, link_kind, link, video_v, placement, coalesce(app_seconds, seconds) as seconds, auto_close, weight';
+// pub en ligne dans l'application : diffusée sur Mon Wi-Fi, avec sa propre période si le gérant en a mis une, sinon celle du portail
+const APP_AD_LIVE = `active and on_app and (case when app_own
+    then (app_starts_at is null or app_starts_at <= now()) and (app_ends_at is null or app_ends_at > now())
+    else (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now()) end)`;
 // Mon Wi-Fi sans connexion (comme le portail) : zone, publicités, promos gratuites. La zone est celle demandée, ou
 // reconnue par l'adresse internet du routeur quand le téléphone est sur le Wi-Fi de la zone.
 app.get('/api/client/guest', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
@@ -2619,7 +2630,7 @@ app.get('/api/client/guest', rateLimit({ windowMs: 60_000, max: 60 }), async (re
     if (!z) return res.json({ zone: null });
     const p = z.portal || {};
     const { rows: ads } = await db.query(`select ${APP_AD_COLS} from ads
-       where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now()) and audience = 'all'
+       where zone_id=$1 and ${APP_AD_LIVE} and audience = 'all'
        order by weight desc, id desc limit 20`, [z.id]).catch(() => ({ rows: [] }));
     const { promos } = await withAds(z);
     res.json({ here, zone: { id: z.id, name: z.name, locality: z.locality, support_phone: z.support_phone, dial_code: z.dial_code, trial_min: z.trial_min || 0,
@@ -2630,7 +2641,7 @@ app.get('/api/client/feed', async (req, res) => {
   const s = await clientAuth(req, res); if (!s) return;
   const [{ rows: ads }, { rows: offers }] = await Promise.all([
     db.query(`select ${APP_AD_COLS} from ads
-       where zone_id=$1 and active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now()) and audience <> 'trial'
+       where zone_id=$1 and ${APP_AD_LIVE} and audience <> 'trial'
        order by weight desc, id desc limit 20`, [s.zone_id]).catch(() => ({ rows: [] })),
     db.query(`select p.id, p.label, p.price, p.category, p.uptime, p.rate_down_k, p.shared_users, p.data_mb, p.validity_s, p.ext_min_mb, p.ext_h, p.pay_links,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
@@ -3891,7 +3902,17 @@ function adFields(b, creating) {
   if (b.auto_close !== undefined) o.auto_close = Boolean(b.auto_close);
   if (creating || b.moment !== undefined) { const m = b.moment || (b.placement === 'interstitial' ? 'before' : 'both'); if (!['before', 'after', 'both'].includes(m)) throw new Error('Moment inconnu'); o.moment = m; }
   if (b.audience !== undefined) { if (!['all', 'trial', 'paid'].includes(b.audience)) throw new Error('Public inconnu'); o.audience = b.audience; }
-  for (const k of ['starts_at', 'ends_at']) if (b[k] !== undefined) {
+  // où la diffuser : « both » (portail + Mon Wi-Fi), « portal » ou « app »
+  if (b.channels !== undefined) {
+    if (!['both', 'portal', 'app'].includes(b.channels)) throw new Error('Diffusion inconnue');
+    o.on_portal = b.channels !== 'app'; o.on_app = b.channels !== 'portal';
+  }
+  if (b.app_own !== undefined) o.app_own = Boolean(b.app_own);
+  if (b.app_seconds !== undefined) {
+    if (b.app_seconds === null || b.app_seconds === '') o.app_seconds = null;
+    else { const n = Number(b.app_seconds); if (!Number.isInteger(n) || n < 3 || n > 30) throw new Error('Durée dans Mon Wi-Fi : 3 à 30 secondes'); o.app_seconds = n; }
+  }
+  for (const k of ['starts_at', 'ends_at', 'app_starts_at', 'app_ends_at']) if (b[k] !== undefined) {
     if (!b[k]) o[k] = null;
     else { const d = new Date(b[k]); if (isNaN(d)) throw new Error('Date invalide'); o[k] = d; }
   }
@@ -3910,12 +3931,15 @@ app.get('/api/admin/ads', async (req, res) => {
   const { rows } = await db.query(`select a.id, a.title, a.advertiser, a.image, a.text, a.link_kind, a.link, a.placement, a.seconds, a.weight,
        a.auto_close, coalesce(a.moment,'before') as moment, a.audience, a.video_v,
        (select size from ad_videos v where v.ad_id=a.id) as video_size,
-       a.starts_at, a.ends_at, a.active, a.created_at,
+       a.starts_at, a.ends_at, a.active, a.created_at, a.on_portal, a.on_app, a.app_own, a.app_starts_at, a.app_ends_at, a.app_seconds,
+       (a.active and a.on_portal and (a.starts_at is null or a.starts_at <= now()) and (a.ends_at is null or a.ends_at > now())) as live_portal,
+       (${APP_AD_LIVE.replace(/\b(active|on_app|app_own|app_starts_at|app_ends_at|starts_at|ends_at)\b/g, 'a.$1')}) as live_app,
        coalesce(sum(s.views) filter (where s.day > current_date - 30),0)::int as views_30, coalesce(sum(s.clicks) filter (where s.day > current_date - 30),0)::int as clicks_30,
        coalesce(sum(s.views),0)::int as views, coalesce(sum(s.clicks),0)::int as clicks,
        coalesce(sum(s.views) filter (where s.day = current_date),0)::int as views_today,
-       (a.active and (a.starts_at is null or a.starts_at <= now()) and (a.ends_at is null or a.ends_at > now())) as live
+       false as live
      from ads a left join ad_stats s on s.ad_id=a.id where a.zone_id=$1 group by a.id order by a.active desc, a.id desc`, [req.query.zone]).catch(() => ({ rows: [] }));
+  for (const a of rows) a.live = a.live_portal || a.live_app;
   res.json({ list: rows, max_live: MAX_LIVE_ADS });
 });
 app.post('/api/admin/ads', async (req, res) => {

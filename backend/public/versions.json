@@ -1,14 +1,14 @@
 {
   "monwifi": {
-    "code": 5,
-    "name": "1.4",
+    "code": 6,
+    "name": "1.5",
     "apk": "/client/MonWiFi.apk",
     "lan": "http://10.10.0.1/monwifi.apk",
     "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/client/MonWiFi.apk",
     "dl": 2,
     "ai": 3,
     "force": false,
-    "notes": "Marche sur le Wi-Fi de la zone même sans forfait ni données mobiles ; reprise automatique après une coupure."
+    "notes": "Le son des vidéos publicitaires est actif d’office."
   },
   "wifipro": {
     "code": 6,

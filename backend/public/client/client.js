@@ -273,13 +273,30 @@ const ADS = (() => {
     const w = document.createElement('div'); w.className = 'media';
     const im = document.createElement('img'); im.alt = ''; im.src = a.image;
     if (!a.video_v) { w.appendChild(im); return w; }
-    const v = document.createElement('video'); v.loop = !!loop; v.muted = true; v.autoplay = true; v.poster = a.image; v.src = vidUrl(a);
+    const v = document.createElement('video'); v.loop = !!loop; v.poster = a.image; v.src = vidUrl(a);
     v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
     v.onerror = () => { if (v.parentNode) w.replaceChild(im, v); if (onEnd) onEnd(); };
     if (onEnd) v.onended = onEnd;
-    const snd = document.createElement('button'); snd.type = 'button'; snd.className = 'adsnd'; snd.textContent = '🔇';
-    snd.onclick = (e) => { e.stopPropagation(); v.muted = !v.muted; snd.textContent = v.muted ? '🔇' : '🔊'; if (v.paused) v.play().catch(() => {}); };
-    w.append(v, snd); setTimeout(() => v.play().catch(() => {}), 50);
+    const snd = document.createElement('button'); snd.type = 'button'; snd.className = 'adsnd'; snd.dataset.snd = '';
+    // son activé d'office ; une seule vidéo avec le son à la fois
+    const set = (on) => {
+      v.muted = !on; snd.textContent = on ? '🔊' : '🔇';
+      if (on) document.querySelectorAll('video').forEach((o) => { if (o !== v && !o.muted) { o.muted = true; const b = o.parentNode && o.parentNode.querySelector('[data-snd]'); if (b) b.textContent = '🔇'; } });
+    };
+    snd.onclick = (e) => { e.stopPropagation(); set(v.muted); if (v.paused) v.play().catch(() => {}); };
+    w.append(v, snd);
+    setTimeout(() => {
+      if (!document.body.contains(v)) return;
+      set(true);
+      v.play().catch(() => {
+        // le téléphone refuse le son avant un premier toucher : la vidéo démarre muette, le son revient au 1er toucher
+        set(false); v.play().catch(() => {});
+        const evs = ['touchend', 'click', 'keydown'];
+        const arm = (e) => { evs.forEach((n) => document.removeEventListener(n, arm, true));
+          if (e.target === snd || !document.body.contains(v)) return; set(true); if (v.paused) v.play().catch(() => {}); };
+        evs.forEach((n) => document.addEventListener(n, arm, true));
+      });
+    }, 50);
     return w;
   }
   function pick(l) { let t = l.reduce((n, a) => n + (a.weight || 1), 0), r = Math.random() * t; for (const a of l) { r -= a.weight || 1; if (r <= 0) return a; } return l[0]; }

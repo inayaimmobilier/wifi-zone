@@ -808,6 +808,10 @@
   // ---------- publicités (gérant)
   const MOM = { before: 'avant connexion', after: 'après connexion', both: 'avant + après' };
   const AUD = { all: 'tout le monde', trial: 'essai gratuit', paid: 'clients payants' };
+  // où la pub passe, et si elle y est en ligne maintenant
+  const chOf = (a) => (a.on_portal === false ? 'app' : a.on_app === false ? 'portal' : 'both');
+  const chTxt = (a) => [a.on_portal !== false ? `📶 Portail${a.live_portal ? ' ●' : ''}` : '', a.on_app !== false ? `📱 Mon Wi-Fi${a.live_app ? ' ●' : ''}` : ''].filter(Boolean).join(' + ');
+  const per = (s, e) => `${s ? dt(s) : 'maintenant'} → ${e ? dt(e) : 'sans fin'}`;
   VIEWS.ads = async (v) => {
     setTitle('Publicités', zoneObj().name);
     const d = await api(`/ads?${zq()}`);
@@ -815,9 +819,9 @@
       <div class="list">${d.list.length ? d.list.map((a, i) => `<div class="item" data-i="${i}">
         <img src="${esc(a.image)}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:9px;flex:none">
         <div class="tx"><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : a.active ? '<span class="badge b-mu">programmée</span>' : '<span class="badge b-mu">pause</span>'}</b>
-          <span>${a.placement === 'interstitial' ? 'Plein écran' : 'Bannière'} · ${MOM[a.moment] || ''} · ${AUD[a.audience] || ''}</span></div>
+          <span>${chTxt(a)} · ${a.placement === 'interstitial' ? 'Plein écran' : 'Bannière'} · ${MOM[a.moment] || ''}</span></div>
         <div class="rt"><b>${N(a.views_30)}</b><span class="note">vues · ${N(a.clicks_30)} clics</span></div></div>`).join('') : emptyBox('tag', 'Aucune publicité.')}</div>
-      <p class="note">Jusqu'à ${d.max_live} publicités en ligne en même temps. Le routeur reçoit le portail mis à jour en quelques secondes.</p>`;
+      <p class="note">● = en ligne maintenant. Portail : jusqu'à ${d.max_live} publicités en même temps, le routeur reçoit le portail mis à jour en quelques secondes. Mon Wi-Fi : jusqu'à 20.</p>`;
     bindBack(v);
     $('#na', v).onclick = () => adSheet(null, v);
     $('.list', v).onclick = (e) => {
@@ -827,7 +831,10 @@
         <h2 style="margin-top:12px">${esc(a.title)}</h2><div class="sub">${esc(a.advertiser || '')}</div>
         <div class="kv"><span>Vidéo</span><b>${a.video_v ? (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo' : 'non'}</b><span>Emplacement</span><b>${a.placement === 'interstitial' ? 'Plein écran ' + a.seconds + ' s' + (a.auto_close ? ' (se ferme seul)' : '') : 'Bannière'}</b>
           <span>Moment</span><b>${MOM[a.moment] || ''}</b><span>Public</span><b>${AUD[a.audience] || ''}</b>
-          <span>Période</span><b>${a.starts_at ? dt(a.starts_at) : 'maintenant'} → ${a.ends_at ? dt(a.ends_at) : 'sans fin'}</b>
+          <span>Diffusion</span><b>${chTxt(a)}</b>
+          ${a.on_portal !== false && a.on_app !== false && a.app_own
+            ? `<span>Période portail</span><b>${per(a.starts_at, a.ends_at)}</b><span>Période Mon Wi-Fi</span><b>${per(a.app_starts_at, a.app_ends_at)}${a.app_seconds ? ' · ' + a.app_seconds + ' s' : ''}</b>`
+            : `<span>Période</span><b>${per(a.starts_at, a.ends_at)}</b>`}
           <span>Vues aujourd'hui</span><b>${N(a.views_today)}</b><span>Vues / clics 30 j</span><b>${N(a.views_30)} / ${N(a.clicks_30)}</b>
           <span>Taux de clic</span><b>${a.views_30 ? (a.clicks_30 / a.views_30 * 100).toFixed(1).replace('.', ',') + ' %' : '—'}</b></div>
         <div class="stack"><button class="btn soft" data-e>✏️ Modifier</button><button class="btn ${a.active ? 'ghost' : ''}" data-t>${a.active ? '⏸ Mettre en pause' : '▶ Activer'}</button>
@@ -883,6 +890,7 @@
       <p class="note" id="avi">${a?.video_v ? '🎬 Vidéo en ligne (' + (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo). Choisis-en une autre pour la remplacer.' : 'Sans image choisie, une image de la vidéo sert d’aperçu.'}</p>
       ${a?.video_v ? '<label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="avd" style="width:20px;height:20px"> Retirer la vidéo</label>' : ''}
       <label class="f">Texte (facultatif)</label><input class="in" id="ax" maxlength="120" value="${esc(a?.text || '')}">
+      <label class="f">Où la diffuser</label>${sel('ach', [['both', 'Portail du Wi-Fi et application Mon Wi-Fi'], ['portal', 'Portail du Wi-Fi seulement'], ['app', 'Application Mon Wi-Fi seulement']], a ? chOf(a) : 'both')}
       <label class="f">Emplacement</label>${sel('apl', [['banner', 'Bannière'], ['interstitial', 'Plein écran']], a?.placement || 'interstitial')}
       <label class="f">Moment</label>${sel('am', [['before', 'Avant la connexion'], ['after', 'Après la connexion'], ['both', 'Les deux']], a?.moment || 'before')}
       <label class="f">Public</label>${sel('au', [['all', 'Tout le monde'], ['trial', 'Clients de l\'essai gratuit'], ['paid', 'Clients payants']], a?.audience || 'all')}
@@ -890,9 +898,22 @@
       <label class="f">Durée plein écran (3 à 30 s)</label><input class="in" id="as" type="number" inputmode="numeric" value="${a?.seconds || 5}">
       <label class="f">Quand on touche la pub</label>${sel('ak', [['none', 'Rien'], ['tel', 'Appeler'], ['whatsapp', 'WhatsApp'], ['url', 'Ouvrir un site']], a?.link_kind || 'none')}
       <input class="in" id="al" style="margin-top:8px" value="${esc(a?.link || '')}" placeholder="Numéro ou lien">
-      <label class="f">Début (facultatif)</label><input class="in" id="ad1" type="datetime-local" value="${loc(a?.starts_at)}">
-      <label class="f">Fin (facultatif)</label><input class="in" id="ad2" type="datetime-local" value="${loc(a?.ends_at)}">
+      <label class="f" id="adl">Début (facultatif)</label><input class="in" id="ad1" type="datetime-local" value="${loc(a?.starts_at)}">
+      <label class="f" id="adl2">Fin (facultatif)</label><input class="in" id="ad2" type="datetime-local" value="${loc(a?.ends_at)}">
+      <div id="aboth"><label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:600"><input type="checkbox" id="aown" ${a?.app_own ? 'checked' : ''} style="width:20px;height:20px"> Période et durée différentes dans Mon Wi-Fi</label>
+        <div id="aapp"><label class="f">Mon Wi-Fi : début (facultatif)</label><input class="in" id="ad3" type="datetime-local" value="${loc(a?.app_starts_at)}">
+          <label class="f">Mon Wi-Fi : fin (facultatif)</label><input class="in" id="ad4" type="datetime-local" value="${loc(a?.app_ends_at)}">
+          <label class="f">Mon Wi-Fi : durée plein écran (3 à 30 s, vide = la même)</label><input class="in" id="as2" type="number" inputmode="numeric" value="${a?.app_seconds || ''}"></div></div>
       <div class="stack"><button class="btn" id="ag">${a ? 'Enregistrer' : 'Publier'}</button></div>`, (el, close) => {
+      // portail + Mon Wi-Fi : la même pub peut avoir une autre période (et une autre durée) dans l'application
+      const chUi = () => {
+        const ch = $('#ach', el).value, own = ch === 'both' && $('#aown', el).checked;
+        $('#aboth', el).style.display = ch === 'both' ? '' : 'none';
+        $('#aapp', el).style.display = own ? '' : 'none';
+        $('#adl', el).textContent = own ? 'Portail : début (facultatif)' : 'Début (facultatif)';
+        $('#adl2', el).textContent = own ? 'Portail : fin (facultatif)' : 'Fin (facultatif)';
+      };
+      $('#ach', el).onchange = chUi; $('#aown', el).onchange = chUi; chUi();
       $('#ai', el).onchange = () => {
         const file = $('#ai', el).files[0]; if (!file) return;
         const rd = new FileReader();
@@ -923,6 +944,11 @@
         const body = { zone: S.zone, zoneId: S.zone, title: $('#at', el).value, text: $('#ax', el).value, placement: $('#apl', el).value, moment: $('#am', el).value,
           audience: $('#au', el).value, auto_close: $('#aac', el).checked, seconds: parseInt($('#as', el).value, 10) || 5, link_kind: $('#ak', el).value, link: $('#al', el).value,
           starts_at: $('#ad1', el).value ? new Date($('#ad1', el).value).toISOString() : null, ends_at: $('#ad2', el).value ? new Date($('#ad2', el).value).toISOString() : null };
+        const iso = (id) => ($(id, el).value ? new Date($(id, el).value).toISOString() : null);
+        body.channels = $('#ach', el).value;
+        body.app_own = body.channels === 'both' && $('#aown', el).checked;
+        if (body.app_own) { body.app_starts_at = iso('#ad3'); body.app_ends_at = iso('#ad4'); body.app_seconds = $('#as2', el).value ? parseInt($('#as2', el).value, 10) : null; }
+        else body.app_seconds = null;
         if (img) body.image = img; else if (!a) return toast(vid ? 'Choisis aussi une image d’aperçu' : 'Choisis une image', true);
         $('#ag', el).disabled = true;
         let id = a?.id;

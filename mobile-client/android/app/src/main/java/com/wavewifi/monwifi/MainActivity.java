@@ -60,6 +60,8 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {}
         }));
         wifiZone.start();
+        // vidéos publicitaires : le son est actif d'office, sans attendre que le client touche l'écran
+        try { getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false); } catch (Exception ignored) {}
         ContextCompat.registerReceiver(this, done, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED);
         getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> {
             try {
