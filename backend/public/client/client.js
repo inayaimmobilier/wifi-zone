@@ -393,8 +393,9 @@ function render() {
     $('hSub').textContent = m.disabled ? 'Contacte le service client.' : m.expired ? 'Recharge ton compte pour te reconnecter.'
       : m.remaining_s <= 0 ? 'Plus de crédit : recharge ton compte.' : (m.plan ? m.plan + ' · ' : '') + (m.expires_at ? 'valable jusqu’' + dt(m.expires_at).replace(/^à /, 'à ') : 'démarre à ta prochaine connexion');
     const tot = m.credit_s > 0 ? m.credit_s : 1;
-    $('hBar').style.width = Math.min(100, Math.round((m.expired ? m.credit_s : m.used_s) / tot * 100)) + '%';
-    foot.push(`${dhm(m.used_s)} utilisé`);
+    // pas encore démarré (recharge en attente de la prochaine connexion) : rien d'utilisé sur ce crédit
+    $('hBar').style.width = m.expired ? '100%' : m.expires_at ? Math.min(100, Math.round(m.used_s / tot * 100)) + '%' : '0%';
+    if (m.expires_at || m.expired) foot.push(`${dhm(m.used_s)} utilisé`);
     if (m.ext_s > 0) foot.push(`⏩ prolongé de ${dhm(m.ext_s)}`);
   } else {
     $('hLbl').textContent = 'Ton code ' + m.code;
@@ -407,6 +408,10 @@ function render() {
   if (m.rate_down_k) foot.push(`↓ ${String(+(m.rate_down_k / 1000).toFixed(1)).replace('.', ',')} Mb/s`);
   if (s) foot.push(`${bytes((s.dl || 0) + (s.ul || 0))} cette session`);
   $('hFoot').innerHTML = foot.map((x) => `<span>${esc(x)}</span>`).join('');
+  // compte Wi-Fi avec du temps et pas encore connecté : un bouton pour se connecter au Wi-Fi avec l'identifiant du compte
+  const go = acct && !s && !m.disabled && !m.expired && m.remaining_s > 0 && m.hs_pw;
+  $('hGo').style.display = go ? 'block' : 'none';
+  if (go) $('hGo').href = acctLink(m);
   // ---- message utile
   let note = '';
   if (acct && m.ext_min_mb && m.ext_h && !m.ext_at && !m.expired) note = `🎁 Si tu utilises moins de ${mo(m.ext_min_mb)} avant la fin de ton délai, il est prolongé de ${dhm(m.ext_h * 3600)} automatiquement.`;
@@ -755,6 +760,7 @@ let codesOpen = false, CODES = [];
 // code encore valable : jamais utilisé ou en cours d'utilisation (ni terminé, ni suspendu, ni ajouté à un autre)
 const codeOk = (c) => c.current ? !(ME && (ME.expired || ME.disabled)) : c.state === 'new' || c.state === 'used';
 const hsLink = (code) => 'http://login.wifi/login?username=' + encodeURIComponent(code) + '&password=' + encodeURIComponent(code);
+function acctLink(m) { return 'http://login.wifi/login?username=' + encodeURIComponent(m.login) + '&password=' + encodeURIComponent(m.hs_pw || ''); }
 // toucher un code de la liste : me connecter avec, le suivre dans l'application, ou ajouter son temps au code actuel
 function myCodeSheet(c) {
   const st = !c.current && c.state === 'new' && canStack();
@@ -786,7 +792,7 @@ function myCodeSheet(c) {
     } catch (e) { toast(e.message || 'Ajout impossible, réessaie.'); myCodeSheet(c); }
   };
 }
-$('mCodesList').addEventListener('click', (e) => { const b = e.target.closest('[data-mycode]'); if (!b) return; const c = CODES.find((x) => x.code === b.dataset.mycode); if (c) myCodeSheet(c); });
+$('mCodesList').addEventListener('click', (e) => { if (e.target.closest('[data-acct]') && ME && ME.hs_pw) { location.href = acctLink(ME); return; } const b = e.target.closest('[data-mycode]'); if (!b) return; const c = CODES.find((x) => x.code === b.dataset.mycode); if (c) myCodeSheet(c); });
 $('mCodesBtn').onclick = () => {
   codesOpen = !codesOpen;
   $('mCodesList').hidden = !codesOpen; $('mCodesBtn').setAttribute('aria-expanded', String(codesOpen));
@@ -800,7 +806,14 @@ async function loadCodes() {
     const box = $('mCodesList'); if (!box || !codesOpen) return;
     $('mCodesN').textContent = r.codes.length ? '(' + r.codes.length + ')' : '';
     CODES = r.codes;
-    box.innerHTML = (r.codes.length ? r.codes.map((c) => {
+    // compte Wi-Fi (identifiant + mot de passe) : les achats rechargent ce compte, sans créer de code
+    const a = ME && ME.kind === 'acct' ? ME : null;
+    const aOk = a && !a.disabled && !a.expired && a.remaining_s > 0 && a.hs_pw;
+    const acctRow = a ? `<div class="pay"${aOk ? ' data-acct style="cursor:pointer"' : ''}><div><b class="code">${esc(a.login)}</b><small>Compte Wi-Fi · tes achats rechargent ce compte (pas de code)<br>`
+      + (a.disabled ? 'suspendu' : a.expired ? 'expiré : recharge-le' : '⏱️ ' + dhm(a.remaining_s) + ' restant' + (a.expires_at ? '' : ', démarre à ta prochaine connexion'))
+      + (aOk ? '<br><span style="color:var(--c1,#18876C);font-weight:700">Toucher pour me connecter ›</span>' : '') + `</small></div>
+      <b style="color:#18876C;font-size:13px;text-align:right">compte</b></div>` : '';
+    box.innerHTML = acctRow + (r.codes.length ? r.codes.map((c) => {
       const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
       // état, données utilisées avec ce code, dates (achat, 1re et dernière utilisation)
       const lines = [esc(c.label) + (c.into ? ' · temps ajouté au code ' + esc(c.into) : '')];
@@ -811,7 +824,7 @@ async function loadCodes() {
       if (ok) lines.push('<span style="color:var(--c1,#18876C);font-weight:700">' + (c.current ? 'Toucher pour me connecter ›' : 'Toucher pour l’utiliser ›') + '</span>');
       return `<div class="pay"${ok ? ` data-mycode="${esc(c.code)}" style="cursor:pointer"` : ''}><div><b class="code">${esc(c.code)}</b><small>${lines.join('<br>')}</small></div>
         <b style="color:${col};font-size:13px;text-align:right">${esc(t)}</b></div>`;
-    }).join('') : '<p class="small muted">Aucun code pour le moment.</p>');
+    }).join('') : a ? '' : '<p class="small muted">Aucun code pour le moment.</p>');
   } catch (e) { if (codesOpen && /Chargement/.test($('mCodesList').innerHTML)) $('mCodesList').innerHTML = '<p class="small muted">Liste indisponible : touche à nouveau « Mes codes » pour réessayer.</p>'; }
 }
 $('mOut').onclick = () => { if (confirm('Se déconnecter de Mon Wi-Fi ?')) logout(); };

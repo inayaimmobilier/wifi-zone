@@ -2459,7 +2459,7 @@ app.get('/api/client/me', async (req, res) => {
     let me, login;
     if (s.kind === 'acct') {
       const { rows: [a] } = await db.query(`
-        select a.login, a.name, a.phone, a.disabled, a.expired, a.started_at, a.last_seen_at, ${A_VALIDITY} as validity_s,
+        select a.login, a.password as hs_pw, a.name, a.phone, a.disabled, a.expired, a.started_at, a.last_seen_at, ${A_VALIDITY} as validity_s,
                case when a.started_at is not null then ${A_EXPIRES} end as expires_at,
                a.credit_s::float8 as credit_s, a.used_s::float8 as used_s, greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
                case when a.started_at is not null then ${A_DATA} else 0 end::float8 as data_b, a.ext_s, a.ext_at,
