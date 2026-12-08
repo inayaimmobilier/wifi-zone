@@ -2349,6 +2349,15 @@ app.get('/api/reseller/support/:id', supPerm, async (req, res) => {
   const r = await SUP.getWait(req, req.rs.zone_id, req.params.id, rsPerms(req.rs).phones); if (r === undefined) return; r ? res.json(r) : supNF(res);
 });
 app.post('/api/reseller/support/:id/typing', supPerm, async (req, res) => ((await SUP.typing(req.rs.zone_id, req.params.id, req.rs.name)) ? res.json({ ok: true }) : supNF(res)));
+app.post('/api/reseller/support/:id/sell', supPerm, async (req, res) => {
+  try {
+    const { rows: [t] } = await db.query('select id, phone from support_threads where id=$1 and zone_id=$2', [req.params.id, req.rs.zone_id]).catch(() => ({ rows: [] }));
+    if (!t) return res.status(404).json({ error: 'Conversation inconnue' });
+    const sale = await resellerSale(req.rs, req.body?.pricingId, { phone: t.phone || undefined });
+    await SUP.sendCode(req.rs.zone_id, { thread: t.id, code: sale.code }, req.rs.name, req.rs.id);
+    res.json(sale);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 app.post('/api/reseller/support/:id/reply', supPerm, async (req, res) => {
   try { (await SUP.reply(req.rs.zone_id, req.params.id, req.body?.body, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }
@@ -3762,14 +3771,19 @@ app.post('/api/admin/zones/:id/telegram/detect', async (req, res) => {
 app.post('/api/admin/sell', async (req, res) => {
   try {
     const { zoneId, pricingId, method } = req.body || {};
+    res.json(await adminSale(zoneId, pricingId, method, req.body.phone));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+async function adminSale(zoneId, pricingId, method, phoneIn) {
+  {
     if (!['ESPECES', 'MOMO_DIRECT'].includes(method)) throw new Error('Mode de paiement inconnu');
     const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [zoneId]).catch(() => ({ rows: [] }));
     if (!z) throw new Error('Zone inconnue');
     const { rows: [p] } = await db.query('select * from pricings where id=$1 and zone_id=$2', [pricingId, z.id]);
     if (!p) throw new Error('Forfait inconnu');
     let phone = '';
-    if (String(req.body.phone || '').replace(/\D/g, '')) {
-      phone = normalizePhone(req.body.phone, z.dial_code);
+    if (String(phoneIn || '').replace(/\D/g, '')) {
+      phone = normalizePhone(phoneIn, z.dial_code);
       if (!phone) throw new Error('Numéro du client invalide');
     }
     const { rows: [pay] } = await db.query(
@@ -3780,7 +3794,18 @@ app.post('/api/admin/sell', async (req, res) => {
       await db.query('delete from payments where id=$1', [pay.id]);
       throw new Error(`Plus aucun code « ${p.label} » disponible. Attends la prochaine synchro du routeur (2 min).`);
     }
-    res.json({ code: r.code, label: p.label, price: p.price });
+    return { code: r.code, label: p.label, price: p.price };
+  }
+}
+// Vendre un forfait depuis la conversation d'un client : vente enregistrée, code envoyé dans sa conversation Mon Wi-Fi
+app.post('/api/admin/support/:id/sell', async (req, res) => {
+  try {
+    const zone = req.body?.zone;
+    const { rows: [t] } = await db.query('select id, phone from support_threads where id=$1 and zone_id=$2', [req.params.id, zone]).catch(() => ({ rows: [] }));
+    if (!t) return supNF(res);
+    const sale = await adminSale(zone, req.body?.pricingId, req.body?.method || 'ESPECES', t.phone);
+    await SUP.sendCode(zone, { thread: t.id, code: sale.code }, 'Gérant', null);
+    res.json(sale);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 

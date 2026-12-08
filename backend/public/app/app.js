@@ -1364,7 +1364,9 @@
     const thread = (x) => x.msgs.map(bub).join('').replace(/<\/div><\/div>$/, '</div></div>') + (x.typing ? '<div class="note" style="font-style:italic;margin:6px 2px">✍️ le client écrit…</div>' : '');
     sheet(`<h2>${esc(t.name)}</h2><div class="sub">${t.phone ? (/^\d+$/.test(t.phone) ? `<a href="tel:+${tel}">+${esc(t.phone)}</a>` : esc(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''} · depuis ${dt(t.created_at)}</div>
       <div id="mth" style="max-height:46vh;overflow:auto;margin:10px 0">${thread(d)}</div>
-      <textarea class="in" id="mrep" rows="3" maxlength="1000" placeholder="Ta réponse…" style="resize:vertical"></textarea>
+      <div id="mplus" hidden style="border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:10px"></div>
+      <div style="display:flex;gap:8px;align-items:flex-end"><button class="btn ghost" id="mpb" title="Vendre un forfait, envoyer un code" style="width:48px;min-width:48px;padding:0;font-size:26px;flex:none">+</button>
+      <textarea class="in" id="mrep" rows="3" maxlength="1000" placeholder="Ta réponse…" style="resize:vertical;flex:1;margin:0"></textarea></div>
       <div class="stack"><button class="btn" id="msend">Envoyer</button>
         <button class="btn ghost" id="mclose">${t.closed ? 'Rouvrir la conversation' : 'Marquer comme terminée'}</button></div>`, (el, close) => {
       const th = $('#mth', el); th.scrollTop = th.scrollHeight;
@@ -1396,6 +1398,45 @@
       $('#mclose', el).onclick = async () => {
         try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); render(); } catch (e) { oops(e); }
       };
+      // ---- bouton « + » (comme WhatsApp) : vendre un forfait au client (vente enregistrée, code envoyé dans sa conversation)
+      const box = $('#mplus', el);
+      const tile = (k, ic, l) => `<button class="btn ghost" data-pm="${k}" style="flex-direction:column;height:auto;padding:12px 6px;gap:4px;font-size:13px"><span style="font-size:24px">${ic}</span>${l}</button>`;
+      const menu = () => { box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${tile('sell', '🎟️', 'Vendre un forfait')}${tile('code', '🔑', 'Code déjà vendu')}${tile('x', '✕', 'Fermer')}</div>`; };
+      const sellView = async () => {
+        let plans = [];
+        if (adm) plans = (await api('/paylinks?' + zq()).catch(() => [])).filter((x) => x.active).map((x) => ({ ...x, stock: 1 }));
+        else { const me = await loadMe(); if (!me.perms?.sell) { box.innerHTML = `<p class="note">Le gérant ne t'a pas donné le droit de vendre des codes.</p>`; return; } plans = me.offers; }
+        let chosen = null, armed = false;
+        box.innerHTML = `<b>🎟️ Vendre un forfait à ${esc(t.name)}</b><div class="note">${adm ? 'La vente est enregistrée' : 'Le prix coûtant est débité de ton solde'} et le code arrive dans sa conversation Mon Wi-Fi.</div>
+          <div class="offers" style="margin:8px 0">${plans.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>${o.cost != null ? `<small>tu paies ${F(o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small>` : ''}</button>`).join('') || '<p class="note">Aucun forfait.</p>'}</div>
+          ${adm ? '<select class="in" id="mpm"><option value="ESPECES">Payé en espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>' : ''}
+          <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mps" disabled>Choisis un forfait</button></div>`;
+        const go = $('#mps', box);
+        $('.offers', box).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
+          $$('.offer', box).forEach((x) => x.classList.toggle('sel', x === b)); chosen = plans.find((o) => String(o.id) === b.dataset.o); armed = false;
+          go.disabled = false; go.textContent = `Vendre « ${chosen.label} »`; };
+        go.onclick = async () => {
+          if (!chosen) return;
+          if (!armed) { armed = true; go.textContent = adm ? `Confirmer : ${F(chosen.price)} encaissés` : `Confirmer : ${F(chosen.cost)} débités`; return; }
+          go.disabled = true; go.textContent = 'Vente…';
+          try {
+            const r = await api(`/support/${id}/sell`, { body: { zone: S.zone, pricingId: chosen.id, method: adm ? $('#mpm', box).value : undefined } });
+            box.hidden = true; toast(`Vendu ✓ code ${r.code} envoyé${r.balance != null ? ' · solde ' + F(r.balance) : ''}`);
+            if (!adm) loadMe().catch(() => {});
+          } catch (e) { oops(e); go.disabled = false; armed = false; go.textContent = `Vendre « ${chosen.label} »`; }
+        };
+      };
+      const codeView = () => {
+        box.innerHTML = `<b>🔑 Envoyer un code déjà vendu</b><input class="in" id="mpc" placeholder="Code du ticket" autocapitalize="characters" style="text-transform:uppercase;margin-top:8px">
+          <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mpcs">Envoyer</button></div>`;
+        $('#mpcs', box).onclick = async () => {
+          const code = $('#mpc', box).value.trim(); if (!code) return;
+          try { await api('/support/send-code', { body: { zone: S.zone, thread: id, code } }); box.hidden = true; toast('Code envoyé ✓'); } catch (e) { oops(e); }
+        };
+      };
+      $('#mpb', el).onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { menu(); box.scrollIntoView({ block: 'nearest' }); } };
+      box.addEventListener('click', (e) => { const b = e.target.closest('[data-pm]'); if (!b) return;
+        const k = b.dataset.pm; if (k === 'x') box.hidden = true; else if (k === 'menu') menu(); else if (k === 'sell') sellView().catch(oops); else if (k === 'code') codeView(); });
     });
   }
 
