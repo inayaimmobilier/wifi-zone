@@ -341,7 +341,9 @@
           const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Merci !`;
           $('#sr', el).innerHTML = `<div class="card" style="margin-top:14px;text-align:center;background:var(--ok-bg)"><div class="note">Code à donner au client</div>
             <div class="bigcode code">${esc(r.code)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}</div>
-            <div class="grid2" style="margin-top:12px"><button class="btn soft" id="c1">${I('copy')} Copier</button><button class="btn wa" id="w1">WhatsApp</button></div></div>`;
+            <div class="grid2" style="margin-top:12px"><button class="btn soft" id="c1">${I('copy')} Copier</button><button class="btn wa" id="w1">WhatsApp</button></div>
+            <button class="btn" id="m1" style="margin-top:10px">${I('chat')} Envoyer dans Mon Wi-Fi</button></div>`;
+          $('#m1', el).onclick = () => shareInApp(r.code, $('#sp', el).value);
           $('#c1', el).onclick = () => copy(msg); $('#w1', el).onclick = () => shareWA(msg, $('#sp', el).value ? (zoneObj().dial_code || '225') + $('#sp', el).value.replace(/\D/g, '').replace(/^0?/, '0') : '');
         } catch (x) { oops(x); $('#sg', el).disabled = false; }
       };
@@ -520,6 +522,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
           ${it('msgs', 'chat', 'Messages clients', 'Écrire au gérant : répondre aux clients')}
+          ${it('wave', 'wallet', 'Paiements Wave', 'Vérifier les captures et valider')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
         <div class="sec-title">Offre</div><div class="list">
@@ -547,6 +550,7 @@
       v.innerHTML = `<div class="list">
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
+          ${p.payments ? it('wave', 'wallet', 'Paiements Wave', 'Vérifier les captures et valider') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
           <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
         <p class="note" style="text-align:center;margin-top:18px"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
@@ -1197,8 +1201,27 @@
     const tel = String(phone || '').replace(/\D/g, ''), intl = tel ? (tel.startsWith(me.dial || '225') ? tel : (me.dial || '225') + tel) : '';
     sheet(`<div style="text-align:center"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
       <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)} · tu gagnes ${F(r.commission)}</div></div>
-      <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div><button class="btn ghost" data-x>Fermer</button></div>`,
-    (el, close) => { $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, intl); $('[data-x]', el).onclick = close; });
+      <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>${r.code ? `<button class="btn" data-m>${I('chat')} Envoyer dans Mon Wi-Fi</button>` : ''}<button class="btn ghost" data-x>Fermer</button></div>`,
+    (el, close) => { $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, intl); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
+  }
+  // Envoyer un code vendu dans la conversation « Écrire au gérant » du client : il s'enregistre tout seul dans Mon Wi-Fi
+  async function shareInApp(code, phone) {
+    const adm = S.role === 'admin', list = adm || S.me?.perms?.messages;
+    let threads = [];
+    if (list) { try { threads = (await api('/support' + (adm ? '?' + zq() : ''))).list.slice(0, 30); } catch (e) {} }
+    sheet(`<h2>Envoyer le code ${esc(code)}</h2><div class="sub">Le client le reçoit dans sa conversation Mon Wi-Fi, et le code s'enregistre tout seul dans son application.</div>
+      <label class="f">Numéro du client</label><input class="in" id="shp" type="tel" inputmode="tel" value="${esc(phone || '')}" placeholder="07 00 00 00 00">
+      <div class="stack"><button class="btn" id="shg">${I('chat')} Envoyer</button></div>
+      ${threads.length ? `<div class="sec-title">Ou choisis sa conversation</div><div class="list" style="max-height:38vh;overflow:auto">${threads.map((t) => `<div class="item" data-th="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div><div class="tx"><b>${esc(t.name)}</b><span>${t.phone ? '+' + esc(t.phone) + ' · ' : ''}${ago(t.last_at)}</span></div></div>`).join('')}</div>` : ''}
+      <button class="btn ghost" id="shx" style="margin-top:8px">Annuler</button>`, (el, close) => {
+      const send = async (body) => {
+        try { await api('/support/send-code', { body: { code, zone: S.zone, ...body } }); close(); toast('Code envoyé dans Mon Wi-Fi ✓'); }
+        catch (e) { oops(e); }
+      };
+      $('#shg', el).onclick = () => { const p = $('#shp', el).value.trim(); if (p.replace(/\D/g, '').length < 8) return toast('Entre le numéro du client, ou choisis sa conversation', true); send({ phone: p }); };
+      $$('[data-th]', el).forEach((b) => { b.onclick = () => send({ thread: b.dataset.th }); });
+      $('#shx', el).onclick = close;
+    });
   }
   VIEWS.sell = async (v) => {
     const me = await loadMe();
@@ -1278,7 +1301,7 @@
     };
   };
   // ---------- Messages des clients (« Écrire au gérant ») : le gérant, et les revendeurs à qui il les a confiés
-  let msgFilter = 'open', msgTimer;
+  let msgFilter = 'open', msgTimer = 0;
   VIEWS.msgs = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
     setTitle('Messages clients', adm ? zoneObj().name : S.me?.zone);
@@ -1294,12 +1317,41 @@
     if (S.sub) bindBack(v);
     $$('[data-f]', v).forEach((b) => { b.onclick = () => { msgFilter = b.dataset.f; render(); }; });
     $$('[data-t]', v).forEach((b) => { b.onclick = () => openMsg(b.dataset.t); });
-    // nouveaux messages : la liste se met à jour toute seule tant qu'elle est affichée
-    clearTimeout(msgTimer);
-    const here = S.sub || S.view;
-    msgTimer = setTimeout(() => { if ((S.sub || S.view) === here && !$('#sheet-layer').innerHTML && document.visibilityState === 'visible') render(); }, 20000);
+    // temps réel : le serveur répond dès qu'un message arrive dans la zone, la liste se redessine aussitôt
+    const here = S.sub || S.view, token = ++msgTimer;
+    (async () => {
+      let st = d.st || '';
+      while (token === msgTimer && (S.sub || S.view) === here && S.token) {
+        if (document.visibilityState !== 'visible' || $('#sheet-layer').innerHTML) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+        try { const n = await api('/support' + (q ? q + '&' : '?') + 'st=' + encodeURIComponent(st)); if (token !== msgTimer) return; if (n.st !== st) { render(); return; } }
+        catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
+      }
+    })();
   };
   VIEWS.rmsg = VIEWS.msgs;
+  // ---------- Paiements Wave (lien Wave Business) : capture envoyée par le client, à vérifier puis valider
+  VIEWS.wave = async (v) => {
+    const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
+    setTitle('Paiements Wave', adm ? zoneObj().name : S.me?.zone);
+    const d = await api('/wave' + q);
+    v.innerHTML = `${back()}<p class="note">Ouvre <b>Wave Business</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
+      <div class="list">${d.list.map((p, i) => `<div class="item" style="align-items:flex-start;cursor:default">
+        ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-img="${i}" style="width:74px;height:120px;object-fit:cover;border-radius:10px;flex:none;cursor:zoom-in">` : ''}
+        <div class="tx"><b>${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${dt(p.proof_at)}${p.recharge ? ' · recharge' : ''}</span>
+          <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-ok="${p.id}">✓ Valider</button><button class="btn ghost sm" data-no="${p.id}">✕ Refuser</button></div></div></div>`).join('')
+        || emptyBox('wallet', 'Aucun paiement Wave à vérifier.')}</div>`;
+    bindBack(v);
+    $$('[data-img]', v).forEach((im) => { im.onclick = () => sheet(`<img src="${esc(d.list[+im.dataset.img].proof)}" alt="Capture" style="width:100%;border-radius:12px">`); });
+    $$('[data-ok]', v).forEach((b) => { b.onclick = async () => {
+      if (!await confirmSheet('Valider ce paiement ?', 'Tu as vérifié dans Wave Business que le paiement est bien arrivé. Le client reçoit son code tout de suite.', 'Oui, paiement reçu')) return;
+      try { const r = await api(`/wave/${b.dataset.ok}${q}`, { body: { action: 'ok', zone: S.zone } }); toast(r.code ? 'Validé ✓ code ' + r.code : 'Validé ✓'); render(); } catch (e) { oops(e); render(); }
+    }; });
+    $$('[data-no]', v).forEach((b) => { b.onclick = async () => {
+      const note = await promptSheet('Refuser ce paiement', 'Raison (le client la verra)', { value: 'Paiement non retrouvé sur le compte Wave.', ok: 'Refuser' });
+      if (note === null) return;
+      try { await api(`/wave/${b.dataset.no}${q}`, { body: { action: 'no', note, zone: S.zone } }); toast('Refusé'); render(); } catch (e) { oops(e); render(); }
+    }; });
+  };
   async function openMsg(id) {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
     let d;
@@ -1307,17 +1359,39 @@
     const t = d.thread;
     const bub = (m) => `<div style="max-width:84%;margin:6px 0;padding:9px 12px;border-radius:14px;${m.from_admin ? 'margin-left:auto;background:var(--brand-soft)' : 'background:var(--bg);border:1px solid var(--line)'}">
       ${m.from_admin ? `<div class="note" style="font-weight:800">${esc(m.author || 'Gérant')}</div>` : ''}<div style="white-space:pre-wrap;word-wrap:break-word">${esc(m.body)}</div>
-      <div class="note" style="text-align:right;font-size:11px">${dt(m.created_at)}</div></div>`;
+      <div class="note" style="text-align:right;font-size:11px">${dt(m.created_at)}${m.from_admin ? ` <span style="color:${d.thread.seen ? '#34B7F1' : 'inherit'}" title="${d.thread.seen ? 'Lu par le client' : 'Envoyé'}">✓✓</span>` : ''}</div></div>`;
     const tel = String(t.phone || '').replace(/\D/g, '');
+    const thread = (x) => x.msgs.map(bub).join('').replace(/<\/div><\/div>$/, '</div></div>') + (x.typing ? '<div class="note" style="font-style:italic;margin:6px 2px">✍️ le client écrit…</div>' : '');
     sheet(`<h2>${esc(t.name)}</h2><div class="sub">${t.phone ? (/^\d+$/.test(t.phone) ? `<a href="tel:+${tel}">+${esc(t.phone)}</a>` : esc(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''} · depuis ${dt(t.created_at)}</div>
-      <div id="mth" style="max-height:46vh;overflow:auto;margin:10px 0">${d.msgs.map(bub).join('')}</div>
+      <div id="mth" style="max-height:46vh;overflow:auto;margin:10px 0">${thread(d)}</div>
       <textarea class="in" id="mrep" rows="3" maxlength="1000" placeholder="Ta réponse…" style="resize:vertical"></textarea>
       <div class="stack"><button class="btn" id="msend">Envoyer</button>
         <button class="btn ghost" id="mclose">${t.closed ? 'Rouvrir la conversation' : 'Marquer comme terminée'}</button></div>`, (el, close) => {
       const th = $('#mth', el); th.scrollTop = th.scrollHeight;
+      // temps réel : nouveaux messages, lecture (✓✓ bleus) et « le client écrit… » sans recharger
+      (async () => {
+        let st = d.st || '';
+        while (document.body.contains(el)) {
+          try {
+            const n = await api(`/support/${id}${q ? q + '&' : '?'}st=${encodeURIComponent(st)}`);
+            if (!document.body.contains(el)) return;
+            if (n.st !== st || n.typing !== d.typing) {
+              st = n.st; d = n; const bottom = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
+              th.innerHTML = thread(n); if (bottom) th.scrollTop = th.scrollHeight;
+            }
+          } catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
+        }
+      })();
+      let typAt = 0;
+      $('#mrep', el).addEventListener('input', (e) => {
+        if (!e.target.value.trim() || Date.now() - typAt < 3000) return;
+        typAt = Date.now(); api(`/support/${id}/typing`, { body: { zone: S.zone } }).catch(() => {});
+      });
       $('#msend', el).onclick = async () => {
         const body = $('#mrep', el).value.trim(); if (!body) return toast('Écris ta réponse', true);
-        try { await api(`/support/${id}/reply`, { body: { body, zone: S.zone } }); close(); toast('Réponse envoyée ✓'); render(); } catch (e) { oops(e); }
+        const b = $('#msend', el); b.disabled = true;
+        try { await api(`/support/${id}/reply`, { body: { body, zone: S.zone } }); $('#mrep', el).value = ''; toast('Envoyé ✓'); } catch (e) { oops(e); }
+        b.disabled = false;
       };
       $('#mclose', el).onclick = async () => {
         try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); render(); } catch (e) { oops(e); }

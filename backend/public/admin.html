@@ -632,6 +632,26 @@ details.note summary{cursor:pointer;font-weight:650}
       </div>
     </section>
 
+    <section class="page" id="p-wavepay">
+      <div class="pagehead"><h2>Paiements &amp; Wave</h2></div>
+      <div class="card" id="wpOps"><h3>💳 Moyens de paiement dans l'application Mon Wi-Fi</h3>
+        <p class="note" style="margin-top:0">Le client choisit son opérateur au moment de payer. Décoche ceux que tu ne veux pas proposer.
+          Orange Money, MTN MoMo et Moov Money passent par CinetPay (le code s'affiche tout seul) ; Wave passe par <b>ton lien de paiement Wave Business</b> :
+          le client paie dans son application Wave, envoie la capture, et toi (ou un revendeur autorisé) tu valides ici.</p>
+        <div id="wpBoxes" style="display:flex;flex-wrap:wrap;gap:10px 22px;margin:6px 0 12px"></div>
+        <label for="wpLink">Lien de paiement Wave Business</label>
+        <input id="wpLink" placeholder="https://pay.wave.com/m/M_ci_…/c/ci/" autocomplete="off" spellcheck="false">
+        <p class="muted" style="font-size:13px;margin:6px 0 10px">Dans Wave Business : <b>Recevoir un paiement → Partager le lien</b>, puis colle-le ici. Le montant du forfait est ajouté automatiquement.
+          Pense aussi à garder <b>Wave</b> dans « Sites autorisés » : sans forfait, le client doit pouvoir ouvrir Wave.</p>
+        <button type="button" id="wpSave">Enregistrer</button> <span id="wpMsg" class="muted"></span>
+      </div>
+      <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+          <h3 style="margin:0;flex:1">💰 Paiements Wave à vérifier</h3>
+          <div class="supf"><button type="button" class="small" data-wpf="0">À vérifier</button><button type="button" class="small ghost" data-wpf="1">Historique 30 j</button></div></div>
+        <p class="note" style="margin-top:0">Ouvre ton application <b>Wave Business</b> et vérifie que le paiement (montant, numéro, heure) est bien arrivé <b>avant</b> de valider : la capture seule peut être truquée.</p>
+        <div id="wpList"></div></div>
+    </section>
+
     <section class="page" id="p-sites">
       <div class="pagehead"><h2>Sites autorisés &amp; interdits <span id="stState" class="chip grey" style="font-size:12px;vertical-align:middle"></span></h2></div>
       <div class="card"><h3>📱 Applications de paiement</h3>
@@ -998,7 +1018,7 @@ const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stoc
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [
   ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'],
-  ['#','Ventes'], ['sales','wallet','Ventes'], ['codes','ticket','Codes & tickets'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
+  ['#','Ventes'], ['sales','wallet','Ventes'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements Wave'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
   ['#','Administration'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'],
@@ -1071,7 +1091,7 @@ $('out').onclick = $('outM').onclick = () => logout();
 // ---------------------------------------------------------------- navigation
 function renderNav() {
   const z = ZONES.find((x) => x.id === ZID);
-  const badge = (k) => k === 'alerts' && z?.open_alerts ? `<span class="badge">${z.open_alerts}</span>` : k === 'support' && z?.support_unread ? `<span class="badge">${z.support_unread}</span>` : '';
+  const badge = (k) => k === 'alerts' && z?.open_alerts ? `<span class="badge">${z.open_alerts}</span>` : k === 'support' && z?.support_unread ? `<span class="badge">${z.support_unread}</span>` : k === 'wavepay' && z?.wave_pending ? `<span class="badge">${z.wave_pending}</span>` : '';
   $('nav').innerHTML = PAGES.map(([k, i, l]) => k === '-' ? '<div class="sep"></div>' : k === '#' ? `<div class="grp">${i}</div>`
     : `<a href="#${k}" data-p="${k}" class="${k === PAGE ? 'on' : ''}">${ico(i)}<span>${l}</span>${badge(k)}</a>`).join('');
   $('mnav').innerHTML = PAGES.filter(([k]) => k !== '-' && k !== '#').map(([k, i, l]) =>
@@ -1190,6 +1210,7 @@ async function loadPage(auto) {
     if (PAGE === 'devices') await loadDevices();
     if (PAGE === 'sites') await loadSites();
     if (PAGE === 'support') await loadSupport();
+    if (PAGE === 'wavepay' && (!auto || !document.activeElement?.closest('#wpOps'))) await loadWave(auto);
     if (PAGE === 'usage') await loadUsage();
     if (PAGE === 'promos' && (!auto || !document.activeElement?.closest('#prForm'))) await loadPromos();
     if (PAGE === 'bandwidth' && (!auto || !document.activeElement?.closest('#p-bandwidth form, #bwPlans'))) await loadBandwidth();
@@ -1962,10 +1983,10 @@ document.getElementById('supWho').addEventListener('change', async (e) => {
   } catch (err) { c.checked = !c.checked; oops(err); }
   loadSupWho().catch(oops);
 });
-async function loadSupport() {
+async function loadSupport(pre) {
   const zid = ZID;
-  if (SUP.whoZ !== zid) loadSupWho().catch(oops);
-  const d = await api('/support?zone=' + encodeURIComponent(zid));
+  if (!pre && SUP.whoZ !== zid) loadSupWho().catch(oops);
+  const d = pre || await api('/support?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;
   SUP.list = d.list;
   const z = ZONES.find((x) => x.id === ZID); if (z && z.support_unread !== d.unread) { z.support_unread = d.unread; renderNav(); }
@@ -1974,14 +1995,41 @@ async function loadSupport() {
       <span class="supn"><b>${esc(t.name)}</b>${t.unread ? `<span class="badge">${t.unread}</span>` : ''}<small>${esc(dt(t.last_at))}</small></span>
       <span class="supl">${t.last_admin ? '↩ ' + (t.last_author && t.last_author !== 'Gérant' ? esc(t.last_author) + ' : ' : '') : ''}${esc(String(t.last_body || '').slice(0, 80))}</span></button>`).join('')
     : `<p class="empty">${SUP.f === 'closed' ? 'Aucune conversation terminée.' : 'Aucun message pour le moment.'}</p>`;
-  if (SUP.cur) await openSupport(SUP.cur, true);
+  if (!pre && SUP.cur) await openSupport(SUP.cur, true);
+  if (!pre) supWatch();
 }
-async function openSupport(id, auto) {
+// Temps réel : la liste et la conversation ouverte se mettent à jour dès qu'un message arrive (attente longue côté serveur)
+const supSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function supWatch() {
+  if (SUP.watchL) return; SUP.watchL = true;
+  let st = '', z = ZID;
+  try {
+    while (PAGE === 'support' && PW) {
+      if (document.hidden) { await supSleep(1500); st = ''; continue; }
+      if (z !== ZID) { z = ZID; st = ''; }
+      try { const d = await api(`/support?zone=${encodeURIComponent(z)}&st=${encodeURIComponent(st)}`); if (z !== ZID || PAGE !== 'support') continue; if (d.st !== st) { st = d.st; await loadSupport(d); } }
+      catch (e) { if (e.message === '401') return; await supSleep(4000); }
+    }
+  } finally { SUP.watchL = false; }
+}
+async function supWatchThread() {
+  if (SUP.watchT) return; SUP.watchT = true;
+  let st = '', id = SUP.cur;
+  try {
+    while (PAGE === 'support' && PW && SUP.cur) {
+      if (document.hidden) { await supSleep(1500); st = ''; continue; }
+      if (id !== SUP.cur) { id = SUP.cur; st = ''; }
+      try { const d = await api(`/support/${id}?zone=${encodeURIComponent(ZID)}&st=${encodeURIComponent(st)}`); if (id !== SUP.cur) continue; st = d.st; await openSupport(id, true, d); }
+      catch (e) { if (e.message === '401') return; await supSleep(4000); }
+    }
+  } finally { SUP.watchT = false; }
+}
+async function openSupport(id, auto, pre) {
   const zid = ZID;
-  const d = await api(`/support/${id}?zone=${encodeURIComponent(zid)}`).catch(() => null);
+  const d = pre || await api(`/support/${id}?zone=${encodeURIComponent(zid)}`).catch(() => null);
   if (zid !== ZID) return;
   if (!d) { SUP.cur = null; $('supConv').innerHTML = '<p class="empty" style="margin:30px 0">Choisis une conversation.</p>'; return; }
-  const sig = id + ':' + d.msgs.map((m) => m.id).join(',');
+  const sig = id + ':' + d.msgs.map((m) => m.id).join(',') + ':' + d.thread.seen + ':' + !!d.typing + ':' + d.thread.closed;
   if (auto && sig === SUP.sig) return;
   const keep = auto ? ($('supTxt')?.value || '') : '';
   SUP.cur = id; SUP.sig = sig;
@@ -1989,11 +2037,12 @@ async function openSupport(id, auto) {
   $('supConv').innerHTML = `<div class="suph"><div><b>${esc(t.name)}</b><small>${t.phone ? esc(supTel(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''}${t.mac ? ' · ' + esc(t.mac) : ''}</small></div>
       <div class="supact">${t.phone ? `<a class="small ghost btnlike" href="tel:${esc(supTel(t.phone))}">📞</a><a class="small ghost btnlike" href="${esc(wa)}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
       <button type="button" class="small ghost" data-supclose="${t.closed ? 0 : 1}">${t.closed ? '↺ Rouvrir' : '✓ Terminer'}</button><button type="button" class="small ghost" data-supdel title="Supprimer">🗑</button></div></div>
-    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${esc(m.body)}<time>${esc(dt(m.created_at))}</time></div>`).join('')}</div>
+    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${esc(m.body)}<time>${esc(dt(m.created_at))}${m.from_admin ? (d.thread.seen ? ' <span title="Lu par le client" style="color:#9EE7FF">✓✓</span>' : ' <span title="Envoyé">✓✓</span>') : ''}</time></div>`).join('')}${d.typing ? '<div class="supm c" style="font-style:italic;opacity:.75">✍️ le client écrit…</div>' : ''}</div>
     <form id="supForm" class="supform"><textarea id="supTxt" rows="2" maxlength="1000" placeholder="Ta réponse… (le client la voit sur sa page)"></textarea><button>Envoyer</button></form>`;
   $('supTxt').value = keep;
   $('supMsgs').scrollTop = $('supMsgs').scrollHeight;
   document.querySelectorAll('.supi').forEach((b) => b.classList.toggle('on', b.dataset.supo === String(id)));
+  supWatchThread();
   if (!auto) { const it = SUP.list.find((x) => String(x.id) === String(id)); if (it && it.unread) { it.unread = 0; loadSupport().catch(() => {}); } }
 }
 $('p-support').addEventListener('click', async (e) => {
@@ -2015,7 +2064,64 @@ $('p-support').addEventListener('submit', async (e) => {
   try { await api(`/support/${SUP.cur}/reply`, { method:'POST', body: JSON.stringify({ zone: ZID, body }) }); $('supTxt').value = ''; SUP.sig = ''; await openSupport(SUP.cur, true); loadSupport().catch(() => {}); }
   catch (err) { oops(err); }
 });
+let supTypAt = 0;
+$('p-support').addEventListener('input', (e) => {
+  if (e.target.id !== 'supTxt' || !SUP.cur || !e.target.value.trim() || Date.now() - supTypAt < 3000) return;
+  supTypAt = Date.now(); api(`/support/${SUP.cur}/typing`, { method: 'POST', body: JSON.stringify({ zone: ZID }) }).catch(() => {});
+});
 $('p-support').addEventListener('keydown', (e) => { if (e.target.id === 'supTxt' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('supForm').requestSubmit(); });
+
+// ---------------------------------------------------------------- paiements Wave (lien Wave Business + capture)
+const WP_OPS = [['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money'], ['wave', '🐧 Wave (lien + capture)']];
+let WPF = '0';
+async function loadWave(auto) {
+  const zid = ZID, z = ZONES.find((x) => x.id === zid) || {};
+  if (!auto) {
+    const ops = { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) };
+    $('wpBoxes').innerHTML = WP_OPS.map(([k, l]) => `<label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:0"><input type="checkbox" data-wpop="${k}" ${ops[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
+    $('wpLink').value = z.wave_link || '';
+  }
+  const d = await api(`/wave?zone=${encodeURIComponent(zid)}${WPF === '1' ? '&all=1' : ''}`);
+  if (zid !== ZID) return;
+  if (z.wave_pending !== d.pending && WPF === '0') { z.wave_pending = d.pending; renderNav(); }
+  const ST = { pending: '<span class="chip">à vérifier</span>', success: '<span class="chip ok">validé</span>', failed: '<span class="chip bad">refusé</span>', paid_no_stock: '<span class="chip warn">validé · sans stock</span>' };
+  $('wpList').innerHTML = d.list.length ? d.list.map((p) => `<div class="wpi" style="display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)">
+      ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-wpimg style="width:92px;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;flex:none">` : ''}
+      <div style="flex:1;min-width:0"><b>${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
+        <span class="muted">+${esc(p.phone)} · capture reçue ${p.proof_at ? esc(dt(p.proof_at)) : '—'}${p.recharge ? ' · recharge de compte' : ''}</span>
+        ${p.code ? `<br>Code donné : <span class="code" style="font-size:13px">${esc(p.code)}</span>` : ''}
+        ${p.reviewed_by && p.status !== 'pending' ? `<br><span class="muted">par ${esc(p.reviewed_by)}${p.review_note ? ' · « ' + esc(p.review_note) + ' »' : ''}</span>` : ''}
+        ${p.status === 'pending' ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button type="button" class="small" data-wpok="${p.id}">✓ Paiement reçu : valider</button><button type="button" class="small ghost" data-wpno="${p.id}">✕ Refuser</button></div>` : ''}
+      </div></div>`).join('')
+    : `<p class="empty">${WPF === '1' ? 'Aucun paiement Wave ces 30 derniers jours.' : 'Aucun paiement Wave à vérifier.'}</p>`;
+}
+$('p-wavepay').addEventListener('click', async (e) => {
+  const f = e.target.closest('[data-wpf]');
+  if (f) { WPF = f.dataset.wpf; document.querySelectorAll('[data-wpf]').forEach((b) => b.classList.toggle('ghost', b !== f)); return loadWave(true).catch(oops); }
+  const im = e.target.closest('[data-wpimg]');
+  if (im) { const w = window.open(''); if (w) { w.document.title = 'Capture du paiement'; const i = w.document.createElement('img'); i.src = im.src; i.style.maxWidth = '100%'; w.document.body.appendChild(i); } return; }
+  const ok = e.target.closest('[data-wpok]'), no = e.target.closest('[data-wpno]');
+  if (!ok && !no) return;
+  let body;
+  if (ok) { if (!confirm('As-tu vérifié dans Wave Business que ce paiement est bien arrivé ? Le client recevra son code tout de suite.')) return; body = { action: 'ok' }; }
+  else { const note = prompt('Raison du refus (le client la verra) :', 'Paiement non retrouvé sur le compte Wave.'); if (note === null) return; body = { action: 'no', note }; }
+  try {
+    const r = await api(`/wave/${(ok || no).dataset[ok ? 'wpok' : 'wpno']}?zone=${encodeURIComponent(ZID)}`, { method: 'POST', body: JSON.stringify(body) });
+    if (r.code) alert('Validé ✓ Le client voit son code : ' + r.code);
+  } catch (err) { oops(err); }
+  loadWave(true).catch(oops);
+});
+$('wpSave').onclick = async () => {
+  const pay_ops = {}; document.querySelectorAll('[data-wpop]').forEach((c) => { pay_ops[c.dataset.wpop] = c.checked; });
+  const wave_link = $('wpLink').value.trim();
+  if (pay_ops.wave && !wave_link) return alert('Colle ton lien de paiement Wave Business, ou décoche Wave.');
+  if (!Object.values(pay_ops).some(Boolean)) return alert('Garde au moins un moyen de paiement (sinon les clients ne pourront payer que par WhatsApp).');
+  try {
+    await api('/zones/' + ZID, { method: 'PATCH', body: JSON.stringify({ pay_ops, wave_link }) });
+    const z = ZONES.find((x) => x.id === ZID); if (z) { z.pay_ops = pay_ops; z.wave_link = wave_link || null; }
+    $('wpMsg').textContent = 'Enregistré ✓ visible tout de suite dans l\'application.'; setTimeout(() => { $('wpMsg').textContent = ''; }, 4000);
+  } catch (err) { oops(err); }
+};
 
 // ---------------------------------------------------------------- sites autorisés / interdits
 let ST = { list: [] };
@@ -2445,13 +2551,13 @@ $('rsTbl').addEventListener('click', async (e) => {
 // ---------- droits des revendeurs
 const PERM_LABELS = { subs: '🏬 Créer et gérer ses détaillants (grossiste)', sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes clients', create_accounts: '➕ Créer des comptes clients',
   stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes vendus et leur état', suspend: '⛔ Suspendre / réactiver ses codes',
-  phones: '📞 Voir les numéros des clients', messages: '💬 Recevoir les messages des clients et y répondre' };
+  phones: '📞 Voir les numéros des clients', messages: '💬 Recevoir les messages des clients et y répondre', payments: '💰 Vérifier et valider les paiements Wave' };
 const LEVELS = {
   vendeur: { sell: true, recharge: false, create_accounts: false, stats: false, codes: false, suspend: false, phones: false },
   revendeur: { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true },
   partenaire: { sell: true, recharge: true, create_accounts: true, stats: true, codes: true, suspend: true, phones: true },
 };
-function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs' && x !== 'messages').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
+function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs' && x !== 'messages' && x !== 'payments').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
 function levelName(p) {
   if (!p) return '';
   if (p.subs) return '🏬 Grossiste' + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '');
@@ -2474,7 +2580,7 @@ async function openPerms(r) {
   $('pDaily').value = p.daily_limit || ''; $('pOver').value = p.overdraft || '';
   $('rsPerm').hidden = false; $('rsPerm').scrollIntoView({ behavior: 'smooth' });
 }
-$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked, m = document.querySelector('[data-perm=messages]')?.checked; if (L) drawBoxes({ ...L, subs: g, messages: m }); };
+$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked, m = document.querySelector('[data-perm=messages]')?.checked, py = document.querySelector('[data-perm=payments]')?.checked; if (L) drawBoxes({ ...L, subs: g, messages: m, payments: py }); };
 $('pBoxes').addEventListener('change', () => {
   const p = {}; document.querySelectorAll('[data-perm]').forEach((c) => { p[c.dataset.perm] = c.checked; });
   $('pLevel').value = levelOf(p);

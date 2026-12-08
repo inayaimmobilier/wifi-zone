@@ -41,12 +41,14 @@ public class MainActivity extends BridgeActivity {
                     return;
                 }
             } catch (Exception e) { return; }
+            UpdatePlugin.lastState = "installing";
             install(new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mise-a-jour.apk"));
         }
     };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(UpdatePlugin.class);   // barre de progression de la mise à jour
         super.onCreate(savedInstanceState);
         ContextCompat.registerReceiver(this, done, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED);
         getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> {
@@ -65,6 +67,7 @@ public class MainActivity extends BridgeActivity {
                     r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "mise-a-jour.apk");
                     r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE);
                     pendingId = dm.enqueue(r);
+                    UpdatePlugin.downloadId = pendingId; UpdatePlugin.lastState = "running";
                     Toast.makeText(this, "Téléchargement de la mise à jour… L'installation s'ouvrira toute seule.", Toast.LENGTH_LONG).show();
                 } else {
                     r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);

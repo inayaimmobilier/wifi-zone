@@ -240,6 +240,8 @@ const migrated = (async () => {
     'create index if not exists support_msgs_thread on support_msgs(thread_id, id)',
     // Qui reçoit les messages des clients : le gérant (alertes Telegram, oui/non) et les revendeurs choisis (droit « messages »)
     'alter table support_msgs add column if not exists author text',
+    // code Wi-Fi envoyé dans la conversation (vente du gérant / d'un revendeur) : enregistré tout seul dans Mon Wi-Fi
+    'alter table support_msgs add column if not exists code text',
     'alter table zones add column if not exists support_admin boolean not null default true',
     // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
     `create table if not exists router_commands (
@@ -270,6 +272,16 @@ const migrated = (async () => {
     'alter table zones add column if not exists portal_hash text',
     // Applications Android gardées aussi sur le routeur (mise à jour des anciennes versions, même sans forfait)
     'alter table zones add column if not exists apk_hash text',
+    // Moyens de paiement proposés dans l'application (activés / désactivés par le gérant) et lien de paiement Wave Business
+    "alter table zones add column if not exists pay_ops jsonb not null default '{}'::jsonb",
+    'alter table zones add column if not exists wave_link text',
+    // Paiement Wave par lien : le client envoie la capture, le gérant (ou un revendeur autorisé) valide
+    'alter table payments add column if not exists manual boolean not null default false',
+    'alter table payments add column if not exists proof text',
+    'alter table payments add column if not exists proof_at timestamptz',
+    'alter table payments add column if not exists review_note text',
+    'alter table payments add column if not exists reviewed_by text',
+    'create index if not exists payments_manual on payments(zone_id, proof_at desc) where manual',
     'alter table zones add column if not exists portal_at timestamptz',
     // Comptes créés avant le délai d'utilisation : délai du forfait de leur dernière recharge
     `update accounts a set validity_s = p.validity_s from pricings p
@@ -446,7 +458,7 @@ async function creditPayment(paymentId, method, outer) {
 
 async function finalize(paymentId) {
   const { rows: [p] } = await db.query('select * from payments where id=$1', [paymentId]);
-  if (!p || p.status !== 'pending' || !p.ref) return;
+  if (!p || p.status !== 'pending' || !p.ref || p.manual) return;
   const st = await cinetpay.getStatus(p.ref);
   if (st.state === 'success' && p.account_id) {
     await creditPayment(paymentId, st.method);
@@ -482,6 +494,7 @@ app.get('/api/cinetpay/notify', (_, res) => res.status(200).send('ok')); // test
 // Le logo du portail peut peser jusqu'à ~90 Ko : limite plus large pour ces seules adresses
 app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
 app.use(/^\/api\/admin\/ads/, express.json({ limit: '300kb' }));   // image de la publicité (150 Ko après réduction)
+app.use(/^\/api\/pay\/wave\/[^/]+\/proof$/, express.json({ limit: '900kb' }));   // capture du paiement Wave (réduite par l'application)
 app.use(express.json({ limit: '20kb' }));
 app.use('/app', (req, res, next) => {
   res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -529,6 +542,21 @@ app.get('/api/health', (_, res) => res.json({ status: 'ok', paiement: cinetpay.i
 
 // ============================================================ API PUBLIQUE CLIENT
 const payLimiter = rateLimit({ windowMs: 60_000, max: 10 });
+// Moyens de paiement : Orange Money, MTN MoMo, Moov Money passent par CinetPay ; Wave par le lien Wave Business du gérant
+const CP_OPS = ['orange', 'mtn', 'moov'];
+const PAY_OPS_DEFAULT = { orange: true, mtn: true, moov: true, wave: true };
+const payOps = (z) => ({ ...PAY_OPS_DEFAULT, ...(z?.pay_ops || {}) });
+const WAVE_LINK_RE = /^https:\/\/pay\.wave\.com\/[A-Za-z0-9_\-/]{3,200}\/?(\?[A-Za-z0-9_=&.\-]{0,100})?$/;
+// lien Wave avec le montant du forfait (le client n'a plus qu'à confirmer dans son application Wave)
+function waveUrl(link, amount) {
+  const u = new URL(link);
+  if (!u.searchParams.has('amount')) u.searchParams.set('amount', String(amount));
+  return u.toString();
+}
+const clientPay = (z) => {
+  const o = payOps(z);
+  return { orange: o.orange, mtn: o.mtn, moov: o.moov, wave: !!(o.wave && z.wave_link) };
+};
 
 // Forfaits d'une zone (avec disponibilité)
 app.get('/api/zones/:id', async (req, res) => {
@@ -703,29 +731,38 @@ app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), takeove
 app.options('/api/takeover', (_, res) => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST' }).sendStatus(204));
 
 // Démarrer un paiement
+// Vérifications communes à tous les paiements (CinetPay, Wave) : zone, forfait, numéro, compte ou stock de codes
+class PayError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+async function payCheck(b) {
+  const { rows: [z] } = await db.query('select * from zones where id=$1', [b.zoneId]).catch(() => ({ rows: [] }));
+  if (!z) throw new PayError(404, 'Zone inconnue');
+  const { rows: [p] } = await db.query('select * from pricings where id=$1 and zone_id=$2 and active', [b.pricingId, z.id]).catch(() => ({ rows: [] }));
+  if (!p) throw new PayError(404, 'Forfait inconnu');
+  const tel = normalizePhone(b.phone, z.dial_code);
+  if (!tel) throw new PayError(400, 'Numéro de téléphone invalide');
+  // Recharge d'un compte client : pas besoin de stock de codes
+  let account = null;
+  if (b.account) {
+    const login = String(b.account).trim().toLowerCase();
+    ({ rows: [account] } = await db.query('select id, login from accounts where zone_id=$1 and login=$2', [z.id, login]));
+    if (!account) throw new PayError(404, 'Compte introuvable : vérifie ton identifiant');
+  } else {
+    // Ne JAMAIS faire payer s'il n'y a plus de ticket
+    const { rows: [s] } = await db.query(
+      "select count(*)::int n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
+    if (s.n < 1) throw new PayError(409, 'Forfait momentanément épuisé, réessayez dans 2 minutes');
+  }
+  return { z, p, tel, account };
+}
 app.post('/api/pay', payLimiter, async (req, res) => {
+  let z, p, tel, account;
+  try { ({ z, p, tel, account } = await payCheck(req.body || {})); }
+  catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  // opérateur choisi dans l'application : il doit être activé par le gérant (page d'achat du portail : au moins un)
+  const ops = payOps(z), op = String(req.body?.op || '');
+  if (op ? !(CP_OPS.includes(op) && ops[op]) : !CP_OPS.some((k) => ops[k])) return res.status(403).json({ error: 'Ce moyen de paiement est désactivé : choisis-en un autre.' });
   try {
-    const { zoneId, pricingId, phone, login } = req.body || {};
-    const { rows: [z] } = await db.query('select * from zones where id=$1', [zoneId]);
-    if (!z) return res.status(404).json({ error: 'Zone inconnue' });
-    const { rows: [p] } = await db.query(
-      'select * from pricings where id=$1 and zone_id=$2 and active', [pricingId, z.id]);
-    if (!p) return res.status(404).json({ error: 'Forfait inconnu' });
-    const tel = normalizePhone(phone, z.dial_code);
-    if (!tel) return res.status(400).json({ error: 'Numéro de téléphone invalide' });
-
-    // Recharge d'un compte client : pas besoin de stock de codes
-    let account = null;
-    if (req.body.account) {
-      const login = String(req.body.account).trim().toLowerCase();
-      ({ rows: [account] } = await db.query('select id, login from accounts where zone_id=$1 and login=$2', [z.id, login]));
-      if (!account) return res.status(404).json({ error: 'Compte introuvable : vérifie ton identifiant' });
-    } else {
-      // Ne JAMAIS faire payer s'il n'y a plus de ticket
-      const { rows: [s] } = await db.query(
-        "select count(*)::int n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
-      if (s.n < 1) return res.status(409).json({ error: 'Forfait momentanément épuisé, réessayez dans 2 minutes' });
-    }
+    const { login } = req.body || {};
 
     // Adresse de connexion du hotspot transmise par login.html (http://login.wifi/login)
     const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '') ? login : null;
@@ -773,8 +810,38 @@ app.get('/api/payment/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (re
     if (p.ticket_id) ({ rows: [{ code }] } = await db.query('select code from tickets where id=$1', [p.ticket_id]));
     if (p.account_id) ({ rows: [account] } = await db.query(
       'select login, greatest(credit_s-used_s,0)::int as remaining_s from accounts where id=$1', [p.account_id]));
-    res.json({ status: p.status, label: p.pricing_label, amount: p.amount, code, login: p.login_url, account });
+    res.json({ status: p.status, label: p.pricing_label, amount: p.amount, code, login: p.login_url, account,
+      manual: p.manual || undefined, proof: p.manual ? !!p.proof_at : undefined, note: p.manual && p.status === 'failed' ? p.review_note : undefined });
   } catch { res.status(400).json({ error: 'Paiement invalide' }); }
+});
+
+// ---- Paiement Wave par lien (Wave Business) : 1) le client ouvre le lien et paie dans son application Wave,
+// 2) il envoie la capture d'écran du paiement, 3) le gérant (ou un revendeur autorisé) vérifie et valide :
+// le code (ou la recharge du compte) apparaît alors dans l'application du client.
+app.post('/api/pay/wave', payLimiter, async (req, res) => {
+  try {
+    const { z, p, tel, account } = await payCheck(req.body || {});
+    if (!clientPay(z).wave) throw new PayError(403, 'Le paiement Wave n\'est pas disponible dans cette zone.');
+    // pas d'empilement : 3 paiements Wave en attente au plus par numéro
+    const { rows: [n] } = await db.query("select count(*)::int n from payments where zone_id=$1 and phone=$2 and manual and status='pending' and created_at > now() - interval '2 days'", [z.id, tel]);
+    if (n.n >= 3) throw new PayError(429, 'Tu as déjà des paiements Wave en attente de vérification : patiente un peu, le gérant les vérifie.');
+    const ref = 'WV' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,account_id,mac,manual,method)
+       values($1,$2,$3,$4,$5,$6,$7,$8,true,'WAVE')`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, account?.id || null, payMac(req.body.mac)]);
+    res.json({ ref, url: waveUrl(z.wave_link, p.price), amount: p.price });
+  } catch (e) { res.status(e.status || 400).json({ error: e.status ? e.message : 'Paiement indisponible, réessayez' }); }
+});
+const proofLimit = rateLimit({ windowMs: 10 * 60_000, max: 20, keyGenerator: (req) => 'pf:' + String(req.params.ref || '') });
+app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {
+  try {
+    const img = String(req.body?.image || '');
+    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > 850_000) throw new Error('Capture invalide : choisis une image (capture d\'écran du paiement).');
+    const { rows: [p] } = await db.query(`update payments set proof=$2, proof_at=now() where ref=$1 and manual and status='pending' returning id, zone_id, pricing_label, amount, phone`, [req.params.ref, img]);
+    if (!p) throw new Error('Paiement introuvable ou déjà vérifié.');
+    const { rows: [z] } = await db.query('select name from zones where id=$1', [p.zone_id]);
+    notify(`💰 Paiement Wave à vérifier — ${z?.name || ''}\n${p.pricing_label} · ${p.amount} F · +${p.phone}\nOuvre le tableau de bord → Paiements Wave pour voir la capture et valider.`, p.zone_id).catch(() => {});
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // Retrouver ses tickets (numéro de téléphone + montant payé, pour limiter les abus)
@@ -1927,6 +1994,30 @@ const supNewLimit = rateLimit({ windowMs: 60 * 60_000, max: 40, keyGenerator: (r
 const supMsgLimit = rateLimit({ windowMs: 10 * 60_000, max: 15, keyGenerator: (req) => 'sm:' + String(req.body?.token || req.body?.zone || ''),
   handler: (req, res) => res.status(429).json({ error: 'Tu as envoyé beaucoup de messages : attends quelques minutes, le gérant va te répondre.' }) });
 const supReadLimit = rateLimit({ windowMs: 60_000, max: 40, keyGenerator: (req) => 'sr:' + String(req.get('X-Support-Token') || '') });
+// Messagerie en temps réel : chaque écran ouvert (client, gérant, revendeur) garde une requête en attente ;
+// le serveur y répond à l'instant où un message, une lecture (✓✓) ou « en train d'écrire… » arrive.
+const RT = { waits: new Map(), typing: new Map() };
+function rtPing(...keys) {
+  for (const k of keys) { const set = RT.waits.get(k); if (!set) continue; RT.waits.delete(k); for (const f of set) f(); }
+}
+function rtWait(req, key, ms) {
+  return new Promise((done) => {
+    let set = RT.waits.get(key); if (!set) RT.waits.set(key, (set = new Set()));
+    const fin = () => { clearTimeout(t); set.delete(fin); if (!set.size && RT.waits.get(key) === set) RT.waits.delete(key); done(); };
+    const t = setTimeout(fin, ms); set.add(fin); req.on('close', fin);
+  });
+}
+// qui écrit en ce moment (6 s) : c = client, s = gérant / revendeur
+function rtTyping(id) {
+  const x = RT.typing.get(String(id)), now = Date.now();
+  return { client: !!(x && x.c > now - 6000), staff: x && x.s > now - 6000 ? x.sn || 'Gérant' : null };
+}
+function rtSetTyping(id, who, name) {
+  const k = String(id), x = RT.typing.get(k) || {};
+  if (who === 'c') x.c = Date.now(); else { x.s = Date.now(); x.sn = name; }
+  RT.typing.set(k, x); rtPing('t:' + k);
+}
+setInterval(() => { const old = Date.now() - 60000; for (const [k, x] of RT.typing) if ((x.c || 0) < old && (x.s || 0) < old) RT.typing.delete(k); }, 60000).unref();
 const supAlerted = new Map();   // conversation -> dernière alerte (une alerte toutes les 3 min au plus, par conversation)
 async function supThread(token) {
   if (!SUP_TOK_RE.test(String(token || ''))) return null;
@@ -1955,6 +2046,8 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
     if (t.closed) await db.query('update support_threads set closed=false where id=$1', [t.id]);
     await db.query('insert into support_msgs(thread_id, from_admin, body) values($1,false,$2)', [t.id, body]);
     await db.query('update support_threads set last_at=now(), unread=unread+1 where id=$1', [t.id]);
+    { const x = RT.typing.get(String(t.id)); if (x) x.c = 0; }
+    rtPing('t:' + t.id, 'z:' + t.zone_id);
     const last = supAlerted.get(t.id) || 0;
     if (Date.now() - last > 3 * 60_000) {
       supAlerted.set(t.id, Date.now());
@@ -1964,12 +2057,32 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
     res.json({ ok: true, token });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+async function supClientState(id) {
+  const { rows: [t] } = await db.query('select id, zone_id, name, unread, admin_unread from support_threads where id=$1', [id]);
+  const { rows: [m] } = await db.query('select coalesce(max(id),0)::text as last from support_msgs where thread_id=$1', [id]);
+  const ty = rtTyping(id);
+  return { t, st: [m.last, t.unread ? 0 : 1, ty.staff ? 1 : 0].join('.'), typing: ty.staff };
+}
 app.get('/api/support/thread', supIpLimit, supReadLimit, async (req, res) => {
+  const t0 = await supThread(req.get('X-Support-Token'));
+  if (!t0) return res.status(404).json({ error: 'Conversation introuvable' });
+  let s = await supClientState(t0.id);
+  // attente longue : rien de neuf depuis l'état connu -> on attend un événement (25 s au plus)
+  if (req.query.st && req.query.st === s.st) {
+    await rtWait(req, 't:' + t0.id, s.typing ? 6500 : 25000);
+    if (req.destroyed) return;
+    s = await supClientState(t0.id);
+  }
+  const { rows: msgs } = await db.query(`select id, from_admin, author, body, code, created_at from support_msgs where thread_id=$1 order by id desc limit 100`, [t0.id]);
+  if (s.t.admin_unread) { await db.query('update support_threads set admin_unread=0 where id=$1', [t0.id]); rtPing('t:' + t0.id, 'z:' + t0.zone_id); }
+  // seen : le gérant a lu tous les messages du client (✓✓ bleus)
+  res.set('Cache-Control', 'no-store').json({ name: s.t.name, msgs: msgs.reverse(), seen: !s.t.unread, typing: s.typing, st: s.st });
+});
+const typLimit = rateLimit({ windowMs: 60_000, max: 40, keyGenerator: (req) => 'ty:' + String(req.get('X-Support-Token') || '') });
+app.post('/api/support/typing', supIpLimit, typLimit, async (req, res) => {
   const t = await supThread(req.get('X-Support-Token'));
   if (!t) return res.status(404).json({ error: 'Conversation introuvable' });
-  const { rows: msgs } = await db.query(`select id, from_admin, author, body, created_at from support_msgs where thread_id=$1 order by id desc limit 100`, [t.id]);
-  if (t.admin_unread) await db.query('update support_threads set admin_unread=0 where id=$1', [t.id]);
-  res.set('Cache-Control', 'no-store').json({ name: t.name, msgs: msgs.reverse() });
+  rtSetTyping(t.id, 'c'); res.json({ ok: true });
 });
 // ============================================================ APPLICATION CLIENT (« Mon Wi-Fi »)
 // Le client se connecte avec son compte (identifiant + mot de passe) ou avec son code de ticket.
@@ -2018,7 +2131,7 @@ app.post('/api/client/logout', async (req, res) => {
 app.get('/api/client/me', async (req, res) => {
   const s = await clientAuth(req, res); if (!s) return;
   try {
-    const { rows: [z] } = await db.query(`select z.id, z.name, z.locality, z.support_phone, z.dial_code, z.country, z.portal, rs.sessions, rs.reported_at
+    const { rows: [z] } = await db.query(`select z.id, z.name, z.locality, z.support_phone, z.dial_code, z.country, z.portal, z.pay_ops, z.wave_link, rs.sessions, rs.reported_at
         from zones z left join router_status rs on rs.zone_id=z.id where z.id=$1`, [s.zone_id]);
     if (!z) return res.status(401).json({ error: 'Zone inconnue : reconnecte-toi' });
     const live = (user) => (z.reported_at && Date.now() - new Date(z.reported_at) < 10 * 60_000 ? (z.sessions || []) : [])
@@ -2026,7 +2139,7 @@ app.get('/api/client/me', async (req, res) => {
       .map((x) => ({ up: x.up, dl: x.dl, ul: x.ul, left: x.left, dt: x.dt, db: x.db, host: x.host }));
     const p = z.portal || {};
     const zone = { id: z.id, name: z.name, locality: z.locality, support_phone: z.support_phone, dial_code: z.dial_code,
-      color: p.color || null, accent: p.accent || null, logo: p.logo || null, tagline: p.tagline || null };
+      color: p.color || null, accent: p.accent || null, logo: p.logo || null, tagline: p.tagline || null, pay: clientPay(z) };
     let me, login;
     if (s.kind === 'acct') {
       const { rows: [a] } = await db.query(`
@@ -2094,12 +2207,12 @@ app.post('/api/reseller/login', rateLimit({ windowMs: 15 * 60_000, max: 20 }), a
 });
 
 // ---- Droits d'un revendeur. Par défaut : vendre, recharger, voir ses statistiques et ses codes.
-const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false, messages: false,
+const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false, messages: false, payments: false,
   pricings: null, daily_limit: 0, overdraft: 0 };
 const rsPerms = (r) => ({ ...RS_DEFAULT, ...(r?.perms || {}) });
 function cleanPerms(p) {
   const o = {};
-  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs', 'messages']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
+  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs', 'messages', 'payments']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
   if (p.pricings !== undefined) {
     if (p.pricings === null) o.pricings = null;
     else if (Array.isArray(p.pricings) && p.pricings.every((x) => Number.isInteger(Number(x)))) o.pricings = [...new Set(p.pricings.map(Number))].slice(0, 50);
@@ -2142,16 +2255,31 @@ app.use('/api/reseller', (req, res, next) => (req.path === '/login' ? next() : r
 // Refus propre quand le gérant n'a pas donné le droit
 const needPerm = (k, msg) => (req, res, next) => (rsPerms(req.rs)[k] ? next() : res.status(403).json({ error: msg || "Le gérant ne t'a pas donné ce droit." }));
 
+// Paiements Wave à vérifier : revendeurs autorisés par le gérant (droit « payments »)
+const wavePerm = needPerm('payments', "Le gérant ne t'a pas confié la vérification des paiements Wave.");
+app.get('/api/reseller/wave', wavePerm, async (req, res) => res.json(await WAVE.list(req.rs.zone_id, req.query.all)));
+app.post('/api/reseller/wave/:id', wavePerm, async (req, res) => {
+  try { res.json(await WAVE.review(req.rs.zone_id, req.params.id, req.body || {}, req.rs.name)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Envoyer un code vendu dans la conversation Mon Wi-Fi du client
+app.post('/api/reseller/support/send-code', rateLimit({ windowMs: 60_000, max: 20 }), async (req, res) => {
+  try {
+    const b = { ...(req.body || {}) };
+    if (b.thread && !rsPerms(req.rs).messages) delete b.thread;
+    res.json(await SUP.sendCode(req.rs.zone_id, b, req.rs.name, req.rs.id));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 // Messages des clients : seulement les revendeurs que le gérant a choisis (droit « messages »), pour leur zone
 const supPerm = needPerm('messages', "Le gérant ne t'a pas confié les messages des clients.");
 app.get('/api/reseller/support', supPerm, async (req, res) => {
-  const out = await SUP.list(req.rs.zone_id);
+  const out = await SUP.listWait(req, req.rs.zone_id); if (!out) return;
   if (!rsPerms(req.rs).phones) out.list.forEach((t) => { t.phone = maskPhone(t.phone); t.mac = null; });
   res.json(out);
 });
 app.get('/api/reseller/support/:id', supPerm, async (req, res) => {
-  const r = await SUP.get(req.rs.zone_id, req.params.id, rsPerms(req.rs).phones); r ? res.json(r) : supNF(res);
+  const r = await SUP.getWait(req, req.rs.zone_id, req.params.id, rsPerms(req.rs).phones); if (r === undefined) return; r ? res.json(r) : supNF(res);
 });
+app.post('/api/reseller/support/:id/typing', supPerm, async (req, res) => ((await SUP.typing(req.rs.zone_id, req.params.id, req.rs.name)) ? res.json({ ok: true }) : supNF(res)));
 app.post('/api/reseller/support/:id/reply', supPerm, async (req, res) => {
   try { (await SUP.reply(req.rs.zone_id, req.params.id, req.body?.body, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }
@@ -2480,7 +2608,8 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, rs.wan,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, z.pay_ops, z.wave_link, rs.wan,
+      (select count(*) from payments w where w.zone_id=z.id and w.manual and w.status='pending' and w.proof_at is not null)::int as wave_pending,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts,
       (select coalesce(sum(s.unread),0) from support_threads s where s.zone_id=z.id)::int as support_unread
     from zones z left join router_status rs on rs.zone_id=z.id order by z.created_at`);
@@ -2532,6 +2661,16 @@ function zoneFields(body, partial) {
     out.watch_s = n;
   }
   if (b.support_admin !== undefined) out.support_admin = Boolean(b.support_admin);
+  if (b.pay_ops !== undefined) {
+    const o = {};
+    for (const k of Object.keys(PAY_OPS_DEFAULT)) if (b.pay_ops?.[k] !== undefined) o[k] = Boolean(b.pay_ops[k]);
+    out.pay_ops = JSON.stringify(o);
+  }
+  if (b.wave_link !== undefined) {
+    const l = String(b.wave_link || '').trim();
+    if (l && !WAVE_LINK_RE.test(l)) throw new Error('Lien Wave invalide : copie le lien de paiement de Wave Business (il commence par https://pay.wave.com/)');
+    out.wave_link = l || null;
+  }
   if (b.support_phone !== undefined) {
     const d = String(b.support_phone || '').replace(/\D/g, '');
     if (d && (d.length < 8 || d.length > 15)) throw new Error('Numéro : 8 à 15 chiffres');
@@ -2877,6 +3016,21 @@ app.delete('/api/admin/devices/:id', async (req, res) => {
 
 // « Écrire au gérant » : conversations dans le tableau de bord (et dans WiFi Pro pour les revendeurs choisis)
 const SUP = {
+  async listWait(req, zone) {
+    const sig = async () => (await db.query('select coalesce(max(last_at)::text,\'\') || \'.\' || coalesce(sum(unread),0) || \'.\' || count(*) || \'.\' || coalesce(sum(admin_unread),0) || \'.\' || count(*) filter (where closed) as s from support_threads where zone_id=$1', [zone]).catch(() => ({ rows: [{}] }))).rows[0].s;
+    if (req.query.st && req.query.st === await sig()) { await rtWait(req, 'z:' + zone, 25000); if (req.destroyed) return null; }
+    const out = await this.list(zone); out.st = await sig(); return out;
+  },
+  async getWait(req, zone, id, phones) {
+    const st = async () => {
+      const { rows: [x] } = await db.query(`select coalesce((select max(id) from support_msgs where thread_id=$1),0)::text || '.' || (case when admin_unread=0 then 1 else 0 end) || '.' || (case when closed then 1 else 0 end) as s
+        from support_threads where id=$1 and zone_id=$2`, [id, zone]).catch(() => ({ rows: [] }));
+      return x ? x.s + '.' + (rtTyping(id).client ? 1 : 0) : null;
+    };
+    if (req.query.st && req.query.st === await st()) { await rtWait(req, 't:' + id, rtTyping(id).client ? 6500 : 25000); if (req.destroyed) return undefined; }
+    const r = await this.get(zone, id, phones); if (!r) return null;
+    r.st = await st(); r.typing = rtTyping(id).client; return r;
+  },
   async list(zone) {
     const { rows } = await db.query(`select t.id, t.name, t.phone, t.mac, t.login, t.created_at, t.last_at, t.unread, t.closed,
       (select body from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_body,
@@ -2886,10 +3040,13 @@ const SUP = {
     return { list: rows, unread: rows.reduce((n, t) => n + (t.unread || 0), 0) };
   },
   async get(zone, id, phones = true) {
-    const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
+    const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed, admin_unread from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
     if (!t) return null;
-    const { rows: msgs } = await db.query('select id, from_admin, author, body, created_at from support_msgs where thread_id=$1 order by id', [t.id]);
-    await db.query('update support_threads set unread=0 where id=$1', [t.id]);
+    const { rows: msgs } = await db.query('select id, from_admin, author, body, code, created_at from support_msgs where thread_id=$1 order by id', [t.id]);
+    // lu par le gérant : le client voit ✓✓ bleus aussitôt
+    const { rowCount: read } = await db.query('update support_threads set unread=0 where id=$1 and unread>0', [t.id]);
+    if (read) rtPing('t:' + t.id, 'z:' + zone);
+    t.seen = !t.admin_unread; delete t.admin_unread;   // le client a lu les réponses
     if (!phones) { t.phone = maskPhone(t.phone); t.mac = null; }
     return { thread: t, msgs };
   },
@@ -2899,16 +3056,88 @@ const SUP = {
     const { rowCount } = await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1 and zone_id=$2', [id, zone]);
     if (!rowCount) return false;
     await db.query('insert into support_msgs(thread_id, from_admin, author, body) values($1,true,$2,$3)', [id, author, body]);
+    { const x = RT.typing.get(String(id)); if (x) x.s = 0; }
+    rtPing('t:' + id, 'z:' + zone);
     return true;
+  },
+  // Code vendu envoyé dans la conversation Mon Wi-Fi du client (choisie dans la liste, ou retrouvée par son numéro)
+  async sendCode(zone, b, author, resellerId) {
+    const code = String(b.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const { rows: [t] } = await db.query(`select t.id, t.code, p.label from tickets t join pricings p on p.id=t.pricing_id
+       where t.zone_id=$1 and t.code=$2 and not t.retire and not t.disabled and not t.expired order by t.id desc limit 1`, [zone, code]).catch(() => ({ rows: [] }));
+    if (!t) throw new Error('Code introuvable ou plus valable');
+    if (resellerId) {   // un revendeur n'envoie que les codes qu'il a vendus
+      const { rows: [mine] } = await db.query("select 1 from payments where ticket_id=$1 and reseller_id=$2 and status='success'", [t.id, resellerId]);
+      if (!mine) throw new Error('Tu ne peux envoyer que les codes que tu as vendus');
+    }
+    let th = null;
+    if (b.thread) ({ rows: [th] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [b.thread, zone]).catch(() => ({ rows: [] })));
+    else if (String(b.phone || '').replace(/\D/g, '')) {
+      const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [zone]);
+      const tel = normalizePhone(b.phone, z?.dial_code || '225');
+      if (!tel) throw new Error('Numéro invalide');
+      ({ rows: [th] } = await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [zone, tel]));
+      if (!th) throw new Error("Ce numéro n'a pas encore de conversation dans Mon Wi-Fi. Envoie le code par WhatsApp, ou demande au client d'ouvrir une fois « Écrire au gérant ».");
+    }
+    if (!th) throw new Error('Choisis la conversation du client, ou entre son numéro');
+    const body = `🎟️ Ton code Wi-Fi : ${t.code} (${t.label}). Il est enregistré dans ton application Mon Wi-Fi.`;
+    await db.query('update support_threads set last_at=now(), admin_unread=admin_unread+1, closed=false where id=$1', [th.id]);
+    await db.query('insert into support_msgs(thread_id, from_admin, author, body, code) values($1,true,$2,$3,$4)', [th.id, author, body, t.code]);
+    rtPing('t:' + th.id, 'z:' + zone);
+    return { ok: true, thread: th.id };
+  },
+  async typing(zone, id, name) {
+    const { rows: [t] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
+    if (t) rtSetTyping(t.id, 's', name);
+    return !!t;
   },
   async close(zone, id, closed) {
     const { rowCount } = await db.query('update support_threads set closed=$3, unread=0 where id=$1 and zone_id=$2', [id, zone, !!closed]).catch(() => ({ rowCount: 0 }));
+    if (rowCount) rtPing('t:' + id, 'z:' + zone);
     return rowCount > 0;
   },
 };
 const supNF = (res) => res.status(404).json({ error: 'Conversation inconnue' });
-app.get('/api/admin/support', async (req, res) => res.json(await SUP.list(req.query.zone)));
-app.get('/api/admin/support/:id', async (req, res) => { const r = await SUP.get(req.query.zone, req.params.id); r ? res.json(r) : supNF(res); });
+app.get('/api/admin/support', async (req, res) => { const r = await SUP.listWait(req, req.query.zone); if (r) res.set('Cache-Control', 'no-store').json(r); });
+// Paiements Wave par lien : liste (avec la capture) et validation / refus
+const WAVE = {
+  async list(zone, all) {
+    const { rows } = await db.query(`select id, ref, pricing_label as label, amount, phone, status, created_at, proof_at, case when status='pending' then proof end as proof, review_note, reviewed_by, completed_at,
+        (account_id is not null) as recharge, (select code from tickets t where t.id=payments.ticket_id) as code
+      from payments where zone_id=$1 and manual and (proof_at is not null or status <> 'pending')
+        and (${all ? "created_at > now() - interval '30 days'" : "status='pending'"})
+      order by (status='pending') desc, coalesce(proof_at, created_at) desc limit 60`, [zone]).catch(() => ({ rows: [] }));
+    return { list: rows, pending: rows.filter((r) => r.status === 'pending').length };
+  },
+  async review(zone, id, b, who) {
+    if (!UUID.test(String(id))) throw new Error('Paiement inconnu');
+    const { rows: [p] } = await db.query("select * from payments where id=$1 and zone_id=$2 and manual", [id, zone]);
+    if (!p) throw new Error('Paiement inconnu');
+    if (p.status !== 'pending') throw new Error('Déjà traité' + (p.reviewed_by ? ' par ' + p.reviewed_by : ''));
+    if (b.action === 'no') {
+      const note = String(b.note || '').replace(/[<>]/g, '').trim().slice(0, 200) || 'Paiement non retrouvé sur le compte Wave.';
+      await db.query("update payments set status='failed', completed_at=now(), review_note=$2, reviewed_by=$3 where id=$1 and status='pending'", [p.id, note, who]);
+      return { ok: true, status: 'failed' };
+    }
+    if (b.action !== 'ok') throw new Error('Action inconnue');
+    await db.query('update payments set reviewed_by=$2 where id=$1', [p.id, who]);
+    let code = null;
+    if (p.account_id) await creditPayment(p.id, 'WAVE');
+    else ({ rows: [{ assign_ticket: code }] } = await db.query('select assign_ticket($1,$2)', [p.id, 'WAVE']));
+    const { rows: [n] } = await db.query('select status from payments where id=$1', [p.id]);
+    if (n.status === 'paid_no_stock') throw new Error('Paiement validé, mais plus aucun code en stock pour ce forfait : ajoute des codes, le client le recevra.');
+    return { ok: true, status: n.status, code };
+  },
+};
+app.get('/api/admin/wave', async (req, res) => res.json(await WAVE.list(req.query.zone, req.query.all)));
+app.post('/api/admin/wave/:id', async (req, res) => {
+  try { res.json(await WAVE.review(req.query.zone || req.body?.zone, req.params.id, req.body || {}, 'Gérant')); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/admin/support/:id', async (req, res) => { const r = await SUP.getWait(req, req.query.zone, req.params.id); if (r === undefined) return; r ? res.set('Cache-Control', 'no-store').json(r) : supNF(res); });
+app.post('/api/admin/support/send-code', async (req, res) => {
+  try { res.json(await SUP.sendCode(req.body?.zone, req.body || {}, 'Gérant', null)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/admin/support/:id/typing', async (req, res) => ((await SUP.typing(req.body?.zone || req.query.zone, req.params.id, 'Gérant')) ? res.json({ ok: true }) : supNF(res)));
 app.post('/api/admin/support/:id/reply', async (req, res) => {
   try { (await SUP.reply(req.body?.zone, req.params.id, req.body?.body, 'Gérant')) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }

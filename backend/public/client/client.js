@@ -103,9 +103,12 @@ async function start() {
   $('login').hidden = true; $('app').hidden = false;
   await refresh(true);
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
-  const paid = sessionStorage.getItem('mwPaid'); if (paid) { sessionStorage.removeItem('mwPaid'); paidSheet(paid); }
+  const paid = sessionStorage.getItem('mwPaid'); if (paid) { sessionStorage.removeItem('mwPaid'); paidSheet(paid); } else waveResume();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && TOKEN && ME) refresh(); });
+// code reçu dans « Écrire au gérant » : la page de discussion l'a enregistré, l'application le suit aussitôt
+function tokenChanged() { const t = LS.get('mwToken'); if (t && t !== TOKEN) { TOKEN = t; ME = null; FEED = null; start(); return true; } return false; }
+window.addEventListener('pageshow', tokenChanged);
+document.addEventListener('visibilitychange', () => { if (document.hidden || tokenChanged()) return; if (TOKEN && ME) refresh(); });
 async function refresh(full) {
   $('tRefresh').classList.add('spin');
   try {
@@ -218,30 +221,104 @@ function sheet(html) { $('sheetBody').innerHTML = html; $('sheet').hidden = $('s
 function closeSheet() { $('sheet').hidden = $('sheetBg').hidden = true; clearTimeout(paidSheet.t); }
 $('sheetBg').onclick = closeSheet;
 function waLink(text) { const n = String(ZONE.support_phone || '').replace(/\D/g, ''); if (n.length < 8) return ''; const intl = n.length <= 10 ? (ZONE.dial_code || '225') + n : n; return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`; }
-function buySheet(o) {
+// Moyens de paiement (activés par le gérant). Orange, MTN et Moov : paiement CinetPay ; Wave : lien Wave Business + capture.
+const OPS = [
+  ['orange', 'Orange Money', '#FF7900', 'OM'], ['mtn', 'MTN MoMo', '#FFCB05', 'MTN'],
+  ['moov', 'Moov Money', '#0066B3', 'MV'], ['wave', 'Wave', '#1DC8F1', 'W'],
+];
+function buySheet(o, op) {
   if (!o) return;
-  const acct = ME.kind === 'acct';
+  const acct = ME.kind === 'acct', pay = ZONE.pay || { orange: true, mtn: true, moov: true, wave: false };
   const wa = waLink(`Bonjour, je veux ${acct ? 'recharger mon compte « ' + ME.login + ' » avec' : 'acheter'} le forfait Wi-Fi « ${o.label} » à ${F(o.price)} (${ZONE.name}). Merci !`);
   const phone = (acct && ME.phone ? String(ME.phone).replace(/^225(?=\d{10}$)/, '') : '') || LS.get('mwTel') || '';
+  const ops = OPS.filter(([k]) => pay[k]);
+  if (!op) op = ops.find(([k]) => k === LS.get('mwOp')) ? LS.get('mwOp') : (ops[0] || [])[0];
   sheet(`<h3>${esc(o.label)} · ${F(o.price)}</h3>
     <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : ' · nouveau code'}</p>
-    ${o.available ? `<label for="sTel">Numéro Mobile Money</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
+    ${o.available && ops.length ? `<label>Choisis ton moyen de paiement</label>
+    <div class="ops">${ops.map(([k, n, c, t]) => `<button type="button" class="op ${k === op ? 'on' : ''}" data-op="${k}"><span class="opl" style="background:${c}">${t}</span>${n}</button>`).join('')}</div>
+    <label for="sTel">${op === 'wave' ? 'Ton numéro Wave' : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
     <p class="err" id="sErr" hidden></p>
-    <button class="btn" id="sPay">Payer ${F(o.price)}</button>` : '<p class="note">Épuisé en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'}
-    ${wa ? `<a class="btn ${o.available ? 'alt' : 'wa'}" href="${wa}" target="_blank" rel="noopener" style="text-decoration:none">💬 Payer via WhatsApp</a>` : ''}
+    ${op === 'wave' ? `<p class="small muted" style="margin:10px 0 0">Ton application Wave s’ouvre avec le montant. Paie, puis reviens ici envoyer la capture du paiement : le gérant vérifie et ton ${acct ? 'crédit' : 'code'} s’affiche ici.</p>
+      <button class="btn" id="sPay" style="background:#1DC8F1;color:#062a33">Payer ${F(o.price)} avec Wave</button>`
+      : `<button class="btn" id="sPay">Payer ${F(o.price)}</button>`}`
+    : o.available ? '<p class="note">Aucun moyen de paiement en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'
+    : '<p class="note">Épuisé en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'}
+    ${wa ? `<a class="btn ${o.available && ops.length ? 'alt' : 'wa'}" href="${wa}" target="_blank" rel="noopener" style="text-decoration:none">💬 Payer via WhatsApp</a>` : ''}
     <button class="btn alt" type="button" id="sCancel" style="background:none">Annuler</button>`);
   $('sCancel').onclick = closeSheet;
-  if (!o.available) return;
+  if (!o.available || !ops.length) return;
+  document.querySelectorAll('[data-op]').forEach((b) => { b.onclick = () => { LS.set('mwTel', $('sTel').value.trim()); LS.set('mwOp', b.dataset.op); buySheet(o, b.dataset.op); }; });
   $('sPay').onclick = async () => {
     const tel = $('sTel').value.trim();
-    if (tel.replace(/\D/g, '').length < 8) { $('sErr').textContent = 'Entre ton numéro Mobile Money.'; $('sErr').hidden = false; return; }
-    LS.set('mwTel', tel); $('sPay').disabled = true; $('sPay').textContent = 'Ouverture du paiement…'; $('sErr').hidden = true;
+    if (tel.replace(/\D/g, '').length < 8) { $('sErr').textContent = op === 'wave' ? 'Entre ton numéro Wave.' : 'Entre ton numéro Mobile Money.'; $('sErr').hidden = false; return; }
+    LS.set('mwTel', tel); LS.set('mwOp', op); $('sPay').disabled = true; $('sPay').textContent = 'Ouverture du paiement…'; $('sErr').hidden = true;
+    const body = { zoneId: ZONE.id, pricingId: o.id, phone: tel, account: acct ? ME.login : undefined, back: 'client', op };
     try {
-      const r = await api('/pay', { method: 'POST', body: JSON.stringify({ zoneId: ZONE.id, pricingId: o.id, phone: tel, account: acct ? ME.login : undefined, back: 'client' }) });
+      if (op === 'wave') {
+        const r = await api('/pay/wave', { method: 'POST', body: JSON.stringify(body) });
+        const w = { ref: r.ref, label: o.label, amount: r.amount, url: r.url };
+        LS.set('mwWave', JSON.stringify(w));
+        waveSheet(w);
+        openOut(r.url);   // l'application Wave s'ouvre (le lien de paiement du gérant, avec le montant)
+        return;
+      }
+      const r = await api('/pay', { method: 'POST', body: JSON.stringify(body) });
       LS.set('mwLastPay', r.payment_id);
       location.href = r.checkout_url;   // page CinetPay ; retour dans l'application après le paiement
-    } catch (err) { $('sErr').textContent = err.message; $('sErr').hidden = false; $('sPay').disabled = false; $('sPay').textContent = 'Payer ' + F(o.price); }
+    } catch (err) { $('sErr').textContent = err.message; $('sErr').hidden = false; $('sPay').disabled = false; $('sPay').textContent = op === 'wave' ? `Payer ${F(o.price)} avec Wave` : 'Payer ' + F(o.price); }
   };
+}
+// lien externe : dans l'application Android, Android l'ouvre dans l'application concernée (Wave) ; sinon nouvel onglet
+function openOut(url) {
+  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) location.href = url;
+  else window.open(url, '_blank', 'noopener');
+}
+// Wave : après le paiement dans l'application Wave, le client envoie la capture d'écran
+function waveSheet(w, err) {
+  sheet(`<div class="ok-ic" style="background:#E3F8FD;color:#0A7FA0">W</div><h3 class="center">Paiement Wave · ${F(w.amount)}</h3>
+    <p class="center small muted">${esc(w.label)}</p>
+    <ol class="steps"><li>Paie <b>${F(w.amount)}</b> dans ton application Wave${w.url ? ' (<a href="#" id="sWave">rouvrir Wave</a>)' : ''}.</li>
+      <li>Fais une <b>capture d’écran</b> du reçu Wave.</li><li>Envoie-la ici : le gérant vérifie et ton code s’affiche.</li></ol>
+    <label class="btn" for="sProof" style="margin-top:12px">📷 Envoyer la capture du paiement</label>
+    <input id="sProof" type="file" accept="image/*" hidden>
+    <p class="err" id="sErr" ${err ? '' : 'hidden'}>${esc(err || '')}</p>
+    <button class="btn alt" type="button" id="sLater" style="background:none">Plus tard</button>
+    <button class="btn alt" type="button" id="sDrop" style="background:none;color:var(--muted);font-size:14px;min-height:40px;margin-top:0">Annuler ce paiement Wave</button>`);
+  if ($('sWave')) $('sWave').onclick = (e) => { e.preventDefault(); openOut(w.url); };
+  $('sLater').onclick = () => { closeSheet(); toast('Tu pourras envoyer la capture en revenant dans l’application.'); };
+  $('sDrop').onclick = () => { if (confirm('Annuler ce paiement Wave ? Ne le fais que si tu n’as pas payé.')) { LS.set('mwWave', null); closeSheet(); } };
+  $('sProof').onchange = async () => {
+    const f = $('sProof').files[0]; if (!f) return;
+    sheet('<div class="spinner"></div><h3 class="center">Envoi de la capture…</h3>');
+    try {
+      const image = await shrink(f);
+      await api(`/pay/wave/${encodeURIComponent(w.ref)}/proof`, { method: 'POST', body: JSON.stringify({ image }) });
+      LS.set('mwWave', JSON.stringify({ ...w, sent: true }));
+      paidSheet(w.ref);
+    } catch (e) { waveSheet(w, e.message || 'Envoi impossible : réessaie.'); }
+  };
+}
+// capture réduite (1280 px, JPEG) : envoi rapide même avec un petit débit
+function shrink(file) {
+  return new Promise((ok, ko) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      let q = 0.75, d = c.toDataURL('image/jpeg', q);
+      while (d.length > 800000 && q > 0.3) { q -= 0.15; d = c.toDataURL('image/jpeg', q); }
+      ok(d);
+    };
+    img.onerror = () => ko(new Error('Image illisible : choisis la capture d’écran du paiement.'));
+    img.src = u;
+  });
+}
+function waveResume() {
+  let w = null; try { w = JSON.parse(LS.get('mwWave') || 'null'); } catch (e) {}
+  if (!w || !w.ref) return;
+  if (w.sent) paidSheet(w.ref); else waveSheet(w);
 }
 // Retour du paiement : on attend la confirmation, puis le compte rechargé ou le nouveau code
 async function paidSheet(ref, n = 0) {
@@ -249,7 +326,7 @@ async function paidSheet(ref, n = 0) {
   let d = null;
   try { d = await api('/payment/' + encodeURIComponent(ref)); } catch (e) {}
   if (d && d.status === 'success') {
-    LS.set('mwLastPay', null);
+    LS.set('mwLastPay', null); if (d.manual) LS.set('mwWave', null);
     if (d.account) {
       sheet(`<div class="ok-ic">✓</div><h3 class="center">Compte rechargé</h3><p class="center muted">${esc(d.label)} · ${F(d.amount)}<br>Crédit restant : <b>${dhm(d.account.remaining_s)}</b></p><button class="btn" id="sOk">Super !</button>`);
       $('sOk').onclick = closeSheet; refresh();
@@ -266,6 +343,15 @@ async function paidSheet(ref, n = 0) {
       };
     } else { sheet(`<div class="ok-ic">✓</div><h3 class="center">Paiement reçu</h3><p class="center muted">Ton code arrive dans quelques secondes.</p>`); paidSheet.t = setTimeout(() => paidSheet(ref, n + 1), 3000); }
     return;
+  }
+  if (d && d.status === 'failed' && d.manual) {
+    LS.set('mwWave', null);
+    sheet(`<h3 class="center">Paiement Wave refusé</h3><p class="center muted">${esc(d.note || 'Le gérant n’a pas retrouvé ce paiement.')}</p><p class="center small muted">Si tu as bien payé, écris au gérant avec ta capture.</p><button class="btn" id="sOk">D’accord</button>`);
+    $('sOk').onclick = closeSheet; return;
+  }
+  if (d && d.manual && d.status === 'pending') {
+    if (n === 0 || !document.getElementById('wvWait')) sheet(`<div class="spinner" id="wvWait"></div><h3 class="center">Capture envoyée ✓</h3><p class="center muted">Le gérant vérifie ton paiement Wave. Ton ${ME && ME.kind === 'acct' ? 'crédit' : 'code'} s’affichera ici dès qu’il l’aura validé.</p><p class="center small muted">Tu peux fermer l’application : tu le retrouveras en revenant.</p><button class="btn alt" id="sOk">D’accord</button>`), $('sOk').onclick = closeSheet;
+    paidSheet.t = setTimeout(() => { if (!$('sheet').hidden) paidSheet(ref, n + 1); }, 5000); return;
   }
   if (d && d.status === 'failed') {
     LS.set('mwLastPay', null);

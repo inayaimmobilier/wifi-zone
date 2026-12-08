@@ -1,120 +1,270 @@
 <!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Écrire au gérant</title><link rel="stylesheet" href="style.css">
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0E5A49">
+<title>Écrire au gérant</title>
 <style>
-  html,body{height:100%}
-  body{display:flex;flex-direction:column}
-  .top{background:linear-gradient(135deg,#18876C,var(--c1) 60%,#0B4D3E);color:#fff;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;display:flex;align-items:center;gap:12px}
-  .top .av{width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.16);display:grid;place-items:center;font-size:20px;flex:none}
-  .top b{display:block;font-size:17px}.top small{opacity:.8;font-size:12.5px}
-  .top a{margin-left:auto;color:#fff;text-decoration:none;font-size:22px;padding:4px 6px}
-  main{flex:1;overflow-y:auto;padding:14px 14px 8px;max-width:600px;width:100%;margin:0 auto}
-  .free{background:rgba(18,107,87,.1);color:var(--c1);border-radius:12px;padding:9px 12px;font-size:13px;font-weight:600;text-align:center;margin-bottom:12px}
-  @media (prefers-color-scheme:dark){.free{color:#7fd3b9}}
-  .msg{max-width:82%;padding:9px 12px 6px;border-radius:16px;margin:0 0 8px;font-size:15px;line-height:1.4;white-space:pre-wrap;word-wrap:break-word;box-shadow:0 1px 2px rgba(0,0,0,.08)}
-  .msg time{display:block;font-size:10.5px;opacity:.6;text-align:right;margin-top:2px}
-  .me{margin-left:auto;background:var(--c1);color:#fff;border-bottom-right-radius:5px}
-  .him{background:var(--card);border-bottom-left-radius:5px}
-  .him .who{font-size:11.5px;font-weight:800;color:var(--c1);margin-bottom:2px}
-  .wait{text-align:center;color:var(--muted);font-size:12.5px;margin:6px 0 10px}
-  form.bar{display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);background:var(--card);box-shadow:0 -2px 10px rgba(0,0,0,.06)}
-  form.bar textarea{flex:1;resize:none;font:inherit;font-size:16px;padding:11px 14px;border-radius:22px;border:1.5px solid #cfd8d3;background:var(--bg);color:var(--txt);max-height:120px}
-  form.bar button{width:46px;height:46px;border-radius:50%;border:0;background:var(--c1);color:#fff;font-size:19px;flex:none;cursor:pointer}
-  form.bar button:disabled{opacity:.5}
-  .first label{margin-top:10px}
-  .first input{font-size:17px;padding:12px}
-  .first textarea{width:100%;font:inherit;font-size:16px;padding:12px;border:2px solid #cfd8d3;border-radius:12px;background:var(--card);color:var(--txt);min-height:96px}
+  :root{--brand:#0E5A49;--brand2:#18876C;--chat:#EFEAE2;--in:#FFFFFF;--out:#D9FDD3;--ink:#111B21;--muted:#667781;--tick:#53BDEB;--bar:#F0F2F5;--field:#FFFFFF;--line:#E9EDEF;--sys:#FFF3C4;--sysink:#54656F}
+  @media (prefers-color-scheme:dark){:root{--chat:#0B141A;--in:#202C33;--out:#005C4B;--ink:#E9EDEF;--muted:#8696A0;--bar:#1F2C34;--field:#2A3942;--line:#2A3942;--sys:#1F2C34;--sysink:#8696A0}}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{display:flex;flex-direction:column;background:var(--chat);color:var(--ink);font:15px/1.38 Roboto,"Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif;overflow:hidden}
+  /* en-tête */
+  .top{display:flex;align-items:center;gap:11px;background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 9px) 10px 9px 12px;flex:none;box-shadow:0 1px 3px rgba(0,0,0,.2);z-index:2}
+  .back{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#fff;text-decoration:none;font-size:22px;margin-right:-4px}
+  .av{width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#25D366,var(--brand2));display:grid;place-items:center;font-weight:800;font-size:16px;flex:none}
+  .who{flex:1;min-width:0}.who b{display:block;font-size:16.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who small{display:block;font-size:12.5px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who small.typ{opacity:1;color:#B7F5D0;font-weight:600}
+  .call{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:#fff;text-decoration:none}
+  .call svg{width:22px;height:22px}
+  /* fil de discussion */
+  main{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 4% 6px;
+    background-image:radial-gradient(rgba(0,0,0,.035) 1px,transparent 1.2px);background-size:22px 22px}
+  @media (prefers-color-scheme:dark){main{background-image:radial-gradient(rgba(255,255,255,.03) 1px,transparent 1.2px)}}
+  .wrap{max-width:720px;margin:0 auto;display:flex;flex-direction:column}
+  .sys{align-self:center;background:var(--sys);color:var(--sysink);font-size:12.5px;padding:6px 11px;border-radius:8px;margin:6px 0 10px;text-align:center;max-width:90%;box-shadow:0 1px .5px rgba(0,0,0,.1)}
+  .day{align-self:center;background:var(--in);color:var(--muted);font-size:12px;font-weight:600;padding:5px 11px;border-radius:8px;margin:10px 0 8px;box-shadow:0 1px .5px rgba(0,0,0,.12);text-transform:uppercase;letter-spacing:.02em}
+  .b{position:relative;max-width:min(82%,520px);padding:6px 9px 7px;border-radius:9px;margin:1px 0;box-shadow:0 1px .5px rgba(11,20,26,.13);white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere;animation:pop .16s ease-out}
+  @keyframes pop{from{transform:translateY(6px) scale(.98);opacity:0}to{transform:none;opacity:1}}
+  .b.in{align-self:flex-start;background:var(--in)}.b.out{align-self:flex-end;background:var(--out)}
+  .b.first{margin-top:7px}
+  .b.first.in{border-top-left-radius:0}.b.first.out{border-top-right-radius:0}
+  .b.first.in::before,.b.first.out::before{content:"";position:absolute;top:0;width:8px;height:13px}
+  .b.first.in::before{left:-8px;background:var(--in);clip-path:polygon(0 0,100% 0,100% 100%)}
+  .b.first.out::before{right:-8px;background:var(--out);clip-path:polygon(0 0,100% 0,0 100%)}
+  .b .au{display:block;font-size:12.5px;font-weight:700;color:var(--brand2);margin-bottom:1px}
+  @media (prefers-color-scheme:dark){.b .au{color:#53BDA5}}
+  .meta{float:right;margin:6px 0 -4px 10px;font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+  .tk{width:16px;height:11px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .tk.seen{color:var(--tick)}
+  .b.sending .meta{opacity:.8}.b.fail{opacity:.75}.b.fail .meta{color:#E05656}
+  .codec{margin:6px 0 2px;background:rgba(0,168,132,.09);border:1px dashed #00A884;border-radius:10px;padding:9px 10px;text-align:center;white-space:normal}
+  .codec .cd{font:800 22px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;color:var(--ink)}
+  .codec .ok{font-size:12.5px;color:#00A884;font-weight:700;margin-top:4px}
+  .codec a,.codec button{display:inline-block;margin-top:8px;background:#00A884;color:#fff;border:0;border-radius:18px;padding:8px 14px;font:inherit;font-weight:700;font-size:13.5px;text-decoration:none;cursor:pointer}
+  .typing{align-self:flex-start;background:var(--in);border-radius:9px;padding:11px 14px;margin:7px 0 2px;box-shadow:0 1px .5px rgba(11,20,26,.13);display:flex;gap:4px}
+  .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:dot 1.2s infinite}
+  .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+  @keyframes dot{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+  /* présentation (1er message) */
+  .intro{align-self:stretch;background:var(--in);border-radius:12px;padding:12px;margin:4px 0 8px;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+  .intro p{margin:0 0 8px;font-size:14px;color:var(--muted)}
+  .intro .row{display:flex;gap:8px}
+  .intro input{flex:1;min-width:0;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;font-size:16px;background:var(--field);color:var(--ink);outline:none}
+  .intro input:focus{border-color:var(--brand2)}
+  .err{align-self:center;background:#FDECEA;color:#B3261E;font-size:13px;font-weight:600;padding:7px 12px;border-radius:8px;margin:6px 0}
+  /* barre de saisie */
+  .bar{display:flex;align-items:flex-end;gap:7px;padding:7px 8px calc(env(safe-area-inset-bottom) + 7px);background:var(--bar);flex:none}
+  .field{flex:1;display:flex;align-items:flex-end;background:var(--field);border-radius:24px;padding:3px 6px 3px 16px;min-height:46px;box-shadow:0 1px .5px rgba(11,20,26,.1)}
+  .field textarea{flex:1;border:0;outline:0;resize:none;background:transparent;color:var(--ink);font:inherit;font-size:16.5px;line-height:1.35;padding:10px 0;max-height:132px}
+  .field textarea::placeholder{color:var(--muted)}
+  .send{width:48px;height:48px;border-radius:50%;border:0;background:#00A884;color:#fff;display:grid;place-items:center;flex:none;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .12s}
+  .send:active{transform:scale(.92)}.send:disabled{background:#8FA8A0}
+  .send svg{width:22px;height:22px;fill:currentColor;margin-left:3px}
+  .new{position:absolute;right:16px;bottom:78px;background:var(--in);color:var(--muted);border:0;border-radius:50%;width:40px;height:40px;box-shadow:0 2px 6px rgba(0,0,0,.2);font-size:18px;cursor:pointer}
+  .new b{position:absolute;top:-4px;right:-4px;background:#25D366;color:#fff;font-size:11px;border-radius:9px;min-width:18px;height:18px;padding:0 5px;display:grid;place-items:center}
 </style></head>
 <body>
-<header class="top"><div class="av">💬</div><div><b>Écrire au gérant</b><small id="zn">Service client</small></div><a id="call" href="#" hidden aria-label="Appeler">📞</a></header>
-<main id="main">
-  <div class="free">✅ Gratuit et sans limite, même sans forfait ni minutes gratuites</div>
-  <!-- premier message : nom, numéro, message -->
-  <form class="card first" id="first" hidden>
-    <label for="fName">Ton nom</label><input id="fName" maxlength="40" autocomplete="name" placeholder="Ex : Awa">
-    <label for="fTel">Ton numéro (pour que le gérant puisse te rappeler)</label><input id="fTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00">
-    <label for="fMsg">Ton message</label><textarea id="fMsg" maxlength="600" placeholder="Ex : Bonjour, je veux un forfait 30 jours, je paie comment ?"></textarea>
-    <div id="fErr"></div>
-    <button class="btn" id="fGo">Envoyer</button>
-  </form>
-  <div id="list"></div>
-  <p class="wait" id="wait" hidden>Le gérant te répond ici. Tu peux fermer la page et revenir plus tard : ta conversation est gardée sur ce téléphone.</p>
-</main>
-<form class="bar" id="bar" hidden><textarea id="msg" rows="1" maxlength="600" placeholder="Écris ton message…"></textarea><button id="send" aria-label="Envoyer">➤</button></form>
+<header class="top">
+  <a class="back" id="back" href="javascript:history.back()" aria-label="Retour" hidden>‹</a>
+  <div class="av" id="av">💬</div>
+  <div class="who"><b id="zn">Service client</b><small id="st">Gratuit, même sans forfait</small></div>
+  <a class="call" id="call" href="#" hidden aria-label="Appeler"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg></a>
+</header>
+<main id="main"><div class="wrap" id="list"></div></main>
+<button class="new" id="new" hidden aria-label="Derniers messages">↓<b id="newN" hidden></b></button>
+<form class="bar" id="bar" autocomplete="off">
+  <div class="field"><textarea id="msg" rows="1" maxlength="600" placeholder="Message"></textarea></div>
+  <button class="send" id="send" aria-label="Envoyer"><svg viewBox="0 0 24 24"><path d="M3.4 20.4 21.5 12 3.4 3.6 3.4 10.1 16 12 3.4 13.9z"/></svg></button>
+</form>
 <script>
+'use strict';
 const q = new URLSearchParams(location.search), zone = q.get('zone') || '';
 const el = (id) => document.getElementById(id);
 const KEY = 'sup:' + zone;
-const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
-let token = LS.get(KEY), shown = '', timer = null;
-if (!zone) document.body.innerHTML = '<p class="center muted" style="padding:30px">Lien incomplet : ouvre cette page depuis le portail Wi-Fi.</p>';
-el('fName').value = q.get('name') || LS.get('supName') || '';
-el('fTel').value = q.get('phone') || LS.get('tel') || '';
+const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
+let token = LS.get(KEY), msgs = [], seen = false, typing = null, st = '', pending = [], zoneName = 'Service client', loopOn = false, unseenBelow = 0;
+if (history.length > 1) el('back').hidden = false;
+if (!zone) { el('list').innerHTML = '<div class="sys">Lien incomplet : ouvre cette page depuis le portail Wi-Fi ou l’application.</div>'; el('bar').hidden = true; }
+
 fetch('/api/zones/' + encodeURIComponent(zone)).then((r) => r.json()).then((d) => {
   if (!d.zone) return;
-  el('zn').textContent = d.zone.name + (d.zone.locality ? ' · ' + d.zone.locality : '');
+  zoneName = d.zone.name || zoneName;
+  el('zn').textContent = zoneName; el('av').textContent = zoneName.trim().charAt(0).toUpperCase() || '💬';
   const ph = String(d.zone.support_phone || '').replace(/\s/g, '');
-  if (ph) { el('call').href = 'tel:' + ph; el('call').hidden = false; }
+  if (ph) { el('call').href = 'tel:' + (ph.length <= 10 ? '+' + (d.zone.dial_code || '225') + ph : '+' + ph); el('call').hidden = false; }
+  status();
 }).catch(() => {});
-const hm = (d) => { const x = new Date(d), t = x.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  return x.toDateString() === new Date().toDateString() ? t : x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' ' + t; };
-function err(box, m) { el(box).innerHTML = ''; if (m) { const d = document.createElement('div'); d.className = 'err'; d.textContent = m; el(box).appendChild(d); } }
-function render(msgs) {
-  const sig = msgs.map((m) => m.id).join(',');
-  if (sig === shown) return; shown = sig;
-  const L = el('list'); L.innerHTML = '';
-  msgs.forEach((m) => {
-    const d = document.createElement('div'); d.className = 'msg ' + (m.from_admin ? 'him' : 'me');
-    if (m.from_admin) { const w = document.createElement('div'); w.className = 'who'; w.textContent = m.author || 'Gérant'; d.appendChild(w); }
-    d.appendChild(document.createTextNode(m.body));   // texte brut : jamais de HTML venant d'un message
-    const t = document.createElement('time'); t.textContent = hm(m.created_at); d.appendChild(t);
-    L.appendChild(d);
-  });
-  el('wait').hidden = !msgs.length || msgs[msgs.length - 1].from_admin;
-  el('main').scrollTop = el('main').scrollHeight;
+
+// ---------- affichage
+const TK1 = '<svg class="tk" viewBox="0 0 16 11"><path d="M1.5 6 4.5 9 10.5 2"/></svg>';
+const TK2 = (on) => `<svg class="tk${on ? ' seen' : ''}" viewBox="0 0 16 11"><path d="M1 6 4 9 10 2M6.5 8.2 7.5 9 13.5 2"/></svg>`;
+const CLOCK = '<svg class="tk" viewBox="0 0 16 11"><circle cx="8" cy="5.5" r="4.3"/><path d="M8 3.2v2.5l1.6 1"/></svg>';
+const hm = (d) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function dayLabel(d) {
+  const x = new Date(d), t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((t - new Date(x).setHours(0, 0, 0, 0)) / 864e5);
+  return diff === 0 ? 'Aujourd’hui' : diff === 1 ? 'Hier' : x.toLocaleDateString('fr-FR', { weekday: diff < 7 ? 'long' : undefined, day: 'numeric', month: 'long' });
 }
-async function load() {
-  if (!token) return;
-  try {
-    const r = await fetch('/api/support/thread', { cache: 'no-store', headers: { 'X-Support-Token': token } });
-    if (r.status === 404) { localStorage.removeItem(KEY); token = null; return show(); }
-    if (r.ok) render((await r.json()).msgs);
-  } catch (e) {}
-}
-function show() {
-  el('first').hidden = !!token; el('bar').hidden = !token;
-  clearInterval(timer);
-  if (token) { load(); timer = setInterval(() => { if (!document.hidden) load(); }, 8000); }
-  else setTimeout(() => (el('fName').value ? el('fMsg') : el('fName')).focus(), 100);
-}
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-async function send(payload) {
-  const r = await fetch('/api/support/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || 'Envoi impossible. Réessaie.');
+function bubble(m, prev) {
+  const out = !m.from_admin, d = document.createElement('div');
+  const first = !prev || !!prev.from_admin !== !!m.from_admin || (m.from_admin && prev.author !== m.author) || new Date(m.created_at) - new Date(prev.created_at) > 5 * 60e3;
+  d.className = 'b ' + (out ? 'out' : 'in') + (first ? ' first' : '') + (m.sending ? ' sending' : '') + (m.fail ? ' fail' : '');
+  if (!out && first) { const a = document.createElement('span'); a.className = 'au'; a.textContent = m.author || 'Gérant'; d.appendChild(a); }
+  d.appendChild(document.createTextNode(m.body));   // texte brut : jamais de HTML venant d'un message
+  if (m.code && m.from_admin && /^[A-Z0-9]{4,14}$/.test(m.code)) {
+    const c = document.createElement('div'); c.className = 'codec';
+    const st = LS.get('mwCode:' + m.id);
+    c.innerHTML = '<div class="cd">' + m.code + '</div><div class="ok">' + (st === 'ok' ? '✓ Enregistré dans Mon Wi-Fi' : st === 'acct' ? '' : 'Enregistrement…') + '</div>' +
+      '<a href="http://login.wifi/login?username=' + m.code + '&password=' + m.code + '">Me connecter au Wi-Fi</a>' + (st === 'acct' ? ' <button type="button" data-use="' + m.id + '">Suivre ce code</button>' : '');
+    d.appendChild(c);
+  }
+  const meta = document.createElement('span'); meta.className = 'meta';
+  meta.innerHTML = (m.fail ? 'Non envoyé · toucher pour réessayer ' : esc(hm(m.created_at))) + (out ? ' ' + (m.fail ? '' : m.sending ? CLOCK : seen ? TK2(true) : TK2(false)) : '');
+  d.appendChild(meta);
+  if (m.fail) d.onclick = () => retry(m);
   return d;
 }
-el('first').onsubmit = async (e) => {
-  e.preventDefault(); err('fErr', '');
-  el('fGo').disabled = true; el('fGo').textContent = 'Envoi…';
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function nearBottom() { const m = el('main'); return m.scrollHeight - m.scrollTop - m.clientHeight < 120; }
+function toBottom(smooth) { const m = el('main'); m.scrollTo({ top: m.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); unseenBelow = 0; el('new').hidden = true; }
+function render(newIn) {
+  const stick = nearBottom(), L = el('list');
+  L.innerHTML = '';
+  const sys = document.createElement('div'); sys.className = 'sys';
+  sys.textContent = '🔒 Messagerie gratuite et sans limite, même sans forfait. Le gérant te répond ici.'; L.appendChild(sys);
+  const all = msgs.concat(pending);
+  let lastDay = '', prev = null;
+  all.forEach((m) => {
+    const dl = dayLabel(m.created_at);
+    if (dl !== lastDay) { const d = document.createElement('div'); d.className = 'day'; d.textContent = dl; L.appendChild(d); lastDay = dl; prev = null; }
+    L.appendChild(bubble(m, prev)); prev = m;
+  });
+  if (!token) L.appendChild(introCard());
+  if (typing) { const t = document.createElement('div'); t.className = 'typing'; t.innerHTML = '<i></i><i></i><i></i>'; L.appendChild(t); }
+  if (stick || !newIn) toBottom(false);
+  else { unseenBelow += newIn; el('newN').textContent = unseenBelow; el('newN').hidden = false; el('new').hidden = false; }
+  status();
+}
+function status() {
+  const s = el('st');
+  s.className = typing ? 'typ' : '';
+  s.textContent = typing ? (typing === 'Gérant' ? 'écrit…' : typing + ' écrit…') : 'Service client · gratuit, même sans forfait';
+}
+el('main').addEventListener('scroll', () => { if (nearBottom()) { unseenBelow = 0; el('new').hidden = true; } });
+el('new').onclick = () => toBottom(true);
+
+// ---------- code reçu dans la conversation : enregistré tout seul dans Mon Wi-Fi (le client suit son temps avec ce code)
+async function saveCodes() {
+  for (const m of msgs) {
+    if (!m.code || !m.from_admin || LS.get('mwCode:' + m.id)) continue;
+    try {
+      const cur = LS.get('mwToken');
+      if (cur) {   // connecté avec un compte : on ne remplace pas le compte sans demander
+        const me = await fetch('/api/client/me', { headers: { Authorization: 'Bearer ' + cur } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+        if (me && me.me && me.me.kind === 'acct') { LS.set('mwCode:' + m.id, 'acct'); render(); continue; }
+      }
+      await useCode(m);
+    } catch (e) {}
+  }
+}
+async function useCode(m) {
+  const r = await fetch('/api/client/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: m.code }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.token) throw new Error(d.error || 'Code non enregistré');
+  LS.set('mwToken', d.token); LS.set('mwCode:' + m.id, 'ok'); render();
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-use]'); if (!b) return;
+  const m = msgs.find((x) => String(x.id) === b.dataset.use);
+  if (m && confirm('Suivre ce code dans Mon Wi-Fi ? Ton compte sera déconnecté de l’application (tu pourras t’y reconnecter).')) useCode(m).catch((x) => flash(x.message));
+});
+
+// ---------- 1er message : nom et numéro (une seule fois, gardés sur le téléphone)
+function introCard() {
+  const c = document.createElement('div'); c.className = 'intro';
+  c.innerHTML = '<p>👋 Bonjour ! Indique ton nom (et ton numéro si tu veux être rappelé), puis écris ton message en bas.</p>' +
+    '<div class="row"><input id="fName" maxlength="40" autocomplete="name" placeholder="Ton nom"><input id="fTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="Numéro (facultatif)"></div>';
+  setTimeout(() => {
+    const n = el('fName'), t = el('fTel'); if (!n) return;
+    n.value = LS.get('supName') || q.get('name') || ''; t.value = LS.get('tel') || q.get('phone') || '';
+  }, 0);
+  return c;
+}
+
+// ---------- réception en temps réel : le serveur répond dès qu'il se passe quelque chose
+async function loop() {
+  if (loopOn) return; loopOn = true;
+  let fails = 0;
+  while (token) {
+    if (document.hidden) { await new Promise((r) => document.addEventListener('visibilitychange', r, { once: true })); st = ''; continue; }
+    try {
+      const r = await fetch('/api/support/thread?st=' + encodeURIComponent(st), { cache: 'no-store', headers: { 'X-Support-Token': token } });
+      if (r.status === 404) { LS.set(KEY, null); token = null; msgs = []; render(); break; }
+      if (r.status === 429) { await sleep(5000); continue; }
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      const before = msgs.length ? msgs[msgs.length - 1].id : 0;
+      const nIn = d.msgs.filter((m) => m.id > before && m.from_admin).length;
+      const changed = d.st !== st || JSON.stringify(d.typing) !== JSON.stringify(typing);
+      msgs = d.msgs; seen = d.seen; typing = d.typing || null; st = d.st;
+      if (changed) { render(nIn); saveCodes(); }
+      fails = 0;
+    } catch (e) { fails++; await sleep(Math.min(15000, 1500 * fails)); }
+  }
+  loopOn = false;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- envoi (le message s'affiche tout de suite, ✓ quand il est arrivé)
+async function post(payload) {
+  const r = await fetch('/api/support/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.error || 'Envoi impossible. Réessaie.'); e.hard = r.status === 400; throw e; }
+  return d;
+}
+function flash(text) {
+  const L = el('list'), e = document.createElement('div'); e.className = 'err'; e.textContent = text; L.appendChild(e); toBottom(true);
+  setTimeout(() => e.remove(), 5000);
+}
+async function deliver(m) {
   try {
-    const d = await send({ zone, name: el('fName').value, phone: el('fTel').value, body: el('fMsg').value, mac: q.get('mac') || undefined, login: q.get('login') || undefined });
-    token = d.token; LS.set(KEY, token); LS.set('supName', el('fName').value.trim());
-    if (el('fTel').value.trim()) LS.set('tel', el('fTel').value.trim());
-    show();
-  } catch (x) { err('fErr', x.message); }
-  el('fGo').disabled = false; el('fGo').textContent = 'Envoyer';
-};
+    if (!token) {
+      const name = m.name || '', tel = m.tel || '';
+      const d = await post({ zone, name, phone: tel, body: m.body, mac: q.get('mac') || undefined, login: q.get('login') || undefined });
+      token = d.token; LS.set(KEY, token); LS.set('supName', name); if (tel) LS.set('tel', tel);
+    } else await post({ token, body: m.body });
+    pending = pending.filter((x) => x !== m);
+    st = ''; render(); loop();
+  } catch (e) {
+    if (e.hard && !token) { pending = pending.filter((x) => x !== m); el('msg').value = m.body; render(); flash(e.message); return; }
+    m.sending = false; m.fail = true; render(); if (e.hard) flash(e.message);
+  }
+}
+function retry(m) { m.fail = false; m.sending = true; render(); deliver(m); }
 const box = el('msg');
-box.addEventListener('input', () => { box.style.height = 'auto'; box.style.height = Math.min(120, box.scrollHeight) + 'px'; });
+function grow() { box.style.height = 'auto'; box.style.height = Math.min(132, box.scrollHeight) + 'px'; }
+let lastTyping = 0;
+box.addEventListener('input', () => {
+  grow();
+  if (token && box.value.trim() && Date.now() - lastTyping > 3000) {
+    lastTyping = Date.now();
+    fetch('/api/support/typing', { method: 'POST', headers: { 'X-Support-Token': token } }).catch(() => {});
+  }
+});
+box.addEventListener('focus', () => setTimeout(() => toBottom(false), 250));
 box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !/android|iphone|ipad/i.test(navigator.userAgent)) { e.preventDefault(); el('bar').requestSubmit(); } });
-el('bar').onsubmit = async (e) => {
+el('bar').onsubmit = (e) => {
   e.preventDefault();
-  const body = box.value.trim(); if (!body) return;
-  el('send').disabled = true;
-  try { await send({ token, body }); box.value = ''; box.style.height = 'auto'; await load(); }
-  catch (x) { alert(x.message); }
-  el('send').disabled = false; box.focus();
+  const body = box.value.trim(); if (!body) return box.focus();
+  if (!token) {
+    const n = (el('fName')?.value || '').trim();
+    if (n.length < 2) { flash('Indique d’abord ton nom.'); el('fName')?.focus(); return; }
+  }
+  const m = { id: 'p' + Date.now(), from_admin: false, body, created_at: new Date().toISOString(), sending: true };
+  if (!token) { m.name = (el('fName')?.value || '').trim(); m.tel = (el('fTel')?.value || '').trim(); LS.set('supName', m.name); if (m.tel) LS.set('tel', m.tel); }
+  pending.push(m); box.value = ''; grow(); render(); toBottom(true); box.focus();
+  deliver(m);
 };
-if (zone) show();
+if (zone) { render(); if (token) loop(); else setTimeout(() => el('fName')?.focus(), 200); }
 </script></body></html>

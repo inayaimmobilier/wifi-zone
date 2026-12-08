@@ -42,16 +42,49 @@
       '<h3 style="margin:0 0 6px;text-align:center;font-size:20px">Nouvelle version ' + esc(v.name) + '</h3>' +
       '<p style="margin:0 0 6px;text-align:center;color:#5b655f;font-size:14.5px;line-height:1.45">' + esc(v.notes || 'Une mise à jour de l’application est disponible.') + '</p>' +
       '<p id="wz-upd-h" style="margin:0 0 14px;text-align:center;color:#5b655f;font-size:13px;line-height:1.45">' + hint + '</p>' +
+      '<div id="wz-upd-bar" style="display:none;margin:0 0 14px"><div style="height:10px;border-radius:99px;background:#E3EEEA;overflow:hidden"><div id="wz-upd-fill" style="height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#18876C,#0E5A49);transition:width .3s"></div></div>' +
+        '<div id="wz-upd-pct" style="display:flex;justify-content:space-between;font-size:12.5px;color:#5b655f;margin-top:6px;font-weight:600"><span id="wz-upd-l">Préparation…</span><span id="wz-upd-r"></span></div></div>' +
+      '<style>@keyframes wzind{0%{margin-left:-40%}100%{margin-left:100%}}</style>' +
       '<a id="wz-upd-go" href="' + esc(url) + '" style="display:block;text-align:center;text-decoration:none;background:#126B57;color:#fff;font-weight:800;font-size:17px;padding:15px;border-radius:14px">Mettre à jour</a>' +
       (mode === 'lan' && v.ext ? '<a id="wz-upd-ext" href="' + esc(v.ext) + '" style="display:block;text-align:center;margin-top:10px;color:#126B57;font-weight:700;font-size:13.5px;text-decoration:none">Pas sur le Wi-Fi de la zone ? Télécharger avec tes données mobiles</a>' : '') +
       (v.force ? '' : '<button id="wz-upd-no" type="button" style="display:block;width:100%;margin-top:8px;background:none;border:0;color:#5b655f;font-weight:700;font-size:15px;padding:12px">Plus tard</button>') +
       '</div>';
     document.body.appendChild(bg);
-    document.getElementById('wz-upd-go').onclick = function () {
+    var go = document.getElementById('wz-upd-go');
+    go.onclick = function () {
       document.getElementById('wz-upd-h').innerHTML = after;
+      progress(mode, go);
     };
     var no = document.getElementById('wz-upd-no');
     if (no) no.onclick = function () { try { localStorage.setItem(KEY + ':' + v.code, String(Date.now())); } catch (e) {} bg.remove(); };
+  }
+  // Barre de progression : vraie progression quand l'application sait la donner (1.3 et plus), sinon barre animée
+  function progress(mode, go) {
+    var bar = document.getElementById('wz-upd-bar'), fill = document.getElementById('wz-upd-fill'),
+      l = document.getElementById('wz-upd-l'), r = document.getElementById('wz-upd-r'), P = cap.Plugins && cap.Plugins.WZUpdate;
+    bar.style.display = 'block';
+    go.style.opacity = '.55'; go.style.pointerEvents = 'none'; go.textContent = 'Téléchargement…';
+    function indet(txt) { fill.style.width = '40%'; fill.style.animation = 'wzind 1.3s linear infinite'; l.textContent = txt; r.textContent = ''; }
+    function again() { go.style.opacity = ''; go.style.pointerEvents = ''; go.textContent = 'Réessayer'; }
+    if (mode !== 'ai' || !P || !P.progress) {
+      indet(mode === 'lan' ? 'Téléchargement dans le navigateur…' : 'Téléchargement en cours…');
+      setTimeout(again, 30000); return;
+    }
+    var mo = function (b) { return (b / 1048576).toFixed(1).replace('.', ',') + ' Mo'; }, t0 = Date.now();
+    (function tick() {
+      P.progress().then(function (x) {
+        if (x.state === 'failed') { fill.style.width = '0'; l.textContent = 'Téléchargement interrompu : vérifie le Wi-Fi.'; again(); return; }
+        if (x.state === 'done' || x.state === 'installing') {
+          fill.style.animation = ''; fill.style.width = '100%'; l.textContent = 'Téléchargé ✓ ouverture de l’installation…'; r.textContent = '100 %';
+          setTimeout(again, 8000); go.textContent = 'Réinstaller'; return;
+        }
+        if (x.total > 0) {
+          var p = Math.min(100, Math.round(x.done * 100 / x.total));
+          fill.style.animation = ''; fill.style.width = p + '%'; l.textContent = mo(x.done) + ' / ' + mo(x.total); r.textContent = p + ' %';
+        } else indet(x.state === 'paused' ? 'En attente du réseau…' : 'Démarrage du téléchargement…');
+        if (Date.now() - t0 < 15 * 60e3) setTimeout(tick, 350);
+      }).catch(function () { indet('Téléchargement en cours…'); });
+    })();
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check); else check();
