@@ -1926,7 +1926,7 @@ app.post('/api/portal/devcheck', rateLimit({ windowMs: 60_000, max: 30 }), expre
     // sans code : seulement un appareil déjà refusé ; avec un code inconnu : on laisse le routeur répondre (pas de test de codes ici)
     if (!dt || (user ? cat !== 'smartphone' : !recent)) return res.json({ ok: true });
     const { rows: offers } = await db.query(`select id, label, price, category from pricings where zone_id=$1 and active and not promo and not archived
-        and category = any($2) order by price`, [zone, dt === 'tv' ? ['tv', 'famille'] : ['ordinateur', 'famille']]);
+        and category = any($2) order by sort, price`, [zone, dt === 'tv' ? ['tv', 'famille'] : ['ordinateur', 'famille']]);
     res.json({ ok: false, dt, msg: `${user ? 'Ce forfait' : 'Ton forfait'} est fait pour les smartphones : il ne marche pas sur ${WRONG_DT[dt]}. ` +
       (offers.length ? `Prends un forfait ${dt === 'tv' ? 'TV' : 'Ordinateur'} pour cet appareil.` : 'Demande au gérant un forfait pour cet appareil.'), offers });
   } catch (e) { console.error('devcheck', e.message); res.json({ ok: true }); }
@@ -4733,6 +4733,26 @@ app.delete('/api/admin/pricing/:id', async (req, res) => {
        and status in ('pending_router','pushing','free') and first_used_at is null and not retire`, [p.id]);
     await c.query('commit');
     res.json({ ok: true, removed: rowCount });
+  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
+  finally { c.release(); }
+});
+
+// Ordre d'affichage (portail, Mon Wi-Fi, page d'achat) : monte ou descend un forfait d'un cran.
+// Les forfaits de la zone sont renumérotés 1, 2, 3… dans l'ordre affiché, puis le forfait échange sa place avec son voisin.
+app.post('/api/admin/pricing/:id/move', async (req, res) => {
+  const b = req.body || {}, zone = b.zone || req.query.zone, dir = Number(b.dir);
+  if (![-1, 1].includes(dir)) return res.status(400).json({ error: 'Sens invalide' });
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows } = await c.query(`select id from pricings where zone_id=$1 and not promo and not archived order by sort, price, id for update`, [zone]);
+    const i = rows.findIndex((r) => String(r.id) === String(req.params.id));
+    if (i < 0) { await c.query('rollback'); return res.status(404).json({ error: 'Forfait inconnu' }); }
+    const j = i + dir;
+    if (j >= 0 && j < rows.length) [rows[i], rows[j]] = [rows[j], rows[i]];
+    await c.query(`update pricings p set sort=x.n from unnest($1::int[]) with ordinality as x(id, n) where p.id=x.id`, [rows.map((r) => r.id)]);
+    await c.query('commit');
+    res.json({ ok: true, order: rows.map((r) => r.id) });
   } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
   finally { c.release(); }
 });

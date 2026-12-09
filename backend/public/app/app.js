@@ -724,18 +724,20 @@
     const st = await api(`/stats?${zq()}&days=7`);
     v.innerHTML = `${back()}<div class="list">${(st.stock || []).map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
       <span>${esc(p.uptime)}${p.data_mb ? ' · ' + (p.data_mb >= 1024 ? (p.data_mb / 1024).toString().replace('.', ',') + ' Go' : p.data_mb + ' Mo') : ''} · ${N(p.free)} en stock · ${N(p.sold)} vendus</span></div><div class="rt"><b>${F(p.price)}</b></div></div>`).join('')}</div>
-      <p class="note">Pour créer un forfait (durée, volume, débit), utilise Plus › Tableau de bord complet › Forfaits.</p>`;
+      <p class="note">Les forfaits s'affichent dans cet ordre sur le portail et dans Mon Wi-Fi : touche un forfait puis « Monter » ou « Descendre » pour le déplacer.<br>Pour créer un forfait (durée, volume, débit), utilise Plus › Tableau de bord complet › Forfaits.</p>`;
     bindBack(v);
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const p = st.stock[+it.dataset.i];
       sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
         <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
+        <div class="row" style="display:flex;gap:8px;margin:12px 0 4px"><button class="btn soft" style="flex:1" data-m="-1" ${+it.dataset.i ? '' : 'disabled'}>▲ Monter</button><button class="btn soft" style="flex:1" data-m="1" ${+it.dataset.i < st.stock.length - 1 ? '' : 'disabled'}>▼ Descendre</button></div>
         <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>🗑 Supprimer le forfait</button></div>`, (el, close) => {
         $('[data-x]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer « ' + p.label + ' » ?', 'Il disparaît de la vente. Ses codes en stock sont retirés du routeur ; les codes vendus et les tickets papier restent valables jusqu’à leur fin.', 'Supprimer', true)) return;
           try { await api(`/pricing/${p.id}?${zq()}`, { method: 'DELETE' }); toast('Forfait supprimé ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
         $('[data-s]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { price: parseInt($('#pp', el).value, 10) } }); close(); toast('Prix enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
         $('[data-a]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { active: !p.active } }); close(); toast('Enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
+        el.querySelectorAll('[data-m]').forEach((b) => { b.onclick = async () => { try { await api(`/pricing/${p.id}/move?${zq()}`, { method: 'POST', body: { dir: +b.dataset.m } }); close(); toast('Ordre enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } }; });
       });
     };
   };

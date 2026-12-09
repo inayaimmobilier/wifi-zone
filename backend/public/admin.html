@@ -562,7 +562,7 @@ details.note summary{cursor:pointer;font-weight:650}
         <div class="scroll"><table id="stock" class="pltbl"></table></div>
         <p class="muted" id="plMsg" style="margin:10px 0 0;font-weight:600"></p>
         <p class="note">Clique <b>✎ Modifier</b> pour changer un forfait, puis <b>Enregistrer</b>. Le routeur applique en quelques secondes.
-          « En route » = codes pas encore confirmés par le MikroTik.</p>
+          « En route » = codes pas encore confirmés par le MikroTik.<br><b>▲ ▼</b> : change l'ordre des forfaits ; le portail, Mon Wi-Fi et la page d'achat les affichent dans cet ordre.</p>
       </div>
       <dialog id="plDlg" class="cedlg" aria-labelledby="plT">
         <form id="plForm" method="dialog">
@@ -2776,7 +2776,7 @@ function renderPlans() {
   const vol = (m) => m ? (m >= 1024 ? String(+(m / 1024).toFixed(1)).replace('.', ',') + ' Go' : m + ' Mo') : 'illimité';
   const mbit = (k) => String(+(k / 1000).toFixed(2)).replace('.', ',');
   $('stock').innerHTML = d.stock.length ? `<tr><th>Forfait</th><th class="n">Prix</th><th>Disponibles</th><th class="n">En route</th><th class="n">Vendus</th><th class="n">Papier</th><th>En vente</th><th></th></tr>` +
-    d.stock.map((s) => {
+    d.stock.map((s, i) => {
       const pct = Math.min(100, Math.round(s.free / d.stock_target * 100));
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
       const own = s.validity_s && s.validity_s !== upS(s.uptime);
@@ -2787,7 +2787,8 @@ function renderPlans() {
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
         <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
         <td><label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''} style="width:auto;margin:0"> ${s.active ? 'oui' : 'non'}</label></td>
-        <td class="n" style="white-space:nowrap"><button type="button" class="small" data-pedit="${s.id}">✎ Modifier</button>
+        <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-pmove="${s.id}" data-dir="-1" title="Monter (affiché plus haut sur le portail et Mon Wi-Fi)" ${i ? '' : 'disabled'}>▲</button><button type="button" class="small ghost" data-pmove="${s.id}" data-dir="1" title="Descendre" ${i < d.stock.length - 1 ? '' : 'disabled'}>▼</button>
+          <button type="button" class="small" data-pedit="${s.id}">✎ Modifier</button>
           <button type="button" class="small ghost" data-pdel="${s.id}" title="Supprimer ce forfait" style="color:var(--bad)">🗑</button></td></tr>`;
     }).join('') : '<tr><td class="empty">Aucun forfait : crée le premier ci-dessous.</td></tr>';
 }
@@ -2861,6 +2862,13 @@ $('addForm').onsubmit = async (e) => {
     loadPage();
   } catch (err) { oops(err); }
 };
+// Ordre des forfaits (▲ ▼) : même ordre sur le portail, Mon Wi-Fi et la page d'achat
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-pmove]'); if (!b || b.disabled) return;
+  document.querySelectorAll('[data-pmove]').forEach((x) => { x.disabled = true; });
+  try { await api('/pricing/' + b.dataset.pmove + '/move', { method: 'POST', body: JSON.stringify({ zone: ZID, dir: Number(b.dataset.dir) }) }); } catch (err) { oops(err); }
+  await loadPage();
+});
 // Supprimer un forfait (bouton 🗑 de la page Forfaits)
 document.addEventListener('click', async (e) => {
   const b = e.target.closest && e.target.closest('[data-pdel]'); if (!b) return;
