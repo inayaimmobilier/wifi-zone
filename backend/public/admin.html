@@ -798,9 +798,9 @@ details.note summary{cursor:pointer;font-weight:650}
           <label class="pr-pe">Combien de fois<select id="prRep"><option value="once">Une seule fois par téléphone</option><option value="daily">Une fois par jour et par téléphone</option></select></label>
           <label class="pr-pe">Nombre max de bénéficiaires (facultatif)<input id="prMax" type="number" min="1" step="1" placeholder="vide = sans limite"></label>
           <label>Début (facultatif)<input id="prFrom" type="datetime-local"></label>
-          <label>Fin (facultatif)<input id="prTo" type="datetime-local"></label>
+          <label class="pr-pe">Fin (facultatif)<input id="prTo" type="datetime-local"></label>
           <p class="note pr-sh" style="flex-basis:100%;margin:0">Le code s'affiche en grand sur le portail pendant la promo : le client le copie (ou touche « Me connecter ») et il est connecté.
-            Il marche pour tout le monde jusqu'à la fin du délai (24 h, 2 jours, 7 jours, 30 jours…), compté à partir du début. Tu peux l'écrire aussi sur une affiche.</p>
+            Il marche pour tout le monde jusqu'à la fin du délai (24 h, 2 jours, 7 jours, 30 jours…), compté à partir du début. Tu peux l'écrire aussi sur une affiche.<br>La promo se termine toute seule à la fin du code (début + durée) ; pour l'arrêter plus tôt, touche « Arrêter ».</p>
           <p class="note" id="prFixed" hidden style="flex-basis:100%">La durée, le délai, le débit et le volume ne se modifient plus après la création (les codes déjà donnés les portent) : pour les changer, crée une autre promo.</p>
           <div class="formact"><button id="prSave">Lancer la promo</button><button type="button" class="ghost" id="prCancel" hidden>Annuler</button></div>
         </form>

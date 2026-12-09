@@ -379,6 +379,12 @@ const migrated = (async () => {
        update payments set status = 'success', ticket_id = t.id, method = p_method, completed_at = now() where id = p_payment;
        return t.code;
      end $$`,
+    // Promo « code partagé » : elle dure exactement la validité du code (début + durée). Une ancienne « fin » plus tôt
+    // cachait le code du portail alors qu'il marchait encore (ex. promo 3 jours arrêtée au bout de 4 h).
+    `update promos o set ends_at = o.starts_at + make_interval(secs => p.validity_s) from pricings p
+      where p.id=o.pricing_id and o.shared and o.active and o.starts_at is not null and p.validity_s > 0
+        and o.ends_at is distinct from o.starts_at + make_interval(secs => p.validity_s)
+        and o.starts_at + make_interval(secs => p.validity_s) > now()`,
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
 })().catch((e) => console.error('migration', e.message));
@@ -4123,9 +4129,8 @@ app.post('/api/admin/promos', async (req, res) => {
       code = String(b.code || '').trim().toUpperCase();
       if (code && !/^[A-Z0-9]{4,8}$/.test(code)) throw new Error("Code : 4 à 8 lettres ou chiffres, sans espace");
       const start = f.starts_at || new Date(), end = new Date(start.getTime() + durSec(uptime) * 1000);
-      f.starts_at = start;
-      if (!f.ends_at || f.ends_at > end) f.ends_at = end;
-      if (f.ends_at <= start) throw new Error('La fin doit être après le début');
+      // la promo dure exactement la validité du code : pour l'arrêter plus tôt, « Arrêter la promo »
+      f.starts_at = start; f.ends_at = end;
       f.max_claims = null; f.repeat = 'once'; data = null;
     }
     const c = await db.connect();
@@ -4181,10 +4186,7 @@ app.patch('/api/admin/promos/:id', async (req, res) => {
         uptime = n + b.unit; pset.uptime = uptime; pset.validity_s = durSec(uptime);
       }
       const start = f.starts_at !== undefined ? (f.starts_at || new Date()) : (ex.starts_at || new Date()), end = new Date(start.getTime() + durSec(uptime) * 1000);
-      f.starts_at = start;
-      const want = f.ends_at !== undefined ? f.ends_at : ex.ends_at;
-      f.ends_at = !want || want > end ? end : want;
-      if (f.ends_at <= start) throw new Error('La fin doit être après le début');
+      f.starts_at = start; f.ends_at = end;   // la promo dure exactement la validité du code
       let code = b.code === undefined ? ex.code : String(b.code || '').trim().toUpperCase();
       if (!code) code = ex.code;
       if (!/^[A-Z0-9]{4,8}$/.test(code)) throw new Error('Code : 4 à 8 lettres ou chiffres, sans espace');

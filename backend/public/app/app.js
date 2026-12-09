@@ -1012,7 +1012,7 @@
       ${o ? '' : `<label class="f">Type de promo</label><select class="in" id="pk"><option value="shared">Code partagé affiché sur le portail</option><option value="perso">Un code par téléphone (🎁 J'en profite)</option></select>`}
       ${!sh0 ? '' : `<div id="psh"><label class="f">Personnes connectées en même temps</label><input class="in" id="pn" type="number" inputmode="numeric" value="${o?.shared_users || 100}">
       <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="8" value="${esc(o?.code || '')}" placeholder="vide = créé tout seul" style="text-transform:uppercase">
-      <p class="note">Le code s'affiche en grand sur le portail : le client le copie ou touche « Me connecter ». Valable pour tout le monde jusqu'à la fin du délai, compté dès le début de la promo.</p></div>`}
+      <p class="note">Le code s'affiche en grand sur le portail : le client le copie ou touche « Me connecter ». Valable pour tout le monde jusqu'à la fin du délai, compté dès le début de la promo. La promo se termine toute seule à la fin du code ; pour l'arrêter plus tôt : « Arrêter la promo ».</p></div>`}
       <label class="f">Nom affiché aux clients</label><input class="in" id="pt" maxlength="40" value="${esc(o?.title || '')}" placeholder="Ex : Fête de l'indépendance">
       <label class="f">Durée d'internet offerte</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" value="${m[1] || 24}" ${fixed} style="flex:1">
         <select class="in" id="pu" ${fixed} style="flex:1"><option value="h" ${m[2] !== 'd' ? 'selected' : ''}>heures</option><option value="d" ${m[2] === 'd' ? 'selected' : ''}>jours</option></select></div>
@@ -1027,9 +1027,9 @@
       <div class="stack"><button class="btn" id="pg">${o ? 'Enregistrer' : '🎁 Lancer la promo'}</button></div>`, (el, close) => {
       const pk = $('#pk', el);
       const pkSync = () => { if (!pk) return; const sh = pk.value === 'shared'; $('#psh', el).hidden = !sh;
-        ['#pv', '#pm', '#pp', '#px'].forEach((q) => { const x = $(q, el); x.hidden = sh; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = sh; }); };
+        ['#pv', '#pm', '#pp', '#px', '#p2'].forEach((q) => { const x = $(q, el); x.hidden = sh; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = sh; }); };
       if (pk) { pk.onchange = pkSync; pkSync(); }
-      else if (o?.shared) ['#pv', '#pm', '#pp', '#px'].forEach((q) => { const x = $(q, el); x.hidden = true; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = true; });
+      else if (o?.shared) ['#pv', '#pm', '#pp', '#px', '#p2'].forEach((q) => { const x = $(q, el); x.hidden = true; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = true; });
       $('#pg', el).onclick = async () => {
         const body = { zone: S.zone, zoneId: S.zone, title: $('#pt', el).value, repeat: $('#pp', el).value, max_claims: $('#px', el).value,
           starts_at: $('#p1', el).value ? new Date($('#p1', el).value).toISOString() : null, ends_at: $('#p2', el).value ? new Date($('#p2', el).value).toISOString() : null };
