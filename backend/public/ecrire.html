@@ -70,7 +70,7 @@
 <body>
 <header class="top">
   <a class="back" id="back" href="javascript:history.back()" aria-label="Retour" hidden>‹</a>
-  <div class="av" id="av">💬</div>
+  <div class="av" id="av"></div>
   <div class="who"><b id="zn">Service client</b><small id="st">Gratuit, même sans forfait</small></div>
   <a class="call" id="call" href="#" hidden aria-label="Appeler"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg></a>
 </header>
@@ -94,7 +94,7 @@ if (!zone) { el('list').innerHTML = '<div class="sys">Lien incomplet : ouvre cet
 fetch('/api/zones/' + encodeURIComponent(zone)).then((r) => r.json()).then((d) => {
   if (!d.zone) return;
   zoneName = d.zone.name || zoneName;
-  el('zn').textContent = zoneName; el('av').textContent = zoneName.trim().charAt(0).toUpperCase() || '💬';
+  el('zn').textContent = zoneName; el('av').textContent = zoneName.trim().charAt(0).toUpperCase() || '';
   const ph = String(d.zone.support_phone || '').replace(/\s/g, '');
   if (ph) { el('call').href = 'tel:' + (ph.length <= 10 ? '+' + (d.zone.dial_code || '225') + ph : '+' + ph); el('call').hidden = false; }
   status();
@@ -136,7 +136,7 @@ function render(newIn) {
   const stick = nearBottom(), L = el('list');
   L.innerHTML = '';
   const sys = document.createElement('div'); sys.className = 'sys';
-  sys.textContent = '🔒 Messagerie gratuite et sans limite, même sans forfait. Le gérant te répond ici.'; L.appendChild(sys);
+  sys.textContent = 'Messagerie gratuite et sans limite, même sans forfait. Le gérant te répond ici.'; L.appendChild(sys);
   const all = msgs.concat(pending);
   let lastDay = '', prev = null;
   all.forEach((m) => {
@@ -196,7 +196,7 @@ document.addEventListener('click', (e) => {
 // ---------- 1er message : nom et numéro (une seule fois, gardés sur le téléphone)
 function introCard() {
   const c = document.createElement('div'); c.className = 'intro';
-  c.innerHTML = '<p>👋 Bonjour ! Indique ton nom (et ton numéro si tu veux être rappelé), puis écris ton message en bas.</p>' +
+  c.innerHTML = '<p>Bonjour ! Indique ton nom (et ton numéro si tu veux être rappelé), puis écris ton message en bas.</p>' +
     '<div class="row"><input id="fName" maxlength="40" autocomplete="name" placeholder="Ton nom"><input id="fTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="Numéro (facultatif)"></div>';
   setTimeout(() => {
     const n = el('fName'), t = el('fTel'); if (!n) return;

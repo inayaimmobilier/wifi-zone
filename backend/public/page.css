@@ -1,0 +1,42 @@
+/* Pages client (acheter, retrouver, ticket, promo, WhatsApp) — identité « le ticket », comme Mon Wi-Fi et le portail.
+   Garde les noms de variables de l'ancienne feuille (--c1, --c2, --txt…) : les styles écrits dans les pages continuent de marcher.
+   Le tableau de bord (admin.html) garde style.css. */
+:root{
+  --c1:var(--pds-brand,#0E5A49);--c1-ink:#0E5A49;--c2:var(--pds-accent,#EE9A1F);--c2-ink:#2A1A00;
+  --txt:#16150F;--bg:#F3EFE6;--card:#FFFDF8;--muted:#615D52;--line:#E2DCCD;--bad:#B3261E;--bad-bg:#FBE9E7;
+  --f-disp:var(--pds-font-display,"Arial Narrow",sans-serif);--f-mono:var(--pds-font-mono,ui-monospace,monospace)
+}
+@media (prefers-color-scheme:dark){:root{--txt:#EDE9DF;--bg:#11100D;--card:#1A1915;--muted:#A29D8F;--line:#2E2C25;--c1-ink:#6CCBAA;--bad:#F2B8B5;--bad-bg:#3B1716}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:15px/1.45 var(--pds-font-body,Roboto,system-ui,sans-serif);background:var(--bg);color:var(--txt);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font-family:inherit}
+a{color:var(--c1-ink)}
+.wrap{max-width:440px;margin:0 auto;padding:20px 16px 40px}
+h1{color:var(--txt);font:700 30px/1.05 var(--f-disp);text-transform:uppercase;letter-spacing:.01em;text-align:left;margin:8px 0 6px}
+.sub{text-align:left;color:var(--muted);margin:0 0 18px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.offer{display:flex;justify-content:space-between;align-items:center;width:100%;border:1px solid var(--line);
+  background:var(--card);color:var(--txt);border-radius:10px;padding:16px;margin-bottom:10px;font-size:17px;cursor:pointer;text-align:left}
+.offer b{font:700 24px var(--f-disp);color:var(--c1-ink)}
+.offer.sel{border-color:var(--txt);box-shadow:0 0 0 1px var(--txt) inset}
+.offer:disabled{opacity:.45}
+label{font:700 14px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:block;margin:4px 0 8px}
+input,textarea{width:100%;font-size:19px;padding:13px 14px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--txt)}
+input:focus,textarea:focus{outline:none;border-color:var(--txt)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--c1)}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;text-align:center;background:var(--c1);color:#fff;border:0;
+  font:700 19px/1.15 var(--f-disp);letter-spacing:.04em;padding:0 16px;border-radius:10px;margin-top:12px;text-decoration:none;cursor:pointer}
+.btn:active{transform:translateY(1px)}
+.btn.alt{background:var(--c2);color:var(--c2-ink)}
+.btn:disabled{opacity:.55;cursor:default}
+.err{background:var(--bad-bg);color:var(--bad);border-left:4px solid var(--bad);padding:10px 12px;border-radius:6px;margin-top:10px;font-size:14px;font-weight:600}
+.err:empty{display:none}
+/* le code : comme imprimé sur un ticket, talon pointillé */
+.code{font:700 40px/1.1 var(--f-mono);letter-spacing:.2em;text-indent:.2em;text-align:center;color:var(--txt);margin:10px 0;padding:14px 8px;
+  border:1.5px dashed var(--muted);border-radius:8px;background:var(--bg);user-select:all;-webkit-user-select:all}
+.center{text-align:center}.muted{color:var(--muted);font-size:14px}
+.spin{width:40px;height:40px;border:4px solid var(--line);border-top-color:var(--c1);border-radius:50%;margin:16px auto;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.ok-mark{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--c1);color:#fff;margin:4px auto 8px}
+.ok-mark svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}

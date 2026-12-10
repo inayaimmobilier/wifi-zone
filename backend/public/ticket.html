@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Votre ticket Wi-Fi</title><link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="style.css"></head>
+<link rel="stylesheet" href="page.css"></head>
 <body><div class="wrap"><div class="card center" id="box">
   <div class="spin"></div>
   <p>Confirmation du paiement en cours…<br>
@@ -15,6 +15,7 @@ let login = q.get('login');
 const box = document.getElementById('box');
 let tries = 0;
 const show = (html) => { box.innerHTML = html; };
+const OK = '<span class="ok-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span>';
 
 async function poll() {
   tries++;
@@ -23,7 +24,7 @@ async function poll() {
     if (d.account && d.status === 'success') {   // recharge de compte client
       const h = Math.floor(d.account.remaining_s / 3600), m = Math.floor(d.account.remaining_s % 3600 / 60);
       const left = h >= 24 ? Math.floor(h / 24) + ' j ' + (h % 24) + ' h' : h + ' h ' + String(m).padStart(2, '0');
-      return show('<p>✅ ' + d.label.replace(/[<>&]/g, '') + ' — paiement reçu</p>' +
+      return show(OK + '<p>' + d.label.replace(/[<>&]/g, '') + ' — paiement reçu</p>' +
         '<p>Compte <b>' + d.account.login.replace(/[<>&]/g, '') + '</b> rechargé.<br><span class="muted">Crédit disponible : ' + left + '</span></p>' +
         '<p class="muted">Le routeur prend la recharge en compte à la prochaine synchro. Retourne sur la page Wi-Fi, onglet « Compte », et connecte-toi avec ton identifiant et ton mot de passe.</p>');
     }
@@ -33,17 +34,17 @@ async function poll() {
       // Connexion en 1 clic : le hotspot MikroTik accepte /login?username=..&password=.. (HTTP PAP)
       const auto = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '')
         ? login + '?username=' + code + '&password=' + code : null;
-      show('<p>✅ Paiement reçu — ' + d.label.replace(/[<>&]/g, '') + '</p>' +
+      show(OK + '<p>Paiement reçu — ' + d.label.replace(/[<>&]/g, '') + '</p>' +
         '<p class="muted">Votre code Wi-Fi :</p><div class="code">' + code + '</div>' +
         '<p class="muted">Notez-le ou faites une capture d\'écran.</p>' +
-        '<p class="muted" style="font-size:14px">💡 Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
+        '<p class="muted" style="font-size:14px">Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
         (auto ? '<a class="btn" href="' + auto + '">Me connecter maintenant</a>'
               : '<p>Retournez sur la page Wi-Fi et entrez ce code.</p>') + '<div id="mwBack"></div>');
       inApp(code);
       return;
     }
     if (d.status === 'failed' || d.status === 'cancelled')
-      return show('<p>❌ Le paiement n\'a pas abouti. Aucun montant n\'a été prélevé.</p>' +
+      return show('<p>Le paiement n\'a pas abouti. Aucun montant n\'a été prélevé.</p>' +
                   '<a class="btn" href="javascript:history.go(-2)">Réessayer</a>');
     if (d.status === 'paid_no_stock')
       return show('<p>Paiement reçu, mais plus aucun ticket disponible pour ce forfait. ' +
@@ -76,7 +77,7 @@ async function inApp(code) {
     }
   } catch (e) {}
   const b = document.getElementById('mwBack');
-  if (b) b.innerHTML = '<a class="btn alt" href="/client/" style="margin-top:10px">📲 Retour à Mon Wi-Fi</a>';
+  if (b) b.innerHTML = '<a class="btn alt" href="/client/" style="margin-top:10px">Retour à Mon Wi-Fi</a>';
 }
 pid ? poll() : show('<p>Aucun paiement en cours.</p>');
 </script><script src="/appback.js"></script>

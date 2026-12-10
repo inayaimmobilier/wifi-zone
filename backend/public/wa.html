@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Payer via WhatsApp</title><link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="style.css"></head>
+<link rel="stylesheet" href="page.css"></head>
 <body><div class="wrap">
-  <h1>💬 Payer via WhatsApp</h1>
+  <h1>Payer via WhatsApp</h1>
   <p class="sub" id="lead">Envoie ce message au gérant : il te répond pour le paiement et t'envoie ton code.</p>
   <div class="card">
     <textarea id="msg" readonly style="width:100%;min-height:110px;font:inherit;border-radius:10px;padding:10px"></textarea>
-    <a id="go" class="btn" href="#" style="display:block;text-align:center;text-decoration:none;background:#25D366;color:#fff;margin-top:10px">💬 Ouvrir WhatsApp</a>
-    <button id="copy" class="btn alt" type="button" style="margin-top:8px">📋 Copier le message</button>
+    <a id="go" class="btn" href="#" style="display:block;text-align:center;text-decoration:none;background:#1FA855;color:#04230F;margin-top:10px">Ouvrir WhatsApp</a>
+    <button id="copy" class="btn alt" type="button" style="margin-top:8px">Copier le message</button>
     <p class="muted" id="help" hidden style="margin:10px 0 0;font-size:14px">WhatsApp ne s'ouvre pas ? Ouvre-le toi-même, écris au <b id="num"></b> et colle le message.</p>
   </div>
 </div>
@@ -18,7 +18,7 @@ const n = String(q.get('n') || '').replace(/\D/g, ''), t = String(q.get('t') || 
 const el = (id) => document.getElementById(id);
 el('msg').value = t;
 el('num').textContent = '+' + n;
-if (trial > 0) el('lead').textContent = '🎁 Accès gratuit de ' + trial + ' min activé. Envoie ce message au gérant : il te répond pour le paiement et t\'envoie ton code.';
+if (trial > 0) el('lead').textContent = 'Accès gratuit de ' + trial + ' min activé. Envoie ce message au gérant : il te répond pour le paiement et t\'envoie ton code.';
 const web = 'https://wa.me/' + n + '?text=' + encodeURIComponent(t), ua = navigator.userAgent || '';
 const app = /android/i.test(ua)
   ? 'intent://send/?phone=' + n + '&text=' + encodeURIComponent(t) + '#Intent;scheme=whatsapp;S.browser_fallback_url=' + encodeURIComponent(web) + ';end'
@@ -27,7 +27,7 @@ el('go').href = app;
 el('go').onclick = () => setTimeout(() => { if (!document.hidden) el('help').hidden = false; }, 1800);
 el('copy').onclick = () => {
   el('msg').select();
-  const done = () => { el('copy').textContent = '✅ Message copié'; };
+  const done = () => { el('copy').textContent = 'Message copié'; };
   if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => { document.execCommand('copy'); done(); });
   else { document.execCommand('copy'); done(); }
 };

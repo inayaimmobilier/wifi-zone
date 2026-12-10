@@ -1,7 +1,7 @@
 /* Mon Wi-Fi — application client.
    Parti pris : l'application est le TICKET du client. Papier chaud, encre noire, couleur de la zone en aplat,
    chiffres en caractères étroits (comme un reçu), codes en chiffres à chasse fixe, perforations et talons.
-   Polices du téléphone uniquement (aucun téléchargement : l'application marche sans forfait). */
+   Police des chiffres : Barlow Condensed servie par notre serveur (accessible sans forfait), sinon celle du téléphone. */
 :root{
   --brand:#0E5A49; --brand2:#0B4A3C; --accent:#F2A93B; --accent-ink:#2A1A00;
   --bg:#F3EFE6; --card:#FFFDF8; --ink:#16150F; --muted:#6B675C; --line:#E2DCCD;
@@ -148,6 +148,15 @@ input:focus{border-color:var(--ink)}
 .ad .by{font:700 var(--pds-text-min) var(--f-disp);color:var(--muted);text-transform:uppercase;letter-spacing:.1em}
 .ad .cta{margin-top:10px;min-height:var(--pds-tap);display:inline-flex;align-items:center;gap:6px;color:var(--brand-ink);border:1.5px solid currentColor;border-radius:8px;padding:8px 12px;font:700 14px var(--f-disp);letter-spacing:.04em;text-decoration:none}
 .empty{color:var(--muted);text-align:center;padding:26px 10px}
+/* hors connexion : bandeau fixe sous l'en-tête, avec « Réessayer » */
+.neterr{display:flex;align-items:center;gap:10px;margin:0 14px 10px;padding:8px 8px 8px 12px;border-radius:8px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--bad);font-size:14px;font-weight:600}
+.neterr svg{width:20px;height:20px;flex:none;color:var(--bad)}
+.neterr span{flex:1;min-width:0}
+.neterr button{min-height:var(--pds-tap,44px);padding:0 12px;border-radius:6px;background:var(--ink);color:var(--bg);font:700 15px var(--f-disp);letter-spacing:.04em;flex:none}
+/* premier chargement : le ticket se dessine en attendant les chiffres */
+#app.boot #hBig,#app.boot #hSub{color:transparent;border-radius:6px;background:currentColor;opacity:.18;max-width:62%;animation:bootp 1.2s ease-in-out infinite}
+#app.boot #hBig{background:var(--on-brand)}#app.boot #hSub{background:var(--on-brand);max-width:40%;min-height:1.2em;margin-top:6px}
+@keyframes bootp{50%{opacity:.08}}
 
 /* forfait à acheter : un ticket — tampon (type d'appareil), détails, talon perforé avec le prix */
 .offer{display:flex;align-items:stretch;gap:0;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:10px;overflow:hidden;position:relative}

@@ -103,11 +103,12 @@
 </main>
 
 <!-- ============ APPLICATION ============ -->
-<div id="app" hidden>
+<div id="app" class="boot" hidden>
   <header class="top">
     <div class="who"><div class="av" id="tAv">?</div><div><b id="tName">Bonjour</b><small id="tZone"></small></div></div>
     <button type="button" class="ibtn" id="tRefresh" aria-label="Actualiser"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>
   </header>
+  <div class="neterr" id="netErr" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18"/></svg><span id="netTx"></span><button type="button" id="netRe">Réessayer</button></div>
 
   <!-- Accueil -->
   <section class="tab" id="t-home">

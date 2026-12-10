@@ -40,7 +40,9 @@ function toast(t) { const e = $('toast'); e.textContent = t; e.hidden = false; c
 
 // ---------- serveur
 async function api(path, opt = {}) {
-  const r = await fetch('/api' + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(LS.get('mwId') ? { 'X-Client': LS.get('mwId') } : {}), ...(opt.headers || {}) } });
+  let r;
+  try { r = await fetch('/api' + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(LS.get('mwId') ? { 'X-Client': LS.get('mwId') } : {}), ...(opt.headers || {}) } }); }
+  catch (x) { const e = new Error('Pas de connexion au serveur. Vérifie ton Wi-Fi puis réessaie.'); e.net = true; throw e; }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path.startsWith('/client/id/') && !/\/(start|login|register)$/.test(path)) { idReset(d.error); throw new Error(d.error || 'Session expirée'); }
   if (r.status === 401 && TOKEN && !path.startsWith('/client/login') && !path.startsWith('/client/id/')) { logout(true); throw new Error(d.error || 'Session expirée'); }
@@ -402,10 +404,17 @@ async function refresh(full) {
     ME = m.me; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
     if (ME.kind === 'code') rememberCode(ME.code);
     theme(ZONE); render(); if (codesOpen) loadCodes();
-  } catch (e) { if (TOKEN) toast(e.message); }
+    $('netErr').hidden = true;
+  } catch (e) {
+    // hors connexion : bandeau qui reste (avec « Réessayer ») ; les dernières infos connues restent affichées
+    if (e.net) { $('netTx').textContent = ME ? 'Hors connexion : dernières infos connues.' : e.message; $('netErr').hidden = false; }
+    else if (TOKEN) toast(e.message);
+  }
+  $('app').classList.remove('boot');
   $('tRefresh').classList.remove('spin');
 }
 $('tRefresh').onclick = () => refresh(true);
+$('netRe').onclick = () => refresh(true);
 function go(tab) {
   if (tab === 'data') { tab = 'home'; setTimeout(() => $('hData').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
   if (tab === 'help') tab = 'me';

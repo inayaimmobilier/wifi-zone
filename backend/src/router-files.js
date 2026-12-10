@@ -60,11 +60,24 @@ function inkOn(hex) {
   const n = parseInt(hex.slice(1), 16), l = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
   return l > 150 ? '#2A1A00' : '#FFFFFF';
 }
+// Contraste (WCAG) : luminance relative, rapport entre deux couleurs
+const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const lum = (hex) => { const c = rgbOf(hex).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const mix = (hex, to, k) => { const a = rgbOf(hex), b = rgbOf(to); return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * k).toString(16).padStart(2, '0')).join(''); };
+// La couleur de la zone utilisée comme texte : assombrie (fond clair) ou éclaircie (fond sombre) jusqu'à être lisible
+function readable(hex, bg, toward) { for (let k = 0; k <= 1; k += 0.05) { const c = mix(hex, toward, k); if (ratio(c, bg) >= 4.5) return c; } return toward; }
 function colors(zone) {
   const p = zone.portal || {};
   const color = HEX.test(p.color || '') ? p.color : DEFAULT.color, accent = HEX.test(p.accent || '') ? p.accent : DEFAULT.accent;
-  return { color, color2: lighten(color, 0.22), accent, ink: inkOn(accent) };
+  // texte posé sur la couleur de la zone : blanc ou encre, celui qui se lit le mieux
+  const onBrand = ratio('#FFFFFF', color) >= Math.min(4.5, ratio('#16150F', color)) ? '#FFFFFF' : '#16150F';
+  return { color, color2: lighten(color, 0.22), accent, ink: inkOn(accent), onBrand,
+    inkL: readable(color, '#FFFDF8', '#000000'), inkD: readable(color, '#1A1915', '#FFFFFF') };
 }
+// Police des titres servie par notre serveur (autorisé avant connexion) ; sinon la police du téléphone prend le relais
+const fontCss = (site) => !site ? '' : [[500, '100 549'], [700, '550 900']].map(([w, r]) =>
+  `@font-face{font-family:"Barlow Condensed";font-style:normal;font-weight:${r};font-display:swap;src:url(${site}/fonts/barlow-condensed-latin-${w}-normal.woff2) format("woff2")}`).join('');
 
 // Publicités en cours de la zone, telles qu'envoyées au portail
 // vid : adresse de la vidéo sur le serveur (lue avant connexion grâce au walled garden), l'image sert d'aperçu
@@ -88,7 +101,7 @@ function portalPage(site, zone) {
   return read('login.html')
     .replace('/*__CONFIG__*/null', json)
     .replace(/<meta name="theme-color" content="#[0-9A-Fa-f]{6}">/, `<meta name="theme-color" content="${c.color}">`)
-    .replace('</head>', `<style>:root{--brand:${c.color};--brand2:${c.color2};--accent:${c.accent};--accent-ink:${c.ink}}</style>\n</head>`);
+    .replace('</head>', `<style>${fontCss(site)}:root{--brand:${c.color};--brand2:${c.color2};--accent:${c.accent};--accent-ink:${c.ink};--on-brand:${c.onBrand};--brand-ink-l:${c.inkL};--brand-ink-d:${c.inkD}}</style>\n</head>`);
 }
 
 // Les 3 pages du hotspot d'une zone, aux couleurs de la zone (envoyées au routeur par la synchro)

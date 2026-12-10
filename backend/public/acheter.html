@@ -1,49 +1,48 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Acheter un ticket Wi-Fi</title><link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="page.css">
 <style>
   .wrap{padding-top:14px}
   h1{font-size:21px;margin:2px 0 2px}
   .sub{margin:0 0 12px;font-size:13px}
   /* forfait choisi : mis en avant */
-  .pick{border-radius:18px;padding:16px 18px;margin-bottom:12px;color:#fff;background:linear-gradient(135deg,#18876C,var(--c1) 60%,#0B4D3E);
-    box-shadow:0 8px 22px rgba(18,107,87,.28);position:relative;overflow:hidden}
-  .pick::after{content:"";position:absolute;right:-40px;top:-50px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.08)}
-  .pick .lbl{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.8}
+  .pick{border-radius:12px;padding:16px 18px 20px;margin-bottom:12px;color:#fff;background:var(--c1);position:relative;overflow:hidden}
+  .pick::after{content:"";position:absolute;left:0;right:0;bottom:0;height:7px;background:radial-gradient(circle at 8px 8px,var(--bg) 5.5px,transparent 6px) 0 0/16px 8px repeat-x}
+  .pick .lbl{font:700 13px var(--f-disp);letter-spacing:.1em;text-transform:uppercase;opacity:.85}
   .pick .row{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:4px}
-  .pick .nm{font-size:22px;font-weight:800;line-height:1.2}
-  .pick .pr{font-size:26px;font-weight:900;color:#FFD38A;white-space:nowrap}
+  .pick .nm{font:700 26px/1.1 var(--f-disp)}
+  .pick .pr{font:700 34px/1 var(--f-disp);color:#FFD38A;white-space:nowrap;font-variant-numeric:tabular-nums}
   .pick .det{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-  .pick .det span{background:rgba(255,255,255,.15);border-radius:99px;padding:3px 10px;font-size:12.5px;font-weight:600}
-  .pick.none{background:var(--card);color:var(--muted);box-shadow:0 2px 10px rgba(0,0,0,.06);text-align:center;font-weight:700;font-size:15px}
+  .pick .det span{border:1px solid rgba(255,255,255,.4);border-radius:4px;padding:2px 8px;font-size:12.5px;font-weight:600}
+  .pick.none{background:var(--card);color:var(--muted);border:1.5px dashed var(--line);text-align:center;font-weight:700;font-size:15px;padding-bottom:16px}
   .pick.none::after{display:none}
   /* autres forfaits : petites tuiles */
-  .oh{font-size:12.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:0 2px 6px}
+  .oh{font:700 13px var(--f-disp);color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin:0 2px 6px}
   /* liste compacte : une ligne par forfait ; au-delà de 4 lignes, la liste défile dans son cadre (la page ne s'allonge pas) */
-  .olist{background:var(--card);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.06);margin-bottom:12px;overflow:hidden}
+  .olist{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:12px;overflow:hidden}
   #offers{max-height:212px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
   .offer{display:grid;grid-template-columns:22px 1fr auto 20px;align-items:center;gap:10px;width:100%;margin:0;padding:9px 14px;border:0;border-radius:0;
-    border-bottom:1px solid rgba(127,140,133,.18);box-shadow:none;background:none;font-size:14px;min-height:52px}
+    border-bottom:1px solid var(--line);box-shadow:none;background:none;font-size:14px;min-height:52px}
   .offer:last-child{border-bottom:0}
-  .offer .ic{font-size:17px;text-align:center}
+  .offer .ic{display:grid;place-items:center;color:var(--muted)}
   .offer .t{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-  .offer .t small{display:block;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .offer b{font-size:15px;white-space:nowrap}
+  .offer .t small{display:block;font-size:12px;font-weight:500;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .offer b{font:700 19px var(--f-disp);white-space:nowrap}
   .offer .ck{width:20px;height:20px;border-radius:50%;border:2px solid rgba(127,140,133,.45)}
   .offer.sel{background:rgba(18,107,87,.10)}
   .offer.sel .ck{border-color:var(--c1);background:var(--c1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E") center/12px no-repeat}
-  .omore{font-size:11.5px;color:var(--muted);text-align:center;padding:5px;border-top:1px solid rgba(127,140,133,.18)}
+  .omore{font-size:12px;color:var(--muted);text-align:center;padding:5px;border-top:1px solid rgba(127,140,133,.18)}
   .acc{display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px;margin:0}
   #accBox{padding:12px 14px}
   .card input{font-size:18px;padding:12px}
   .btn{padding:14px;font-size:17px}
   .ops{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 12px}
-  .op{display:flex;align-items:center;gap:8px;margin:0;padding:10px;border-radius:12px;border:2px solid rgba(127,140,133,.3);background:none;color:inherit;font-weight:700;font-size:14px;box-shadow:none;min-height:48px}
+  .op{display:flex;align-items:center;gap:8px;margin:0;padding:10px;border-radius:8px;border:1.5px solid var(--line);background:none;color:inherit;font-weight:700;font-size:14px;box-shadow:none;min-height:48px}
   .op.on{border-color:var(--c1);background:rgba(18,107,87,.10)}
-  .opl{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:#fff;font-size:11px;font-weight:900;flex:none}
+  .opl{width:30px;height:30px;border-radius:6px;display:grid;place-items:center;color:#fff;font:700 12px var(--f-disp);flex:none}
   .steps{margin:8px 0 12px;padding-left:20px;line-height:1.5;font-size:14.5px}.steps li{margin:4px 0}
-  #man .big{font-size:20px;font-weight:800;text-align:center;margin:4px 0}
+  #man .big{font:700 24px/1.15 var(--f-disp);text-align:center;margin:4px 0}
 </style></head>
 <body><div class="wrap">
   <a id="mwBack" href="/client/" hidden style="display:inline-block;margin:0 0 6px;font-weight:700;text-decoration:none">← Mon Wi-Fi</a>
@@ -51,7 +50,7 @@
   <p class="sub">Paiement Mobile Money · ton code s'affiche tout de suite</p>
   <div class="pick none" id="pick">Choisis ton forfait ci-dessous</div>
   <div id="plans"><div class="oh" id="oh">Tous les forfaits</div>
-  <div class="olist"><div id="offers"></div><div class="omore" id="omore" hidden>↕ Fais défiler pour voir tous les forfaits</div></div></div>
+  <div class="olist"><div id="offers"></div><div class="omore" id="omore" hidden>Fais défiler pour voir tous les forfaits</div></div></div>
   <div class="card" id="accBox">
     <label class="acc"><input type="checkbox" id="isAcc" style="width:auto;margin:0"> Recharger mon compte client</label>
     <div id="accField" hidden style="margin-top:8px">
@@ -66,9 +65,9 @@
     <input id="phone" type="tel" inputmode="numeric" placeholder="07 00 00 00 00" autocomplete="tel">
     <button id="pay" class="btn alt" disabled>Choisissez un forfait</button>
     <div id="err"></div>
-    <button id="waPay" class="btn" type="button" hidden style="margin-top:10px;background:#25D366;color:#fff">💬 Payer via WhatsApp</button>
+    <button id="waPay" class="btn" type="button" hidden style="margin-top:10px;background:#1FA855;color:#04230F">Payer via WhatsApp</button>
     <p id="waNote" class="muted" hidden style="margin:6px 0 0;font-size:13.5px;text-align:center">WhatsApp s'ouvre avec ton forfait : le gérant te répond pour le paiement et t'envoie ton code.</p>
-    <a id="supLnk" href="#" class="btn" style="margin-top:10px;background:none;color:var(--c1);border:2px solid var(--c1);text-decoration:none">💬 Écrire au gérant (gratuit, sans forfait)</a>
+    <a id="supLnk" href="#" class="btn" style="margin-top:10px;background:none;color:var(--c1);border:2px solid var(--c1);text-decoration:none">Écrire au gérant (gratuit, sans forfait)</a>
   </div>
   <div class="card" id="man" hidden></div>
   <div id="plansBelow"></div>
@@ -121,7 +120,10 @@ fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => 
   renderOffers();
 }).catch(() => err('Connexion impossible. Réessayez.'));
 
-const ICON = { smartphone:'📱', ordinateur:'💻', tv:'📺', famille:'👨‍👩‍👧' };
+const SV = (d) => '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + d + '</svg>';
+const ICON = { smartphone: SV('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>'), ordinateur: SV('<rect x="4" y="5" width="16" height="11" rx="1"/><path d="M2 19h20"/>'),
+  tv: SV('<rect x="3" y="5" width="18" height="12" rx="1"/><path d="M8 21h8"/>'), famille: SV('<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20a6 6 0 0 1 12 0M14 20a4 4 0 0 1 7 0"/>'),
+  wifi: SV('<path d="M4 9a12 12 0 0 1 16 0M7 13a7 7 0 0 1 10 0"/><circle cx="12" cy="17" r="1.3"/>') };
 const vol = (mb) => mb >= 1024 ? (+(mb / 1024).toFixed(1)).toLocaleString('fr-FR') + ' Go' : mb + ' Mo';
 const speed = (o) => (o.rate_down_k / 1000).toLocaleString('fr-FR') + ' Mb/s';
 const devs = (o) => (o.shared_users || 1) + ' appareil' + ((o.shared_users || 1) > 1 ? 's' : '');
@@ -133,7 +135,7 @@ function showPick(o, ok) {
   p.className = 'pick'; p.innerHTML = '';
   const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = accMode() ? 'Recharge choisie' : 'Ton forfait';
   const row = document.createElement('div'); row.className = 'row';
-  const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = (ICON[o.category] ? ICON[o.category] + ' ' : '') + o.label;
+  const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = o.label;
   const pr = document.createElement('div'); pr.className = 'pr'; pr.textContent = fcfa(o.price);
   row.append(nm, pr);
   const det = document.createElement('div'); det.className = 'det';
@@ -156,7 +158,7 @@ function renderOffers() {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'offer'; b.disabled = !ok && el('waPay').hidden;   // épuisé : encore possible via WhatsApp
     if (!ok) b.style.opacity = '.6';
-    const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = ICON[o.category] || '📶';
+    const ic = document.createElement('span'); ic.className = 'ic'; ic.innerHTML = ICON[o.category] || ICON.wifi;
     const name = document.createElement('span'); name.className = 't'; name.textContent = o.label;
     const det = document.createElement('small');
     det.textContent = ok ? [o.data_mb && !accMode() ? vol(o.data_mb) : 'illimité', o.rate_down_k ? speed(o) : '', devs(o)].filter(Boolean).join(' · ') : 'épuisé en ligne · WhatsApp';
@@ -224,7 +226,7 @@ function autoCaptive(d) {
     '<ol class="steps">' + LINK_HELP + fcfa(d.amount) + '</b>.</li><li>Reviens ici : ton code s\'affiche tout seul.</li></ol>' +
     '<button class="btn" type="button" id="mLink" style="background:' + COLS.wave + '">Copier le lien</button>' +
     '<p class="center" style="margin:8px 0 0"><a href="' + esc(d.url) + '" style="font-size:13px;color:var(--muted)">Essayer d\'ouvrir Wave ici</a></p>' +
-    '<p class="center muted" id="mSt" style="margin:10px 0 0">⏳ En attente du paiement Wave…</p>';
+    '<p class="center muted" id="mSt" style="margin:10px 0 0">En attente du paiement Wave…</p>';
   copyBtn('mLink', d.url, 'Lien copié ✓ : colle-le dans Chrome');
   manPoll({ ref: d.ref, auto: true });
 }
@@ -240,8 +242,8 @@ function manStep(m, note) {
     (m.url && CAPTIVE ? '<button class="btn" type="button" id="mLink" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le lien</button>'
       : m.url ? '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (COLS[m.op] || COLS.wave) + '">Ouvrir ' + n + '</a>'
       : '<button class="btn" type="button" id="mCopy" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le numéro</button>') +
-    (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">📷 Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
-    '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || '⏳ En attente de la vérification du gérant…') + '</p>' +
+    (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
+    '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || 'En attente de la vérification du gérant…') + '</p>' +
     '<button class="btn" type="button" id="mDrop" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Annuler ce paiement</button>';
   copyBtn('mCopy', num, 'Numéro copié ✓');
   if (m.url) copyBtn('mLink', m.url, 'Lien copié ✓ : colle-le dans Chrome');
@@ -255,7 +257,7 @@ function manStep(m, note) {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Envoi impossible');
       m.sent = true; manSave(m); manStep(m);
-    } catch (x) { el('mSt').textContent = '⚠️ ' + x.message; }
+    } catch (x) { el('mSt').textContent = '' + x.message; }
   };
   el('mDrop').onclick = async () => {
     if (!confirm('Annuler ce paiement ? Ne le fais que si tu n\'as pas payé.')) return;
@@ -265,7 +267,7 @@ function manStep(m, note) {
       if (!r.ok) throw new Error(d.error || 'Annulation impossible');
       if (d.paid) return manPoll(m);
       manSave(null); clearTimeout(manT); el('man').hidden = true; el('payCard').hidden = false;
-    } catch (x) { el('mSt').textContent = '⚠️ ' + x.message; }
+    } catch (x) { el('mSt').textContent = '' + x.message; }
   };
   manPoll(m);
 }
@@ -275,7 +277,7 @@ async function manPoll(m) {
   try {
     const d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json());
     if (d.status === 'success' || d.status === 'paid_no_stock') { manSave(null); location.href = 'ticket.html?r=' + encodeURIComponent(m.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : ''); return; }
-    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = m.auto ? '❌ Paiement Wave annulé ou expiré : recommence.' : '❌ Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
+    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = m.auto ? 'Paiement Wave annulé ou expiré : recommence.' : 'Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
   } catch (e) {}
   manT = setTimeout(() => manPoll(m), 5000);
 }
@@ -302,7 +304,7 @@ function resumePending(pd) {
   el('pay').disabled = false; if (chosen) el('pay').textContent = 'Payer ' + fcfa(chosen.price);
   if (pd.manual) {
     const m = { ref: pd.ref, url: pd.url || null, num: pd.num || null, amount: pd.amount, op: pd.op || 'wave', label: pd.label, sent: pd.proof };
-    manSave(m); manStep(m, '⏳ Tu as déjà cet achat en attente : patiente jusqu’à sa validation par le gérant, ou annule-le si tu n’as pas payé.');
+    manSave(m); manStep(m, 'Tu as déjà cet achat en attente : patiente jusqu’à sa validation par le gérant, ou annule-le si tu n’as pas payé.');
     return;
   }
   try { localStorage.setItem('lastPayment', pd.ref); } catch (e) {}

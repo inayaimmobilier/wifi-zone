@@ -2,10 +2,10 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Accès gratuit</title><link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="style.css"></head>
+<link rel="stylesheet" href="page.css"></head>
 <body><div class="wrap"><div class="card center" id="box">
   <div class="spin"></div>
-  <p>🎁 Préparation de ton accès gratuit…</p>
+  <p>Préparation de ton accès gratuit…</p>
 </div></div>
 <script>
 /* Promo gratuite, version « page du serveur » : utilisée quand le portail du routeur n'a pas pu joindre le serveur directement.
@@ -23,11 +23,11 @@ async function claim() {
       const r = await fetch('/api/promo/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone, promo, mac }) });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.code) return d;
-      if (r.status !== 429 && r.status < 500) { show('<p>⚠️ ' + String(d.error || 'Réessaie dans un instant.').replace(/[<>&]/g, '') + '</p>' + back); return null; }
+      if (r.status !== 429 && r.status < 500) { show('<p>' + String(d.error || 'Réessaie dans un instant.').replace(/[<>&]/g, '') + '</p>' + back); return null; }
     } catch (e) {}
     await wait(3000);
   }
-  show('<p>⚠️ Réseau occupé, réessaie dans un instant.</p>' + back);
+  show('<p>Réseau occupé, réessaie dans un instant.</p>' + back);
   return null;
 }
 (async () => {
@@ -37,13 +37,13 @@ async function claim() {
   const go = login ? login + '?username=' + code + '&password=' + code : '';
   const page = (msg) => show('<p>' + msg + '</p><p class="muted">Ton code gratuit :</p><div class="code">' + code + '</div>' +
     (go ? '<a class="btn" href="' + go + '">Me connecter maintenant</a>' : '<p>Retourne sur la page Wi-Fi et entre ce code.</p>'));
-  page('⏳ ' + (d.again ? 'Tu as déjà ton accès gratuit.' : 'Activation de ton accès gratuit…') + ' Connexion automatique dans un instant.');
+  page('' + (d.again ? 'Tu as déjà ton accès gratuit.' : 'Activation de ton accès gratuit…') + ' Connexion automatique dans un instant.');
   let left = Math.max(60, (d.wait_s || 40) * 3);
   while (left > 0) {
     try { const r = await fetch('/api/promo/ready?zone=' + encodeURIComponent(zone) + '&code=' + code, { cache: 'no-store' }).then((x) => x.json()); if (r.ready) break; } catch (e) {}
     await wait(3000); left -= 3;
   }
-  page('✅ Ton accès gratuit est prêt.');
+  page('Ton accès gratuit est prêt.');
   if (go) location.href = go;
 })();
 </script></body></html>
