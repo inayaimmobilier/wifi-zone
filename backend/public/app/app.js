@@ -52,6 +52,19 @@
     ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
     gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01',
     chat: 'M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12zM8 12h.01M12 12h.01M16 12h.01',
+    bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
+    belloff: 'M6 16V11a6 6 0 0 1 9-5.2M18 11v5l2 2H4M10 21h4M3 3l18 18',
+    mobile: 'M7 2h10v20H7zM11 18h2',
+    tablet: 'M5 3h14v18H5zM11 17h2',
+    laptop: 'M4 5h16v11H4zM2 19h20',
+    tv: 'M3 5h18v12H3zM8 21h8',
+    help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01',
+    gift: 'M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8S10 3 7.5 4.5 9 8 12 8zM12 8s2-5 4.5-3.5S15 8 12 8z',
+    key: 'M8 15a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM11 11h10M18 11v3M21 11v2',
+    ticket: 'M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 7v10',
+    unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.5-2',
+    clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+    close: 'M6 6l12 12M18 6 6 18',
   };
   const I = (n, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
@@ -109,17 +122,16 @@
     if (!list.length) { if (b) b.remove(); return; }
     if (!b) {
       b = document.createElement('div'); b.id = 'waitBar';
-      b.style.cssText = 'position:fixed;left:10px;right:10px;bottom:calc(74px + var(--safe-b, 0px));z-index:40;background:#B3261E;color:#fff;border-radius:14px;padding:11px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 18px rgba(0,0,0,.25);font-weight:700;animation:wpPulse 1.4s infinite';
+      b.setAttribute('role', 'alert');
       document.body.appendChild(b);
-      if (!document.getElementById('wpPulseCss')) { const st = document.createElement('style'); st.id = 'wpPulseCss'; st.textContent = '@keyframes wpPulse{0%,100%{transform:none}50%{transform:scale(1.02)}}'; document.head.appendChild(st); }
       b.onclick = (e) => {
         if (e.target.closest('[data-mute]')) { WAIT.mute = Date.now() + 10 * 60_000; toast('Bips coupés 10 minutes'); return; }
         b.remove(); go('more', 'wave');
       };
     }
     const p = list[0], n = list.length;
-    b.innerHTML = `<span style="font-size:22px">🔔</span><span style="flex:1;min-width:0">${n > 1 ? n + ' clients attendent leur ticket' : 'Un client attend son ticket'}<br><small style="font-weight:600;opacity:.9">${esc(p.label)} · ${F(p.amount)} · +${esc(p.phone)} — touche pour valider</small></span>` +
-      `<button type="button" data-mute style="background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:10px;padding:8px 9px;font-weight:800">🔕</button>`;
+    b.innerHTML = `<span class="wb-ic">${I('bell')}</span><span class="wb-tx">${n > 1 ? n + ' clients attendent leur ticket' : 'Un client attend son ticket'}<br><small class="wb-sub">${esc(p.label)} · ${F(p.amount)} · +${esc(p.phone)} — touche pour valider</small></span>` +
+      `<button type="button" data-mute class="wb-mute" aria-label="Couper les bips 10 minutes">${I('belloff')}</button>`;
   }
   async function pollWait() {
     if (!S.token || document.hidden) return;
@@ -176,7 +188,7 @@
         <input class="in" id="lu" autocapitalize="none" autocorrect="off" autocomplete="username" placeholder="Ton identifiant" required>
         <label class="f" for="lp">Mot de passe</label>
         <div class="pw-wrap"><input class="in" id="lp" type="password" autocomplete="current-password" required><button type="button" id="eye" aria-label="Afficher le mot de passe">${I('eye')}</button></div>
-        <button class="btn" style="margin-top:18px" id="lb">Se connecter</button>
+        <button class="btn mt-18" id="lb">Se connecter</button>
         <div id="lerr">${msg ? `<div class="err">${esc(msg)}</div>` : ''}</div>
       </form>
       <div class="secure-note">${I('shield')} Connexion chiffrée · session révocable à distance</div></div>`;
@@ -275,7 +287,7 @@
       const info = e.target.closest('.item[data-info]');
       if (info) {
         const lines = info.innerText.split('\n').map((x) => x.trim()).filter(Boolean);
-        sheet(`<h2>${esc(lines[0] || '')}</h2>${lines.slice(1).map((l) => `<div class="sub" style="margin:4px 0">${esc(l)}</div>`).join('')}
+        sheet(`<h2>${esc(lines[0] || '')}</h2>${lines.slice(1).map((l) => `<div class="sub my-4">${esc(l)}</div>`).join('')}
           ${info.dataset.cmd ? '<div class="stack"><button class="btn danger" data-cx>Annuler cette commande</button></div>' : ''}`, (el, close) => {
           if (info.dataset.cmd) $('[data-cx]', el).onclick = async () => {
             try { await api(`/commands/${info.dataset.cmd}?${zq()}`, { method: 'DELETE' }); close(); toast('Commande annulée ✓'); render(); } catch (x) { oops(x); }
@@ -307,7 +319,7 @@
     try { await fn(v); } catch (e) { if (e.message !== '401') v.innerHTML = `<div class="card">${emptyBox('ban', e.message)}<button class="btn ghost" id="retry">Réessayer</button></div>`, $('#retry') && ($('#retry').onclick = () => render()); }
     ref.classList.remove('spin');
   }
-  const back = (label = 'Retour') => `<button class="btn ghost sm" data-back style="margin-bottom:12px">‹ ${esc(label)}</button>`;
+  const back = (label = 'Retour') => `<button class="btn ghost sm mb-12" data-back>‹ ${esc(label)}</button>`;
   // « ‹ Retour » à l'écran : même effet que le bouton retour du téléphone
   function bindBack(v) { const b = $('[data-back]', v); if (b) b.onclick = () => { if (!(window.__wpBack && window.__wpBack())) go('more'); }; }
 
@@ -383,7 +395,7 @@
       <label class="f" for="sm">Paiement</label><select class="in" id="sm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
       <label class="f" for="sp">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
       <p class="note" style="margin:6px 2px 0">Avec son numéro, le code arrive aussi dans sa conversation Mon Wi-Fi s'il en a une.</p>
-      <button class="btn" id="sg" style="margin-top:14px" disabled>Choisis un forfait</button>
+      <button class="btn mt-14" id="sg" disabled>Choisis un forfait</button>
       <div class="sec-title">Autres ventes</div><div class="list">
         <div class="item" data-go="more" data-sub="accounts"><div class="av">${I('users')}</div><div class="tx"><b>Recharger un compte client</b><span>Identifiant + mot de passe, rechargeable</span></div><span class="chev">${I('chev')}</span></div>
         <div class="item" data-go="more" data-sub="msgs"><div class="av">${I('chat')}</div><div class="tx"><b>Vendre dans une conversation</b><span>Ouvre la conversation du client, touche « + »</span></div><span class="chev">${I('chev')}</span></div></div>`;
@@ -421,7 +433,7 @@
     // Appareil : type + marque d'après le nom qu'il donne au réseau ; adresse MAC aléatoire = téléphone récent
     const priv = (c) => c.priv ?? /^.[26AE]/i.test(c.mac || '');
     const devName = (c) => [c.db, c.host].filter(Boolean).join(' · ') || (priv(c) ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
-    const devIco = (c) => ({ phone: '📱', tablet: '📟', pc: '💻', tv: '📺' })[c.dt || (priv(c) ? 'phone' : '')] || '❔';
+    const devIco = (c) => I(({ phone: 'mobile', tablet: 'tablet', pc: 'laptop', tv: 'tv' })[c.dt || (priv(c) ? 'phone' : '')] || 'help');
     const hay = (c) => [c.user, c.label, c.db, c.host, c.mac, String(c.mac || '').replace(/[:-]/g, ''), c.ip, devName(c),
       ({ phone: 'téléphone', pc: 'ordinateur pc', tablet: 'tablette', tv: 'télé tv' })[c.dt || (priv(c) ? 'phone' : '')] || ''].join(' ').toLowerCase();
     let shown = list;
@@ -429,7 +441,7 @@
       const q = liveQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
       shown = q.length ? list.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : list;
       $('#llist', v).innerHTML = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || '');
-        return `<div class="item" data-i="${i}"><div class="av" style="font-size:20px">${trial ? '🎁' : devIco(c)}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`} <span style="font-weight:500">${esc(devName(c))}</span></b>
+        return `<div class="item" data-i="${i}"><div class="av">${trial ? I('gift') : devIco(c)}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`} <span style="font-weight:500">${esc(devName(c))}</span></b>
           <span>${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
         : emptyBox('live', list.length ? 'Aucun client ne correspond à la recherche.' : 'Personne n\'est connecté pour l\'instant.');
     };
@@ -462,7 +474,7 @@
   function codeState(r) {
     if (r.disabled) return '<span class="badge b-bad">Suspendu</span>';
     if (r.expired) return '<span class="badge b-mu">Expiré</span>';
-    if (r.online) return '<span class="badge b-br">🟢 Connecté</span>';
+    if (r.online) return '<span class="badge b-br"><i class="dot ok"></i>Connecté</span>';
     if (r.first_used_at) return '<span class="badge b-ok">En cours</span>';
     if (r.status === 'sold') return '<span class="badge b-warn">Vendu</span>';
     return '<span class="badge b-ok">Disponible</span>';
@@ -521,7 +533,7 @@
   };
   function codeSheet(r, v) {
     const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
-    sheet(`<h2 class="code" style="font-size:26px">${esc(r.code)}</h2><div class="sub">${esc(r.label)} · ${F(r.price)} ${codeState(r)}</div>
+    sheet(`<h2 class="code fs-26">${esc(r.code)}</h2><div class="sub">${esc(r.label)} · ${F(r.price)} ${codeState(r)}</div>
       <div class="kv"><span>Origine</span><b>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'Vente en ligne'}</b><span>Vendu</span><b>${dt(r.sold_at)}</b>
         <span>1re connexion</span><b>${dt(r.first_used_at)}</b><span>Fin</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>
         <span>Client</span><b>${esc(r.phone || '—')}</b></div>
@@ -558,11 +570,11 @@
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']].map(([d, l]) => `<button class="chip ${salesDays === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
       <div class="kpis"><div class="kpi hero tap" data-go="codes" data-filter="sold"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
       <div class="card"><h3>Ventes par jour</h3><div class="bars">${(st.daily || []).slice(-30).map((d) => `<div title="${d.day} : ${F(d.gross)}" style="height:${Math.round(d.gross / mx * 100)}%"></div>`).join('')}</div></div>
-      <button class="btn" id="sell" style="margin-bottom:12px">${I('cash')} Vendre un code</button>
+      <button class="btn mb-12" id="sell">${I('cash')} Vendre un code</button>
       <div class="sec-title">Par canal</div><div class="list">${(st.byChannel || []).map((c) => `<div class="item" data-go="codes" data-filter="${c.channel === 'papier' ? 'paper' : 'sold'}"><div class="tx"><b>${CH[c.channel] || esc(c.channel)}</b><span>${N(c.tickets)} vente(s)</span></div><div class="rt"><b>${F(c.gross)}</b></div></div>`).join('') || emptyBox('chart', 'Aucune vente sur la période')}</div>
       <div class="sec-title">Par forfait</div><div class="list">${(st.byPricing || []).map((p) => `<div class="item" data-go="codes" data-filter="sold" data-pricing="${(st.stock || []).find((x) => x.label === p.label)?.id || ''}"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.tickets)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b></div></div>`).join('') || emptyBox('tag', '—')}</div>
       <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" ${p.code ? `data-go="codes" data-filter="all" data-q="${esc(p.code)}"` : 'data-info="1"'}><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
-        <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? '🏪 ' + p.reseller : p.account ? '👤 ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
+        <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? 'Revendeur ' + p.reseller : p.account ? 'Compte ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
         <div class="rt"><b>${F(p.amount)}</b><span class="badge ${p.status === 'success' ? 'b-ok' : p.status === 'pending' ? 'b-warn' : 'b-bad'}">${p.status === 'success' ? 'payé' : esc(p.status)}</span></div></div>`).join('') || emptyBox('cash', '—')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { salesDays = +b.dataset.d; VIEWS.sales(v); } };
     $('#sell', v).onclick = () => go('sell');
@@ -597,8 +609,8 @@
           ${it('full', 'globe', 'Tableau de bord complet', 'Équipements, portail, réglages avancés')}</div>
         <div class="sec-title">Sécurité</div><div class="list">
           ${it('security', 'lock', 'Sécurité', (pin ? 'Code PIN actif' : 'Code PIN non activé') + ' · appareils connectés')}
-          <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
-        <p class="note" style="text-align:center;margin-top:18px">WiFi Pro · gérant · <span id="appver"></span></p>`;
+          <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
+        <p class="note tc mt-18">WiFi Pro · gérant · <span id="appver"></span></p>`;
     } else {
       const p = S.me?.perms || {};
       setTitle('Plus', S.me?.name);
@@ -609,8 +621,8 @@
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
-          <div class="item" data-s="logout"><div class="av" style="background:var(--bad-bg);color:var(--bad)">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
-        <p class="note" style="text-align:center;margin-top:18px"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
+          <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
+        <p class="note tc mt-18"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
     }
     showVersion();
     v.onclick = async (e) => {
@@ -641,9 +653,9 @@
     setTitle('Comptes clients', zoneObj().name);
     const [rows, st] = await Promise.all([api(`/accounts?${zq()}`), api(`/stats?${zq()}&days=7`)]);
     const offers = (st.stock || []).filter((p) => p.active);
-    v.innerHTML = `${back()}<button class="btn" id="na" style="margin-bottom:12px">${I('plus')} Nouveau compte</button>
+    v.innerHTML = `${back()}<button class="btn mb-12" id="na">${I('plus')} Nouveau compte</button>
       <div class="list">${rows.length ? rows.map((a, i) => `<div class="item" data-i="${i}"><div class="av">${esc((a.name || a.login)[0].toUpperCase())}</div>
-        <div class="tx"><b>${esc(a.name || a.login)} ${a.online ? '<span class="badge b-br">🟢</span>' : ''}${a.disabled ? '<span class="badge b-bad">suspendu</span>' : ''}</b>
+        <div class="tx"><b>${esc(a.name || a.login)} ${a.online ? '<span class="badge b-br"><i class="dot ok"></i>en ligne</span>' : ''}${a.disabled ? '<span class="badge b-bad">suspendu</span>' : ''}</b>
         <span>${esc(a.login)} · ${esc(a.plan || 'aucun forfait')}</span></div><div class="rt"><b>${dur(a.remaining_s)}</b><span class="note">restant</span></div></div>`).join('') : emptyBox('users', 'Aucun compte client.')}</div>`;
     bindBack(v);
     $('#na', v).onclick = () => sheet(`<h2>Nouveau compte client</h2><div class="sub">Le client se connecte avec son identifiant et son mot de passe ; son temps est conservé.</div>
@@ -656,8 +668,8 @@
         $('#ag', el).disabled = true;
         try {
           const r = await api('/accounts', { body: { zoneId: S.zone, name: $('#an', el).value, phone: $('#ap', el).value, pricingId: $('#ao', el).value || undefined, method: $('#am', el).value } });
-          $('#ar', el).innerHTML = `<div class="card" style="margin-top:12px;background:var(--ok-bg);text-align:center"><div class="note">Compte créé — à donner au client</div>
-            <div class="bigcode code" style="font-size:24px">${esc(r.login)}</div><div>Mot de passe : <b class="code" style="font-size:20px">${esc(r.password)}</b></div></div>`;
+          $('#ar', el).innerHTML = `<div class="card mt-12 tone-ok tc"><div class="note">Compte créé — à donner au client</div>
+            <div class="bigcode code fs-24">${esc(r.login)}</div><div>Mot de passe : <b class="code fs-20">${esc(r.password)}</b></div></div>`;
           VIEWS.accounts(v);
         } catch (x) { oops(x); $('#ag', el).disabled = false; }
       };
@@ -668,12 +680,12 @@
       sheet(`<h2>${esc(a.name || a.login)}</h2><div class="sub">${esc(a.login)} · ${esc(a.phone || '')}</div>
         <div class="kv"><span>Temps restant</span><b>${dur(a.remaining_s)}</b><span>Forfait</span><b>${esc(a.plan || '—')}</b><span>Total dépensé</span><b>${F(a.spent)}</b><span>Vu</span><b>${ago(a.last_seen_at)}</b></div>
         <label class="f">Recharger avec</label><select class="in" id="ro">${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
-        <select class="in" id="rm" style="margin-top:8px"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
+        <select class="in mt-8" id="rm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
         <div class="stack"><button class="btn" data-r>Recharger le compte</button>
           <button class="btn ghost" data-p>Nouveau mot de passe</button>
           <button class="btn ${a.disabled ? 'soft' : 'danger'}" data-d>${a.disabled ? 'Réactiver' : 'Suspendre'}</button></div>`, (el, close) => {
         $('[data-r]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}/recharge`, { body: { zone: S.zone, pricingId: $('#ro', el).value, method: $('#rm', el).value } }); close(); toast(`Rechargé : ${r.plan} ✓`); VIEWS.accounts(v); } catch (x) { oops(x); } };
-        $('[data-p]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div><div class="sub" style="text-align:center">Donne-le à ${esc(a.name || a.login)}.</div>`); } catch (x) { oops(x); } };
+        $('[data-p]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div><div class="sub tc">Donne-le à ${esc(a.name || a.login)}.</div>`); } catch (x) { oops(x); } };
         $('[data-d]', el).onclick = async () => { try { await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, disabled: !a.disabled } }); close(); toast('Enregistré ✓'); VIEWS.accounts(v); } catch (x) { oops(x); } };
       });
     };
@@ -683,7 +695,7 @@
   VIEWS.resellers = async (v) => {
     setTitle('Revendeurs', zoneObj().name);
     const rows = await api(`/resellers?${zq()}`);
-    v.innerHTML = `${back()}<button class="btn" id="nr" style="margin-bottom:12px">${I('plus')} Nouveau revendeur</button>
+    v.innerHTML = `${back()}<button class="btn mb-12" id="nr">${I('plus')} Nouveau revendeur</button>
       <div class="list">${rows.length ? rows.map((r, i) => `<div class="item" data-i="${i}" ${r.parent_id ? 'style="padding-left:28px"' : ''}><div class="av">${r.parent_id ? '↳' : r.perms?.subs ? I('store') : I('user')}</div>
         <div class="tx"><b>${esc(r.name)} ${r.active ? '' : '<span class="badge b-bad">suspendu</span>'}</b>
         <span>${r.parent_id ? 'détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `grossiste · ${r.subs_count} détaillant(s)` : 'revendeur'} · ${r.commission_pct} % · aujourd'hui ${F(r.today)}</span></div>
@@ -701,9 +713,9 @@
         try {
           const r = await api('/resellers', { body: { zoneId: S.zone, name: $('#rn', el).value, phone: $('#rp', el).value, commission: $('#rc', el).value, grossiste: $('#rl', el).value === '1' } });
           const msg = `Ton accès WiFi Pro (${zoneObj().name || ''}) : identifiant ${r.login}, mot de passe ${r.password}`;
-          $('#rr', el).innerHTML = `<div class="card" style="margin-top:12px;background:var(--ok-bg);text-align:center"><div class="note">Donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
-            <div class="bigcode code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
-            <div class="grid2" style="margin-top:10px"><button class="btn soft" id="c">Copier</button><button class="btn wa" id="w">WhatsApp</button></div></div>`;
+          $('#rr', el).innerHTML = `<div class="card mt-12 tone-ok tc"><div class="note">Donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
+            <div class="bigcode code fs-22">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
+            <div class="grid2 mt-10"><button class="btn soft" id="c">Copier</button><button class="btn wa" id="w">WhatsApp</button></div></div>`;
           $('#c', el).onclick = () => copy(msg); $('#w', el).onclick = () => shareWA(msg);
           VIEWS.resellers(v);
         } catch (x) { oops(x); $('#rg', el).disabled = false; }
@@ -720,7 +732,7 @@
           <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? 'Suspendre' : 'Réactiver'}</button></div>`, (el, close) => {
         $('[data-c]', el).onclick = async () => { const amt = parseInt($('#ca', el).value, 10); if (!amt) return toast('Entre un montant', true);
           try { const x = await api(`/resellers/${r.id}/credit`, { body: { zone: S.zone, amount: amt, note: amt > 0 ? 'espèces reçues' : 'retrait' } }); close(); toast('Nouveau solde : ' + F(x.balance)); VIEWS.resellers(v); } catch (x) { oops(x); } };
-        $('[data-p]', el).onclick = async () => { try { const x = await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(x.password)}</div><div class="sub" style="text-align:center">${esc(r.name)} est déconnecté de ses autres appareils.</div>`); } catch (x) { oops(x); } };
+        $('[data-p]', el).onclick = async () => { try { const x = await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(x.password)}</div><div class="sub tc">${esc(r.name)} est déconnecté de ses autres appareils.</div>`); } catch (x) { oops(x); } };
         $('[data-a]', el).onclick = async () => { try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, active: !r.active } }); close(); toast('Enregistré ✓'); VIEWS.resellers(v); } catch (x) { oops(x); } };
       });
     };
@@ -739,7 +751,7 @@
       const p = st.stock[+it.dataset.i];
       sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
         <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
-        <div class="row" style="display:flex;gap:8px;margin:12px 0 4px"><button class="btn soft" style="flex:1" data-m="-1" ${+it.dataset.i ? '' : 'disabled'}>▲ Monter</button><button class="btn soft" style="flex:1" data-m="1" ${+it.dataset.i < st.stock.length - 1 ? '' : 'disabled'}>▼ Descendre</button></div>
+        <div class="row" style="display:flex;gap:8px;margin:12px 0 4px"><button class="btn soft f1" data-m="-1" ${+it.dataset.i ? '' : 'disabled'}>▲ Monter</button><button class="btn soft f1" data-m="1" ${+it.dataset.i < st.stock.length - 1 ? '' : 'disabled'}>▼ Descendre</button></div>
         <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>Supprimer le forfait</button></div>`, (el, close) => {
         $('[data-x]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer « ' + p.label + ' » ?', 'Il disparaît de la vente. Ses codes en stock sont retirés du routeur ; les codes vendus et les tickets papier restent valables jusqu’à leur fin.', 'Supprimer', true)) return;
           try { await api(`/pricing/${p.id}?${zq()}`, { method: 'DELETE' }); toast('Forfait supprimé ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
@@ -754,7 +766,7 @@
   VIEWS.devices = async (v) => {
     setTitle('Accès libres', zoneObj().name);
     const d = await api(`/devices?${zq()}`);
-    v.innerHTML = `${back()}<button class="btn" id="nd" style="margin-bottom:12px">${I('plus')} Ajouter un appareil</button>
+    v.innerHTML = `${back()}<button class="btn mb-12" id="nd">${I('plus')} Ajouter un appareil</button>
       <div class="list">${d.list.length ? d.list.map((x, i) => `<div class="item" data-i="${i}"><div class="av" style="${x.kind === 'block' ? 'background:var(--bad-bg);color:var(--bad)' : ''}">${I(x.kind === 'block' ? 'ban' : 'shield')}</div>
         <div class="tx"><b>${esc(x.name)}</b><span>${esc(x.mac)} · ${x.kind === 'block' ? 'bloqué' : 'accès libre'} · ${x.expires_at ? (x.expired ? 'terminé' : 'jusqu\'au ' + dt(x.expires_at)) : 'toujours'}</span></div></div>`).join('') : emptyBox('shield', 'Aucun appareil.')}</div>
       ${d.waiting?.length ? `<div class="sec-title">Vus sur le Wi-Fi sans code</div><div class="list">${d.waiting.map((h, i) => `<div class="item" data-w="${i}"><div class="av">${I('wifi')}</div><div class="tx"><b>${esc(h.name || 'Appareil')}</b><span>${esc(h.mac)} · ${esc(h.ip)}</span></div><span class="badge b-br">Autoriser</span></div>`).join('')}</div>` : ''}`;
@@ -790,9 +802,9 @@
     v.innerHTML = `${back()}<div class="card"><div class="kv">
         <span>Modèle</span><b>${esc(s.board || '—')}</b><span>RouterOS</span><b>${esc(s.version || '—')}</b><span>N° de série</span><b>${esc(s.serial || '—')}</b>
         <span>Dernière synchro</span><b>${ago(z.last_sync_at)}</b><span>Internet</span><b>${!z.wan2_port ? 'Starlink' : z.wan === '2' ? '4G de secours' : 'Starlink · secours 4G prêt'}</b>
-        <span>Heure</span><b>${cmd.ntp ? (/synchronized/i.test(cmd.ntp) ? '🟢 automatique' : '🟠 ' + esc(cmd.ntp)) : '—'}</b>
+        <span>Heure</span><b>${cmd.ntp ? (/synchronized/i.test(cmd.ntp) ? '<i class="dot ok"></i>automatique' : '<i class="dot warn"></i>' + esc(cmd.ntp)) : '—'}</b>
         <span>Dernière sauvegarde</span><b>${esc(cmd.backup_at || '—')}</b><span>Codes sur le routeur</span><b>${N(s.users)}</b></div></div>
-      <div class="actions" style="margin-bottom:12px">
+      <div class="actions mb-12">
         <button class="qa or" data-k="kick_all"><span class="ic">${I('plug')}</span>Tout couper</button>
         <button class="qa" data-k="backup"><span class="ic">${I('save')}</span>Sauvegarde</button>
         <button class="qa red" data-k="reboot" ${cmd.can_reboot ? '' : 'disabled'}><span class="ic">${I('power')}</span>Redémarrer</button>
@@ -811,7 +823,7 @@
     setTitle('Alertes', zoneObj().name);
     const live = await api(`/live?${zq()}`);
     v.innerHTML = `${back()}<div class="list">${(live.alerts || []).map((a) => `<div class="item" data-info="1"><div class="av" style="background:var(--${a.resolved_at ? 'line' : a.level === 'bad' ? 'bad-bg' : 'warn-bg'});color:var(--${a.resolved_at ? 'muted' : a.level === 'bad' ? 'bad' : 'warn'})">${I('bell')}</div>
-      <div class="tx" style="white-space:normal"><b style="white-space:normal">${esc(a.message)}</b><span>${dt(a.created_at)}${a.resolved_at ? ' · réglée ' + dt(a.resolved_at) : ' · en cours'}</span></div></div>`).join('') || emptyBox('bell', 'Aucune alerte.')}</div>`;
+      <div class="tx wsn"><b class="wsn">${esc(a.message)}</b><span>${dt(a.created_at)}${a.resolved_at ? ' · réglée ' + dt(a.resolved_at) : ' · en cours'}</span></div></div>`).join('') || emptyBox('bell', 'Aucune alerte.')}</div>`;
     bindBack(v);
   };
 
@@ -828,10 +840,10 @@
   VIEWS.ads = async (v) => {
     setTitle('Publicités', zoneObj().name);
     const d = await api(`/ads?${zq()}`);
-    v.innerHTML = `${back()}<button class="btn" id="na" style="margin-bottom:12px">${I('plus')} Nouvelle publicité</button>
+    v.innerHTML = `${back()}<button class="btn mb-12" id="na">${I('plus')} Nouvelle publicité</button>
       <div class="list">${d.list.length ? d.list.map((a, i) => `<div class="item" data-i="${i}">
         <img src="${esc(a.image)}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:9px;flex:none">
-        <div class="tx"><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : !a.active ? '<span class="badge b-mu">pause</span>' : adOver(a) ? '<span class="badge b-mu">terminée</span>' : '<span class="badge b-mu">programmée</span>'}</b>
+        <div class="tx"><b>${a.video_v ? '<span class="badge">Vidéo</span> ' : ''}${esc(a.title)} ${a.live ? '<span class="badge b-ok">en ligne</span>' : !a.active ? '<span class="badge b-mu">pause</span>' : adOver(a) ? '<span class="badge b-mu">terminée</span>' : '<span class="badge b-mu">programmée</span>'}</b>
           <span>${chTxt(a)} · ${a.placement === 'interstitial' ? 'Plein écran' : 'Bannière'} · ${MOM[a.moment] || ''}</span></div>
         <div class="rt"><b>${N(a.views_30)}</b><span class="note">vues · ${N(a.clicks_30)} clics</span></div></div>`).join('') : emptyBox('tag', 'Aucune publicité.')}</div>
       <p class="note">● = en ligne maintenant. Portail : jusqu'à ${d.max_live} publicités en même temps, le routeur reçoit le portail mis à jour en quelques secondes. Mon Wi-Fi : jusqu'à 20.</p>`;
@@ -841,7 +853,7 @@
       const it = e.target.closest('[data-i]'); if (!it) return;
       const a = d.list[+it.dataset.i];
       sheet(`${a.video_v ? `<video src="/api/ad/video/${a.id}?v=${a.video_v}" poster="${esc(a.image)}" controls playsinline muted style="width:100%;max-height:240px;border-radius:14px;background:#000"></video>` : `<img src="${esc(a.image)}" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:14px">`}
-        <h2 style="margin-top:12px">${esc(a.title)}</h2><div class="sub">${esc(a.advertiser || '')}</div>
+        <h2 class="mt-12">${esc(a.title)}</h2><div class="sub">${esc(a.advertiser || '')}</div>
         <div class="kv"><span>Vidéo</span><b>${a.video_v ? (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo' : 'non'}</b><span>Emplacement</span><b>${a.placement === 'interstitial' ? 'Plein écran ' + a.seconds + ' s' + (a.auto_close ? ' (se ferme seul)' : '') : 'Bannière'}</b>
           <span>Moment</span><b>${MOM[a.moment] || ''}</b><span>Public</span><b>${AUD[a.audience] || ''}</b>
           <span>Diffusion</span><b>${chTxt(a)}</b>
@@ -901,19 +913,19 @@
       <img id="ap" alt="" style="max-width:100%;max-height:160px;border-radius:12px;margin-top:8px;${a ? '' : 'display:none'}" src="${esc(a?.image || '')}">
       <label class="f">Vidéo (facultatif, MP4, 10 Mo max)</label><input class="in" id="av" type="file" accept="video/*">
       <p class="note" id="avi">${a?.video_v ? 'Vidéo en ligne (' + (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo). Choisis-en une autre pour la remplacer.' : 'Sans image choisie, une image de la vidéo sert d’aperçu.'}</p>
-      ${a?.video_v ? '<label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="avd" style="width:20px;height:20px"> Retirer la vidéo</label>' : ''}
+      ${a?.video_v ? '<label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="avd" class="ic-20"> Retirer la vidéo</label>' : ''}
       <label class="f">Texte (facultatif)</label><input class="in" id="ax" maxlength="120" value="${esc(a?.text || '')}">
       <label class="f">Où la diffuser</label>${sel('ach', [['both', 'Portail du Wi-Fi et application Mon Wi-Fi'], ['portal', 'Portail du Wi-Fi seulement'], ['app', 'Application Mon Wi-Fi seulement']], a ? chOf(a) : 'both')}
       <label class="f">Emplacement</label>${sel('apl', [['banner', 'Bannière'], ['interstitial', 'Plein écran']], a?.placement || 'interstitial')}
       <label class="f">Moment</label>${sel('am', [['before', 'Avant la connexion'], ['after', 'Après la connexion'], ['both', 'Les deux']], a?.moment || 'before')}
       <label class="f">Public</label>${sel('au', [['all', 'Tout le monde'], ['trial', 'Clients de l\'essai gratuit'], ['paid', 'Clients payants']], a?.audience || 'all')}
-      <label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:600"><input type="checkbox" id="aac" ${a?.auto_close ? 'checked' : ''} style="width:20px;height:20px"> Plein écran : se ferme tout seul</label>
+      <label class="row-ic mt-12"><input type="checkbox" id="aac" ${a?.auto_close ? 'checked' : ''} class="ic-20"> Plein écran : se ferme tout seul</label>
       <label class="f">Durée plein écran (3 à 30 s)</label><input class="in" id="as" type="number" inputmode="numeric" value="${a?.seconds || 5}">
       <label class="f">Quand on touche la pub</label>${sel('ak', [['none', 'Rien'], ['tel', 'Appeler'], ['whatsapp', 'WhatsApp'], ['url', 'Ouvrir un site']], a?.link_kind || 'none')}
-      <input class="in" id="al" style="margin-top:8px" value="${esc(a?.link || '')}" placeholder="Numéro ou lien">
+      <input class="in mt-8" id="al" value="${esc(a?.link || '')}" placeholder="Numéro ou lien">
       <label class="f" id="adl">Début (facultatif)</label><input class="in" id="ad1" type="datetime-local" value="${loc(a?.starts_at)}">
       <label class="f" id="adl2">Fin (facultatif)</label><input class="in" id="ad2" type="datetime-local" value="${loc(a?.ends_at)}">
-      <div id="aboth"><label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:600"><input type="checkbox" id="aown" ${a?.app_own ? 'checked' : ''} style="width:20px;height:20px"> Période et durée différentes dans Mon Wi-Fi</label>
+      <div id="aboth"><label class="row-ic mt-12"><input type="checkbox" id="aown" ${a?.app_own ? 'checked' : ''} class="ic-20"> Période et durée différentes dans Mon Wi-Fi</label>
         <div id="aapp"><label class="f">Mon Wi-Fi : début (facultatif)</label><input class="in" id="ad3" type="datetime-local" value="${loc(a?.app_starts_at)}">
           <label class="f">Mon Wi-Fi : fin (facultatif)</label><input class="in" id="ad4" type="datetime-local" value="${loc(a?.app_ends_at)}">
           <label class="f">Mon Wi-Fi : durée plein écran (3 à 30 s, vide = la même)</label><input class="in" id="as2" type="number" inputmode="numeric" value="${a?.app_seconds || ''}"></div></div>
@@ -950,7 +962,7 @@
       $('#av', el).onchange = async () => {
         const file = $('#av', el).files[0]; vid = null; if (!file) return;
         if (file.size > 10 * 1048576) { $('#av', el).value = ''; return toast('Vidéo trop lourde : 10 Mo maximum (raccourcis-la ou baisse sa qualité)', true); }
-        vid = file; $('#avi', el).textContent = '🎬 ' + file.name + ' · ' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+        vid = file; $('#avi', el).textContent = 'Vidéo : ' + file.name + ' · ' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo';
         if (!img && !a) { const d = await videoFrame(file); if (d && !img) { img = d; $('#ap', el).src = d; $('#ap', el).style.display = ''; } }
       };
       $('#ag', el).onclick = async () => {
@@ -983,13 +995,13 @@
     const list = await api(`/promos?${zq()}`);
     // code partagé supprimé : la promo n'est plus visible (portail, Mon Wi-Fi) tant qu'un nouveau code n'est pas choisi
     const st = (o) => o.full ? '<span class="badge b-mu">tout distribué</span>'
-      : o.live && o.code_gone ? '<span class="badge b-bad">⚠️ code supprimé : invisible</span>'
+      : o.live && o.code_gone ? '<span class="badge b-bad">code supprimé : invisible</span>'
       : o.live ? '<span class="badge b-ok">en cours</span>' : !o.active ? '<span class="badge b-mu">arrêtée</span>'
       : o.ends_at && new Date(o.ends_at) <= new Date() ? '<span class="badge b-mu">terminée</span>' : '<span class="badge b-mu">programmée</span>';
-    v.innerHTML = `${back()}<button class="btn" id="np" style="margin-bottom:12px">${I('plus')} Nouvelle promo</button>
+    v.innerHTML = `${back()}<button class="btn mb-12" id="np">${I('plus')} Nouvelle promo</button>
       <div class="list">${list.length ? list.map((o, i) => `<div class="item" data-i="${i}">
         <div class="tx"><b>${esc(o.title)} ${st(o)}</b><span>${o.shared ? 'Code <b>' + esc(o.code) + '</b> · ' + o.shared_users + ' pers. à la fois · ' + esc(o.desc.replace(/^Internet gratuit /, '')) : esc(o.desc.replace(/^Internet gratuit /, '')) + ' · ' + (o.repeat === 'daily' ? '1 fois / jour' : '1 fois / téléphone')}</span></div>
-        <div class="rt">${o.shared ? '<b>🔑</b><span class="note">partagé</span>' : `<b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span class="note">codes donnés</span>`}</div></div>`).join('') : emptyBox('ticket', 'Aucune promo.')}</div>
+        <div class="rt">${o.shared ? '<b>' + I('key') + '</b><span class="note">partagé</span>' : `<b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span class="note">codes donnés</span>`}</div></div>`).join('') : emptyBox('ticket', 'Aucune promo.')}</div>
       <p class="note">Pendant la promo, le portail affiche « J'en profite » : le client reçoit un code gratuit et il est connecté tout seul.
         Une pub « Clients de l'essai gratuit » s'affiche juste avant, s'il y en a une.</p>`;
     bindBack(v);
@@ -998,7 +1010,7 @@
       const it = e.target.closest('[data-i]'); if (!it) return;
       const o = list[+it.dataset.i];
       sheet(`<h2>${esc(o.title)}</h2><div class="sub">${esc(o.desc)}</div>
-        <div class="kv"><span>État</span><b>${st(o)}</b>${o.shared ? `<span>Code partagé</span><b style="font-size:18px;letter-spacing:1px">${esc(o.code)}</b><span>En même temps</span><b>${o.shared_users} personnes</b><span>Sur le routeur</span><b>${o.code_gone ? '⚠️ code supprimé : touche « Modifier » et choisis un nouveau code' : o.code_status === 'sold' || o.code_status === 'free' ? 'oui' : 'envoi en cours…'}</b>` : ''}<span>Combien de fois</span><b>${o.repeat === 'daily' ? 'une fois par jour et par téléphone' : 'une fois par téléphone'}</b>
+        <div class="kv"><span>État</span><b>${st(o)}</b>${o.shared ? `<span>Code partagé</span><b style="font-size:18px;letter-spacing:1px">${esc(o.code)}</b><span>En même temps</span><b>${o.shared_users} personnes</b><span>Sur le routeur</span><b>${o.code_gone ? 'Code supprimé : touche « Modifier » et choisis un nouveau code' : o.code_status === 'sold' || o.code_status === 'free' ? 'oui' : 'envoi en cours…'}</b>` : ''}<span>Combien de fois</span><b>${o.repeat === 'daily' ? 'une fois par jour et par téléphone' : 'une fois par téléphone'}</b>
           <span>Débit</span><b>${o.rate_down_k / 1000} Mbit/s</b>
           <span>Période</span><b>${o.starts_at ? dt(o.starts_at) : 'maintenant'} → ${o.ends_at ? dt(o.ends_at) : 'sans fin'}</b>
           <span>Codes donnés</span><b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span>Aujourd'hui</span><b>${N(o.claims_today)}</b>
@@ -1022,8 +1034,8 @@
       <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="8" value="${esc(o?.code || '')}" placeholder="vide = créé tout seul" style="text-transform:uppercase">
       <p class="note">Le code s'affiche en grand sur le portail : le client le copie ou touche « Me connecter ». Valable pour tout le monde jusqu'à la fin du délai, compté dès le début de la promo. La promo se termine toute seule à la fin du code ; pour l'arrêter plus tôt : « Arrêter la promo ».</p></div>`}
       <label class="f">Nom affiché aux clients</label><input class="in" id="pt" maxlength="40" value="${esc(o?.title || '')}" placeholder="Ex : Fête de l'indépendance">
-      <label class="f">Durée d'internet offerte</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" value="${m[1] || 24}" ${fixed} style="flex:1">
-        <select class="in" id="pu" ${fixed} style="flex:1"><option value="h" ${m[2] !== 'd' ? 'selected' : ''}>heures</option><option value="d" ${m[2] === 'd' ? 'selected' : ''}>jours</option></select></div>
+      <label class="f">Durée d'internet offerte</label><div style="display:flex;gap:8px"><input class="in f1" id="pd" type="number" inputmode="numeric" value="${m[1] || 24}" ${fixed}>
+        <select class="in f1" id="pu" ${fixed}><option value="h" ${m[2] !== 'd' ? 'selected' : ''}>heures</option><option value="d" ${m[2] === 'd' ? 'selected' : ''}>jours</option></select></div>
       <label class="f">À utiliser en (heures, facultatif)</label><input class="in" id="pv" type="number" inputmode="decimal" value="${o ? o.validity_s / 3600 : ''}" placeholder="vide = même durée" ${fixed}>
       <label class="f">Débit par client (Mbit/s)</label><input class="in" id="pr" type="number" inputmode="decimal" value="${o ? o.rate_down_k / 1000 : 2}" ${fixed}>
       <label class="f">Volume max (Mo, facultatif)</label><input class="in" id="pm" type="number" inputmode="numeric" value="${o?.data_mb || ''}" placeholder="vide = illimité" ${fixed}>
@@ -1068,7 +1080,7 @@
         <label class="f">Réaction instantanée</label><select class="in" id="zv">${opt([[3, '3 secondes'], [5, '5 secondes (recommandé)'], [10, '10 secondes'], [0, 'Désactivée']], z.watch_s ?? 5)}</select>
         <label class="f">Synchro complète</label><select class="in" id="zs">${opt([[30, '30 secondes'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']], z.sync_interval_s || 30)}</select></div>
       <button class="btn" id="zg">Enregistrer</button>
-      <p class="note" style="margin-top:12px">Nom, Wi-Fi, numéro, débit total : Plus › Tableau de bord complet › Réglages.</p>`;
+      <p class="note mt-12">Nom, Wi-Fi, numéro, débit total : Plus › Tableau de bord complet › Réglages.</p>`;
     bindBack(v);
     $('#zg', v).onclick = async () => {
       const w = $('#zw', v).value;
@@ -1112,7 +1124,7 @@
     return `<div class="bars">${series.map((x) => `<div title="${tLabel(x.t, step)} : ${bytes(x.dl + x.ul)} (↓ ${bytes(x.dl)} · ↑ ${bytes(x.ul)}) · ${N(x.users)} client(s)" style="height:${Math.round((x.dl + x.ul) / mx * 100)}%"></div>`).join('')}</div>
       <div class="bars-l"><span>${series[0] ? tLabel(series[0].t, step) : ''}</span><span>${series.length ? tLabel(series[series.length - 1].t, step) : ''}</span></div>`; };
   const who = (c) => c.kind === 'essai' ? 'Essai gratuit' : `<span class="code">${esc(c.login)}</span>`;
-  const whoSub = (c) => c.kind === 'compte' ? '👤 ' + esc(c.label || 'Compte client') : c.kind === 'essai' ? esc(c.login) : esc(c.label || 'Code');
+  const whoSub = (c) => c.kind === 'compte' ? esc(c.label || 'Compte client') : c.kind === 'essai' ? esc(c.login) : esc(c.label || 'Code');
 
   VIEWS.usage = async (v) => {
     if (!S.zones.length) await loadZones();
@@ -1124,7 +1136,7 @@
     const top = Math.max(1, ...d.top.map((c) => c.total));
     v.innerHTML = `${back()}
       <div class="chips" id="up">${UPER.map(([k, l]) => `<button class="chip ${uPer === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
-      ${uPer === 'custom' ? `<div class="grid2" style="margin-bottom:10px"><div><label class="f">Du</label><input class="in" type="date" id="uf" value="${from}" max="${ymd(new Date())}"></div>
+      ${uPer === 'custom' ? `<div class="grid2 mb-10"><div><label class="f">Du</label><input class="in" type="date" id="uf" value="${from}" max="${ymd(new Date())}"></div>
         <div><label class="f">Au</label><input class="in" type="date" id="ut" value="${to}" max="${ymd(new Date())}"></div></div>` : ''}
       <div class="kpis">
         <div class="kpi hero"><small>Données consommées</small><b>${bytes(tot)}</b><span>${from === to ? dayFr(from) : dayFr(from) + ' → ' + dayFr(to)}</span></div>
@@ -1208,14 +1220,14 @@
       <div class="list" id="bp">${d.pricings.map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
         <span>${p.shared_users || 1} appareil(s) par code</span></div><div class="rt"><b>↓ ${mbit(p.rate_down_k)}</b><span class="note">↑ ${mbit(p.rate_up_k)}</span></div></div>`).join('') || emptyBox('tag', 'Aucun forfait')}</div>
       <div class="sec-title">Essai gratuit</div>
-      <div class="list"><div class="item" id="be"><div class="av">🎁</div><div class="tx"><b>${d.trial.min ? d.trial.min + ' min par appareil et par jour' : 'Désactivé'}</b><span>Débit des essais</span></div>
+      <div class="list"><div class="item" id="be"><div class="av">${I('gift')}</div><div class="tx"><b>${d.trial.min ? d.trial.min + ' min par appareil et par jour' : 'Désactivé'}</b><span>Débit des essais</span></div>
         <div class="rt"><b>${mbit(d.trial.rate_k)}</b></div></div></div>
-      <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center"><span>Clients bridés</span>${d.limits.length ? ok(d.limits_applied) : ''}</div>
-      <button class="btn" id="bn" style="margin-bottom:10px">${I('plus')} Limiter le débit d'un client</button>
+      <div class="sec-title row-sb"><span>Clients bridés</span>${d.limits.length ? ok(d.limits_applied) : ''}</div>
+      <button class="btn mb-10" id="bn">${I('plus')} Limiter le débit d'un client</button>
       <div class="list" id="bl">${d.limits.length ? d.limits.map((l, i) => `<div class="item" data-i="${i}"><div class="av" style="background:var(--warn-bg);color:var(--warn)">${I('gauge')}</div>
         <div class="tx"><b><span class="code">${esc(l.login)}</span></b><span>${esc(l.label || '')}${l.note ? ' · ' + esc(l.note) : ''} · ${l.expires_at ? 'jusqu\'au ' + dt(l.expires_at) : 'jusqu\'à retrait'}</span></div>
         <div class="rt"><b>↓ ${mbit(l.down_k)}</b><span class="note">↑ ${mbit(l.up_k)}</span></div></div>`).join('') : emptyBox('gauge', 'Aucun client bridé.')}</div>
-      <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center"><span>Débit par branche du réseau</span>${Object.values(d.branches).some((b) => b.down_k || b.up_k) ? ok(d.branches_applied) : ''}</div>
+      <div class="sec-title row-sb"><span>Débit par branche du réseau</span>${Object.values(d.branches).some((b) => b.down_k || b.up_k) ? ok(d.branches_applied) : ''}</div>
       <div class="list" id="bb">${Object.keys(BR_L).map((k) => { const b = d.branches[k] || {};
         return `<div class="item" data-k="${k}"><div class="av">${I(k === 'wifi' ? 'wifi' : 'router')}</div><div class="tx"><b>${esc(b.label || BR_L[k])}</b><span>${BR_L[k]}</span></div>
           <div class="rt"><b>${b.down_k ? '↓ ' + mbit(b.down_k) : 'sans limite'}</b><span class="note">${b.up_k ? '↑ ' + mbit(b.up_k) : ''}</span></div></div>`; }).join('')}</div>
@@ -1291,7 +1303,7 @@
     const msg = r.code ? `Votre code Wi-Fi ${me.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
       : `Votre compte Wi-Fi ${r.account} a été rechargé : ${r.label}.`;
     const tel = String(phone || '').replace(/\D/g, ''), intl = tel ? (tel.startsWith(me.dial || '225') ? tel : (me.dial || '225') + tel) : '';
-    sheet(`<div style="text-align:center"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
+    sheet(`<div class="tc"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
       <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}${r.commission != null ? ' · tu gagnes ' + F(r.commission) : ''}</div></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>${r.code ? `<button class="btn" data-m>${I('chat')} Envoyer dans Mon Wi-Fi</button>` : ''}<button class="btn ghost" data-x>Fermer</button></div>`,
     (el, close) => { $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, intl); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
@@ -1305,7 +1317,7 @@
       <label class="f">Numéro du client</label><input class="in" id="shp" type="tel" inputmode="tel" value="${esc(phone || '')}" placeholder="07 00 00 00 00">
       <div class="stack"><button class="btn" id="shg">${I('chat')} Envoyer</button></div>
       ${threads.length ? `<div class="sec-title">Ou choisis sa conversation</div><div class="list" style="max-height:38vh;overflow:auto">${threads.map((t) => `<div class="item" data-th="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div><div class="tx"><b>${esc(t.name)}</b><span>${t.phone ? '+' + esc(t.phone) + ' · ' : ''}${ago(t.last_at)}</span></div></div>`).join('')}</div>` : ''}
-      <button class="btn ghost" id="shx" style="margin-top:8px">Annuler</button>`, (el, close) => {
+      <button class="btn ghost mt-8" id="shx">Annuler</button>`, (el, close) => {
       const send = async (body) => {
         try { await api('/support/send-code', { body: { code, zone: S.zone, ...body } }); close(); toast('Code envoyé dans Mon Wi-Fi ✓'); }
         catch (e) { oops(e); }
@@ -1318,13 +1330,13 @@
   VIEWS.sell = async (v) => {
     if (S.role === 'admin') return adminSell(v);
     const me = await loadMe();
-    setTitle(me.name, '📶 ' + me.zone + (me.level === 2 && me.parent ? ' · détaillant de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
+    setTitle(me.name, me.zone + (me.level === 2 && me.parent ? ' · détaillant de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
     let chosen = null;
     v.innerHTML = `${balanceCard(me)}${me.perms?.sell ? `<div class="sec-title">Choisis le forfait</div>
       <div class="offers">${me.offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>
         <small>tu paies ${F(o.cost)} · +${F(o.price - o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small></button>`).join('')}</div>
       <label class="f">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
-      <button class="btn" id="sg" style="margin-top:14px" disabled>Choisis un forfait</button>` : `<div class="card">${emptyBox('ban', 'Le gérant ne t\'a pas donné le droit de vendre des codes.')}</div>`}`;
+      <button class="btn mt-14" id="sg" disabled>Choisis un forfait</button>` : `<div class="card">${emptyBox('ban', 'Le gérant ne t\'a pas donné le droit de vendre des codes.')}</div>`}`;
     if (!me.perms?.sell) return;
     $('.offers', v).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
       $$('.offer', v).forEach((x) => x.classList.toggle('sel', x === b)); chosen = me.offers.find((o) => String(o.id) === b.dataset.o);
@@ -1341,7 +1353,7 @@
     setTitle('Mes codes', S.me?.name);
     const d = await api('/codes?days=' + rDays);
     const st = (c) => c.disabled ? '<span class="badge b-bad">Suspendu</span>' : c.expired || (c.expires_at && new Date(c.expires_at) < new Date()) ? '<span class="badge b-mu">Terminé</span>'
-      : c.online ? '<span class="badge b-br">🟢 Connecté</span>' : c.first_used_at ? '<span class="badge b-ok">En cours</span>' : '<span class="badge b-ok">Pas utilisé</span>';
+      : c.online ? '<span class="badge b-br"><i class="dot ok"></i>Connecté</span>' : c.first_used_at ? '<span class="badge b-ok">En cours</span>' : '<span class="badge b-ok">Pas utilisé</span>';
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours']].map(([x, l]) => `<button class="chip ${rDays === x ? 'on' : ''}" data-d="${x}">${l}</button>`).join('')}</div>
       <div class="list">${d.rows.length ? d.rows.map((c, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(c.code)}</b><span>${esc(c.label)} · ${dt(c.sold_at)}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
         <div class="rt">${st(c)}<span class="note" style="display:block">+${F(c.commission)}</span></div></div>`).join('') : emptyBox('ticket', 'Aucun code vendu sur cette période.')}</div>`;
@@ -1350,7 +1362,7 @@
       const it = e.target.closest('[data-i]'); if (!it) return;
       const c = d.rows[+it.dataset.i];
       const msg = `Votre code Wi-Fi ${S.me?.zone || ''} : ${c.code} (${c.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
-      sheet(`<h2 class="code" style="font-size:26px">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
+      sheet(`<h2 class="code fs-26">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
         <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b></div>
         <div class="stack"><div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
           ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</div>`, (el, close) => {
@@ -1374,11 +1386,11 @@
     v.innerHTML = `${p.recharge ? `<div class="card"><h3>${I('users')} Recharger un compte</h3>
         <label class="f">Identifiant du compte client</label><input class="in" id="ra" autocapitalize="none" placeholder="Ex : 0707840431">
         <label class="f">Forfait</label><select class="in" id="ro">${me.offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)} (tu paies ${F(o.cost)})</option>`).join('')}</select>
-        <button class="btn" id="rg" style="margin-top:14px">Recharger</button></div>` : ''}
+        <button class="btn mt-14" id="rg">Recharger</button></div>` : ''}
       ${p.create_accounts ? `<div class="card"><h3>${I('plus')} Nouveau compte client</h3>
         <label class="f">Nom du client</label><input class="in" id="na">
         <label class="f">Téléphone (devient l'identifiant)</label><input class="in" id="np" type="tel" inputmode="tel">
-        <button class="btn soft" id="ng" style="margin-top:14px">Créer le compte</button></div>` : ''}`;
+        <button class="btn soft mt-14" id="ng">Créer le compte</button></div>` : ''}`;
     if ($('#rg', v)) $('#rg', v).onclick = async () => {
       const o = me.offers.find((x) => String(x.id) === $('#ro', v).value);
       if (!$('#ra', v).value.trim()) return toast('Entre l\'identifiant du compte', true);
@@ -1387,8 +1399,8 @@
     };
     if ($('#ng', v)) $('#ng', v).onclick = async () => {
       try { const r = await api('/accounts', { body: { name: $('#na', v).value, phone: $('#np', v).value } });
-        sheet(`<h2>Compte créé</h2><div class="sub">À donner au client</div><div class="bigcode code" style="font-size:24px">${esc(r.login)}</div>
-          <div style="text-align:center">Mot de passe : <b class="code" style="font-size:20px">${esc(r.password)}</b></div>`);
+        sheet(`<h2>Compte créé</h2><div class="sub">À donner au client</div><div class="bigcode code fs-24">${esc(r.login)}</div>
+          <div class="tc">Mot de passe : <b class="code fs-20">${esc(r.password)}</b></div>`);
         if ($('#ra', v)) $('#ra', v).value = r.login; $('#na', v).value = ''; $('#np', v).value = '';
       } catch (x) { oops(x); }
     };
@@ -1415,7 +1427,7 @@
         <button class="chip ${msgFilter === 'closed' ? 'on' : ''}" data-f="closed">Terminées<span class="n">${d.list.filter((t) => t.closed).length}</span></button></div>
       <div class="list">${list.map((t) => `<div class="item" data-t="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
         <div class="tx"><b>${esc(t.name)} ${t.unread ? `<span class="badge b-bad">${t.unread} nouveau${t.unread > 1 ? 'x' : ''}</span>` : ''}</b>
-        <span>${t.last_admin ? '↩ ' + esc(t.last_author || 'Gérant') + ' : ' : ''}${esc((t.last_body || '').slice(0, 70))}</span></div>
+        <span>${t.last_admin ? esc(t.last_author || 'Gérant') + ' : ' : ''}${esc((t.last_body || '').slice(0, 70))}</span></div>
         <div class="rt"><span class="note">${ago(t.last_at)}</span></div></div>`).join('') || emptyBox('chat', msgFilter === 'open' ? 'Aucun message en attente.' : 'Aucune conversation terminée.')}</div>`;
     if (S.sub) bindBack(v);
     bindTabs();
@@ -1441,7 +1453,7 @@
     const d = await api('/team' + q);
     v.innerHTML = `${S.sub ? back() : ''}${tabs}
       <p class="note">${adm ? 'Une conversation avec chaque revendeur et détaillant. Les crédits envoyés y apparaissent automatiquement.' : 'Ta conversation avec ' + (S.me?.parent ? 'ton grossiste et ' : '') + 'le gérant' + (S.me?.perms?.subs ? ', et une avec chacun de tes détaillants.' : '.')}</p>
-      ${boss ? `<button class="btn ghost" id="tann" style="margin-bottom:10px">${I('chat')} Annonce à ${adm ? 'tous les revendeurs' : 'tous mes détaillants'}</button>` : ''}
+      ${boss ? `<button class="btn ghost mb-10" id="tann">${I('chat')} Annonce à ${adm ? 'tous les revendeurs' : 'tous mes détaillants'}</button>` : ''}
       <div class="list">${d.list.map((t) => `<div class="item" data-tt="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
         <div class="tx"><b>${esc(t.name)} ${t.unread ? `<span class="badge b-bad">${t.unread} nouveau${t.unread > 1 ? 'x' : ''}</span>` : ''}</b>
         <span>${t.last_body ? (t.last_mine ? 'Toi : ' : '') + esc(t.last_body.slice(0, 70)) : esc(t.role)}</span></div>
@@ -1480,10 +1492,10 @@
       <div class="card"><h3>Nouvelle annonce</h3>
         <textarea class="in" id="nwb" rows="3" maxlength="500" placeholder="Ex : coupure de courant prévue samedi de 8 h à 12 h"></textarea>
         <label class="f" for="nwd">Affichée pendant</label><select class="in" id="nwd"><option value="1">1 jour</option><option value="3" selected>3 jours</option><option value="7">7 jours</option><option value="30">30 jours</option></select>
-        <button class="btn" id="nwg" style="margin-top:12px">Publier dans Mon Wi-Fi</button>
+        <button class="btn mt-12" id="nwg">Publier dans Mon Wi-Fi</button>
         <p class="note" style="margin:8px 0 0">Tous les clients de la zone la voient en haut de leur application.</p></div>
       <div class="sec-title">Annonces</div>
-      <div class="list">${list.map((n) => `<div class="item"><div class="tx"><b style="white-space:normal">${esc(n.body)}</b>
+      <div class="list">${list.map((n) => `<div class="item"><div class="tx"><b class="wsn">${esc(n.body)}</b>
         <span>${dt(n.created_at)} · ${n.live ? "jusqu'au " + dt(n.ends_at) : 'terminée'}</span></div>
         ${n.live ? `<button class="btn danger sm" data-nx="${n.id}">Arrêter</button>` : '<span class="badge b-mu">terminée</span>'}</div>`).join('') || emptyBox('chat', 'Aucune annonce.')}</div>`;
     if (S.sub) bindBack(v);
@@ -1504,23 +1516,23 @@
   VIEWS.livebw = async (v) => {
     setTitle('Bande passante en direct', zoneObj().name);
     const tok = ++bwTok, here = S.sub || S.view;
-    const KIND = { code: ['🎟️', 'Avec code'], free: ['🔓', 'Accès libre'], none: ['⏳', 'Sans code'] };
-    const ico = (x) => ({ phone: '📱', tablet: '📟', pc: '💻', tv: '📺' })[x.dt] || KIND[x.kind][0];
+    const KIND = { code: ['ticket', 'Avec code'], free: ['unlock', 'Accès libre'], none: ['clock', 'Sans code'] };
+    const ico = (x) => I(({ phone: 'mobile', tablet: 'tablet', pc: 'laptop', tv: 'tv' })[x.dt] || KIND[x.kind][0]);
     v.innerHTML = `${back()}<div id="bwTop"></div>
       <div class="chips">${[['all', 'Tous'], ['code', 'Avec code'], ['free', 'Accès libres'], ['none', 'Sans code']].map(([k, l]) => `<button class="chip ${bwF === k ? 'on' : ''}" data-bf="${k}">${l}<span class="n" data-bn="${k}"></span></button>`).join('')}</div>
-      <div class="list" id="bwList"><p class="note">Chargement…</p></div>
-      <p class="note" style="margin-top:10px">Mis à jour toutes les 10 s pendant que cet écran est ouvert. Le volume « aujourd’hui » compte aussi les appareils sans code et les accès libres.</p>`;
+      <div class="list" id="bwList">${loading()}</div>
+      <p class="note mt-10">Mis à jour toutes les 10 s pendant que cet écran est ouvert. Le volume « aujourd’hui » compte aussi les appareils sans code et les accès libres.</p>`;
     bindBack(v);
     $$('[data-bf]', v).forEach((b) => { b.onclick = () => { bwF = b.dataset.bf; $$('[data-bf]', v).forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
     let d = null;
     function draw() {
       if (!d) return;
       const tot = d.total || d.sum, max = Math.max(1, tot.down, d.sum.down);
-      $('#bwTop', v).innerHTML = `<div class="kpi hero" style="margin-bottom:12px"><div style="display:flex;justify-content:space-around;text-align:center;gap:10px">
-        <div><div style="font-size:12px;opacity:.8">↓ Réception</div><b style="font-size:26px">${rate(tot.down)}</b></div>
-        <div><div style="font-size:12px;opacity:.8">↑ Envoi</div><b style="font-size:26px">${rate(tot.up)}</b></div>
-        <div><div style="font-size:12px;opacity:.8">Appareils</div><b style="font-size:26px">${d.list.length}</b></div></div>
-        <div style="text-align:center;font-size:12px;opacity:.75;margin-top:6px">${d.age == null ? 'En attente du premier relevé du routeur (jusqu’à 1 min)…' : d.age > 40 ? '⚠️ dernier relevé il y a ' + d.age + ' s' : '● en direct · relevé il y a ' + d.age + ' s'}</div></div>`;
+      $('#bwTop', v).innerHTML = `<div class="kpi hero mb-12"><div style="display:flex;justify-content:space-around;text-align:center;gap:10px">
+        <div><div class="fine">↓ Réception</div><b class="fs-26">${rate(tot.down)}</b></div>
+        <div><div class="fine">↑ Envoi</div><b class="fs-26">${rate(tot.up)}</b></div>
+        <div><div class="fine">Appareils</div><b class="fs-26">${d.list.length}</b></div></div>
+        <div style="text-align:center;font-size:12px;opacity:.75;margin-top:6px">${d.age == null ? 'En attente du premier relevé du routeur (jusqu’à 1 min)…' : d.age > 40 ? 'Dernier relevé il y a ' + d.age + ' s' : '● en direct · relevé il y a ' + d.age + ' s'}</div></div>`;
       ['all', 'code', 'free', 'none'].forEach((k) => { const n = $(`[data-bn="${k}"]`, v); if (n) n.textContent = k === 'all' ? d.list.length : d.list.filter((x) => x.kind === k).length; });
       const l = d.list.filter((x) => bwF === 'all' || x.kind === bwF);
       $('#bwList', v).innerHTML = l.map((x) => {
@@ -1528,7 +1540,7 @@
         const sub = [x.code ? `<span class="code">${esc(x.code)}</span>${x.plan ? ' · ' + esc(x.plan) : ''}` : KIND[x.kind][1], x.ip, x.phone ? '+' + esc(x.phone) : '',
           (x.today_dl + x.today_ul) > 0 ? 'aujourd’hui ' + vol(x.today_dl + x.today_ul) : ''].filter(Boolean).join(' · ');
         return `<div class="item" style="cursor:default;display:block"><div style="display:flex;gap:10px;align-items:center"><div class="av">${ico(x)}</div>
-          <div class="tx" style="flex:1;min-width:0"><b>${esc(nm)}</b><span>${sub}</span></div>
+          <div class="tx f1 mw0"><b>${esc(nm)}</b><span>${sub}</span></div>
           <div class="rt" style="text-align:right;white-space:nowrap"><b>↓ ${rate(x.down)}</b><span class="note">↑ ${rate(x.up)}</span></div></div>
           <div style="height:6px;border-radius:3px;background:var(--line);margin-top:8px;overflow:hidden"><div style="height:100%;width:${Math.min(100, pct)}%;background:linear-gradient(90deg,var(--brand2),var(--accent));transition:width .6s"></div></div>
           ${x.down > 0 ? `<div class="note" style="font-size:12px;margin-top:2px">${pct} % du débit reçu</div>` : ''}</div>`;
@@ -1550,7 +1562,7 @@
     const d = await api('/clients?' + q + 'q=' + encodeURIComponent(cliQ));
     const nm = (c) => `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Sans nom';
     v.innerHTML = `${back()}<p class="note">Les clients créent leur compte dans Mon Wi-Fi avec leur numéro. Touche un client pour l'appeler, lui écrire ou voir ses codes.</p>
-      <input class="in" id="cq" type="search" placeholder="Chercher un nom ou un numéro" value="${esc(cliQ)}" style="margin-bottom:10px">
+      <input class="in mb-10" id="cq" type="search" placeholder="Chercher un nom ou un numéro" value="${esc(cliQ)}">
       <div class="note" style="margin:0 2px 8px">${d.list.length} client${d.list.length > 1 ? 's' : ''}</div>
       <div class="list">${d.list.map((c, i) => `<div class="item" data-i="${i}"><div class="av">${esc(nm(c)[0].toUpperCase())}</div>
         <div class="tx"><b>${esc(nm(c))} ${c.valid ? '<span class="badge b-br">code actif</span>' : ''}</b><span>+${esc(c.phone)} · ${c.codes} code${c.codes > 1 ? 's' : ''}${c.data_30 > 0 ? ' · ' + vol(c.data_30) + ' (30 j)' : ''}</span></div>
@@ -1564,15 +1576,15 @@
       try { codes = (await api('/clients/' + c.id + (adm ? '?' + zq() : ''))).codes; } catch (x) {}
       const st = (k) => k.merged ? 'ajouté' : k.expired ? 'terminé' : k.disabled ? 'suspendu' : k.first_used_at ? 'en cours' : 'pas encore utilisé';
       sheet(`<h2>${esc(nm(c))}</h2><div class="sub">+${esc(c.phone)} · compte créé ${dt(c.created_at)} · vu ${ago(c.last_seen_at)}</div>
-        <div class="grid2"><a class="btn" href="tel:+${tel}" style="text-decoration:none">${I('phone')} Appeler</a><a class="btn wa" href="https://wa.me/${tel}" target="_blank" rel="noopener" style="text-decoration:none">WhatsApp</a></div>
-        <div class="grid2" style="margin-top:8px"><a class="btn soft" href="sms:+${tel}" style="text-decoration:none">SMS</a><button class="btn soft" id="ccp">Copier le numéro</button></div>
-        <div class="sec-title" style="margin-top:14px">Ses codes</div>
+        <div class="grid2"><a class="btn tdn" href="tel:+${tel}">${I('phone')} Appeler</a><a class="btn wa tdn" href="https://wa.me/${tel}" target="_blank" rel="noopener">WhatsApp</a></div>
+        <div class="grid2 mt-8"><a class="btn soft tdn" href="sms:+${tel}">SMS</a><button class="btn soft" id="ccp">Copier le numéro</button></div>
+        <div class="sec-title mt-14">Ses codes</div>
         <div class="list">${codes.map((k) => `<div class="item" style="cursor:default"><div class="tx"><b class="code">${esc(k.code)}</b><span>${esc(k.label)} · ${st(k)}${k.data_b > 0 ? ' · ' + vol(k.data_b) : ''} · ${dt(k.first_used_at || k.sold_at)}</span></div></div>`).join('') || '<p class="note">Aucun code dans cette zone.</p>'}</div>
         ${adm ? '<div class="stack"><button class="btn ghost" id="cpin">Code de verrouillage oublié : en donner un nouveau</button></div>' : ''}`, (el) => {
         $('#ccp', el).onclick = () => copy('+' + tel);
         if ($('#cpin', el)) $('#cpin', el).onclick = async () => {
           if (!await confirmSheet('Nouveau code de verrouillage ?', 'Un code à 4 chiffres est créé : donne-le au client au téléphone. Il pourra le changer dans Mon Wi-Fi. Vérifie bien que c’est lui.', 'Créer le code')) return;
-          try { const r = await api('/clients/' + c.id + '/pin', { body: { zone: S.zone } }); sheet(`<h2>Nouveau code de ${esc(nm(c))}</h2><div class="bigcode code">${esc(r.pin)}</div><div class="sub" style="text-align:center">Donne-le au client (+${esc(c.phone)}). Il le changera dans Mon Wi-Fi → Compte.</div>`); }
+          try { const r = await api('/clients/' + c.id + '/pin', { body: { zone: S.zone } }); sheet(`<h2>Nouveau code de ${esc(nm(c))}</h2><div class="bigcode code">${esc(r.pin)}</div><div class="sub tc">Donne-le au client (+${esc(c.phone)}). Il le changera dans Mon Wi-Fi → Compte.</div>`); }
           catch (x) { oops(x); }
         };
       });
@@ -1584,19 +1596,19 @@
     setTitle(adm ? 'Moyens de paiement' : 'Paiements par lien', adm ? zoneObj().name : S.me?.zone);
     const d = await api('/wave' + q);
     // le gérant choisit les moyens proposés aux clients (application Mon Wi-Fi et portail) et le numéro qui reçoit chacun
-    const z = adm ? zoneObj() : null, PO = [['wave', '🔵 Wave'], ['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money']];
+    const z = adm ? zoneObj() : null, PO = [['wave', 'Wave'], ['orange', 'Orange Money'], ['mtn', 'MTN MoMo'], ['moov', 'Moov Money']];
     const zo = z ? { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) } : {}, zn = (z && z.pay_nums) || {};
     const hl = z ? await fetch('/api/health', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})) : {};
     const opsCard = z ? `<details class="item" style="display:block;cursor:default" ${Object.keys(zn).length ? '' : 'open'}><summary style="font-weight:800;cursor:pointer;padding:4px 0">Moyens de paiement proposés aux clients</summary>
-      <p class="note" style="margin:8px 0">Coche ceux que les clients peuvent choisir, décoche pour les retirer. Mets le <b>numéro qui reçoit</b> l'argent : le client y envoie le montant, puis tu valides ici.</p>
+      <p class="note my-8">Coche ceux que les clients peuvent choisir, décoche pour les retirer. Mets le <b>numéro qui reçoit</b> l'argent : le client y envoie le montant, puis tu valides ici.</p>
       <p class="note" style="margin:8px 0;font-weight:700;color:${hl.wave === 'automatique' ? '#18876C' : 'inherit'}">${hl.wave === 'automatique' ? 'Wave : paiement confirmé automatiquement (le code s’affiche tout seul).' : 'Wave automatique : pas encore branché (clé API Wave à mettre sur Railway).'}</p>
       ${PO.map(([k, l]) => `<div style="display:flex;gap:10px;align-items:center;margin:8px 0"><label style="display:flex;gap:10px;align-items:center;font-weight:700;min-width:150px"><input type="checkbox" data-po="${k}" ${zo[k] ? 'checked' : ''} style="width:22px;height:22px"> ${l}</label>
         <input class="in" data-pn="${k}" value="${esc(zn[k] || '')}" placeholder="Numéro qui reçoit" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0;margin:0"></div>`).join('')}
-      <button class="btn" id="poSave" style="margin-top:8px">Enregistrer</button></details>` : '';
+      <button class="btn mt-8" id="poSave">Enregistrer</button></details>` : '';
     v.innerHTML = `${back()}${opsCard}<p class="note">Ouvre <b>Wave Business</b>, <b>Orange Money</b>, <b>MTN MoMo</b> ou <b>Moov Money</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
       <div class="list">${d.list.map((p, i) => `<div class="item" style="align-items:flex-start;cursor:default">
         ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-img="${i}" style="width:74px;height:120px;object-fit:cover;border-radius:10px;flex:none;cursor:zoom-in">` : ''}
-        <div class="tx"><b>${({ OM: '🟠 Orange Money', MTN: '🟡 MTN MoMo', MOOV: '🔵 Moov Money' })[p.method] || '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${p.proof_at ? dt(p.proof_at) : 'sans capture : vérifie ce numéro'}${p.recharge ? ' · recharge' : ''}</span>
+        <div class="tx"><b>${({ OM: '<i class="dot om"></i>Orange Money', MTN: '<i class="dot mtn"></i>MTN MoMo', MOOV: '<i class="dot moov"></i>Moov Money' })[p.method] || '<i class="dot wave"></i>Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${p.proof_at ? dt(p.proof_at) : 'sans capture : vérifie ce numéro'}${p.recharge ? ' · recharge' : ''}</span>
           <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-ok="${p.id}">✓ Valider</button><button class="btn ghost sm" data-no="${p.id}">✕ Refuser</button></div></div></div>`).join('')
         || emptyBox('wallet', 'Aucun paiement à vérifier.')}</div>`;
     bindBack(v);
@@ -1639,7 +1651,7 @@
       const me = !!m.from_admin, body = m.code ? m.body.replace(/^🎟️\s*/, '') : m.body, tag = { annonce: 'Annonce', credit: 'Crédit', ask: 'Demande de crédit' }[m.kind];
       return `<div class="bb${me ? ' me' : ''}${first ? ' first' : ''}${m.pend ? ' pend' : ''}">${tag ? `<div class="au">${tag}</div>` : me && first && !team ? `<div class="au">${esc(m.author || 'Gérant')}</div>` : ''}`
         + `<span class="tx">${esc(body)}</span>${m.code ? `<div class="cd">${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : ''}`
-        + `<span class="mt">${m.pend ? '' : hm(m.created_at)}${me ? ` <span class="tk${seen ? ' seen' : ''}">${m.pend ? '🕓' : '✓✓'}</span>` : ''}</span></div>`;
+        + `<span class="mt">${m.pend ? '' : hm(m.created_at)}${me ? ` <span class="tk${seen ? ' seen' : ''}">${m.pend ? I('clock') : '✓✓'}</span>` : ''}</span></div>`;
     };
     const thread = (x) => {
       let out = '', day = '', prev = null;
@@ -1661,7 +1673,7 @@
     layer.innerHTML = `<div class="chat" role="dialog" aria-modal="true">
       <header class="ch-h"><button class="ch-ic" id="cb" aria-label="Retour"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
         <div class="ch-t"><b>${esc(t.name)}</b><div id="csub">${sub()}</div></div>
-        ${tel ? `<a class="ch-ic" href="tel:+${tel}" aria-label="Appeler">📞</a>` : ''}<button class="ch-ic" id="cm" aria-label="Menu">⋮</button></header>
+        ${tel ? `<a class="ch-ic" href="tel:+${tel}" aria-label="Appeler">${I('phone')}</a>` : ''}<button class="ch-ic" id="cm" aria-label="Menu">⋮</button></header>
       <div class="ch-menu" id="cmenu" hidden>
         ${team ? '' : `<button id="mclose">${t.closed ? 'Rouvrir la conversation' : 'Marquer comme terminée'}</button>`}
         ${tel ? `<a href="https://wa.me/${tel}" target="_blank" rel="noopener">Écrire sur WhatsApp</a><button id="ccopy">Copier le numéro</button>` : ''}
@@ -1736,12 +1748,12 @@
       const form = () => {
         box.innerHTML = t.boss
           ? `<b>Envoyer du crédit à ${esc(t.name)}</b><div class="note">Solde actuel : ${F(t.balance || 0)}${adm ? '' : ' · pris sur ton solde'}. Un montant négatif le reprend.</div>
-            <input class="in" id="tca" type="number" inputmode="numeric" placeholder="Montant en F" style="margin-top:8px">
-            ${adm ? '<input class="in" id="tcn" maxlength="120" placeholder="Note (facultatif) : ex. payé en espèces" style="margin-top:8px">' : ''}
-            <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-tx>Fermer</button><button class="btn" id="tcg">Envoyer</button></div>`
+            <input class="in mt-8" id="tca" type="number" inputmode="numeric" placeholder="Montant en F">
+            ${adm ? '<input class="in mt-8" id="tcn" maxlength="120" placeholder="Note (facultatif) : ex. payé en espèces">' : ''}
+            <div class="grid2 mt-8"><button class="btn ghost" data-tx>Fermer</button><button class="btn" id="tcg">Envoyer</button></div>`
           : `<b>Demander du crédit</b><div class="note">Ta demande arrive dans la conversation avec ${esc(t.name)}.</div>
-            <input class="in" id="tca" type="number" inputmode="numeric" placeholder="Montant en F" style="margin-top:8px">
-            <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-tx>Fermer</button><button class="btn" id="tcg">Demander</button></div>`;
+            <input class="in mt-8" id="tca" type="number" inputmode="numeric" placeholder="Montant en F">
+            <div class="grid2 mt-8"><button class="btn ghost" data-tx>Fermer</button><button class="btn" id="tcg">Demander</button></div>`;
         $('[data-tx]', box).onclick = () => { box.hidden = true; };
         let armed = false;
         $('#tcg', box).onclick = async () => {
@@ -1766,17 +1778,17 @@
     } else {
       // ---- bouton « + » (comme WhatsApp) : vendre un forfait au client (vente enregistrée, code envoyé dans sa conversation)
       const box = $('#mplus', el);
-      const tile = (k, ic, l) => `<button class="btn ghost" data-pm="${k}" style="flex-direction:column;height:auto;padding:12px 6px;gap:4px;font-size:13px"><span style="font-size:24px">${ic}</span>${l}</button>`;
-      const menu = () => { box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${tile('sell', '🎟️', 'Vendre un forfait')}${tile('code', '🔑', 'Code déjà vendu')}${tile('x', '✕', 'Fermer')}</div>`; };
+      const tile = (k, ic, l) => `<button class="btn ghost tile" data-pm="${k}">${I(ic)}${l}</button>`;
+      const menu = () => { box.innerHTML = `<div class="grid3">${tile('sell', 'ticket', 'Vendre un forfait')}${tile('code', 'key', 'Code déjà vendu')}${tile('x', 'close', 'Fermer')}</div>`; };
       const sellView = async () => {
         let plans = [];
         if (adm) plans = ((await api(`/stats?${zq()}&days=1`).catch(() => ({}))).stock || []).filter((x) => x.active).map((x) => ({ ...x, stock: x.free }));
         else { const me = await loadMe(); if (!me.perms?.sell) { box.innerHTML = `<p class="note">Le gérant ne t'a pas donné le droit de vendre des codes.</p>`; return; } plans = me.offers; }
         let chosen = null, armed = false;
         box.innerHTML = `<b>Vendre un forfait à ${esc(t.name)}</b><div class="note">${adm ? 'La vente est enregistrée' : 'Le prix coûtant est débité de ton solde'} et le code arrive dans sa conversation Mon Wi-Fi.</div>
-          <div class="offers" style="margin:8px 0">${plans.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>${adm ? `<small>${o.stock > 0 ? N(o.stock) + ' en stock' : 'épuisé'}</small>` : ''}${o.cost != null ? `<small>tu paies ${F(o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small>` : ''}</button>`).join('') || '<p class="note">Aucun forfait.</p>'}</div>
+          <div class="offers my-8">${plans.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>${adm ? `<small>${o.stock > 0 ? N(o.stock) + ' en stock' : 'épuisé'}</small>` : ''}${o.cost != null ? `<small>tu paies ${F(o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small>` : ''}</button>`).join('') || '<p class="note">Aucun forfait.</p>'}</div>
           ${adm ? '<select class="in" id="mpm"><option value="ESPECES">Payé en espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>' : ''}
-          <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mps" disabled>Choisis un forfait</button></div>`;
+          <div class="grid2 mt-8"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mps" disabled>Choisis un forfait</button></div>`;
         const go = $('#mps', box);
         $('.offers', box).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
           $$('.offer', box).forEach((x) => x.classList.toggle('sel', x === b)); chosen = plans.find((o) => String(o.id) === b.dataset.o); armed = false;
@@ -1794,7 +1806,7 @@
       };
       const codeView = () => {
         box.innerHTML = `<b>Envoyer un code déjà vendu</b><input class="in" id="mpc" placeholder="Code du ticket" autocapitalize="characters" style="text-transform:uppercase;margin-top:8px">
-          <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mpcs">Envoyer</button></div>`;
+          <div class="grid2 mt-8"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mpcs">Envoyer</button></div>`;
         $('#mpcs', box).onclick = async () => {
           const code = $('#mpc', box).value.trim(); if (!code) return;
           try { await api('/support/send-code', { body: { zone: S.zone, thread: id, code } }); box.hidden = true; toast('Code envoyé ✓'); } catch (e) { oops(e); }
@@ -1819,9 +1831,9 @@
     const d = await api('/subs');
     const my = S.me?.perms || {};
     const PL = { sell: 'Vendre', recharge: 'Recharger', create_accounts: 'Créer des comptes', stats: 'Statistiques', codes: 'Voir ses codes', suspend: 'Suspendre ses codes', phones: 'Voir les numéros' };
-    const boxes = (p) => Object.entries(PL).filter(([k]) => my[k]).map(([k, l]) => `<label style="display:flex;gap:10px;align-items:center;padding:6px 0"><input type="checkbox" data-pk="${k}" ${p[k] ? 'checked' : ''} style="width:20px;height:20px"> ${l}</label>`).join('');
+    const boxes = (p) => Object.entries(PL).filter(([k]) => my[k]).map(([k, l]) => `<label style="display:flex;gap:10px;align-items:center;padding:6px 0"><input type="checkbox" data-pk="${k}" ${p[k] ? 'checked' : ''} class="ic-20"> ${l}</label>`).join('');
     v.innerHTML = `${back()}<p class="note">Ta commission : ${d.my_pct} %. Sur chaque vente d'un détaillant, tu gagnes la différence avec sa commission.</p>
-      <button class="btn" id="nd" style="margin-bottom:12px">${I('plus')} Nouveau détaillant</button>
+      <button class="btn mb-12" id="nd">${I('plus')} Nouveau détaillant</button>
       <div class="list">${d.rows.length ? d.rows.map((x, i) => `<div class="item" data-i="${i}"><div class="av">${esc(x.name[0].toUpperCase())}</div><div class="tx"><b>${esc(x.name)} ${x.active ? '' : '<span class="badge b-bad">suspendu</span>'}</b>
         <span>${esc(x.login)} · ${x.commission_pct} % · 30 j ${F(x.month)} · ta part +${F(x.my_share)}</span></div><div class="rt"><b>${F(x.balance)}</b><span class="note">solde</span></div></div>`).join('') : emptyBox('store', 'Aucun détaillant pour l\'instant.')}</div>`;
     bindBack(v);
@@ -1834,8 +1846,8 @@
         const perms = {}; $$('[data-pk]', el).forEach((c) => { perms[c.dataset.pk] = c.checked; });
         try { const r = await api('/subs', { body: { name: $('#dn', el).value, phone: $('#dp', el).value, commission: $('#dc', el).value, perms } });
           const msg = `Ton accès WiFi Pro : identifiant ${r.login}, mot de passe ${r.password}`;
-          $('#dr', el).innerHTML = `<div class="card" style="margin-top:12px;background:var(--ok-bg);text-align:center"><div class="bigcode code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
-            <div class="grid2" style="margin-top:10px"><button class="btn soft" id="c">Copier</button><button class="btn wa" id="w">WhatsApp</button></div></div>`;
+          $('#dr', el).innerHTML = `<div class="card mt-12 tone-ok tc"><div class="bigcode code fs-22">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
+            <div class="grid2 mt-10"><button class="btn soft" id="c">Copier</button><button class="btn wa" id="w">WhatsApp</button></div></div>`;
           $('#c', el).onclick = () => copy(msg); $('#w', el).onclick = () => shareWA(msg); VIEWS.rsubs(v);
         } catch (x) { oops(x); }
       };
@@ -1845,7 +1857,7 @@
       const x = d.rows[+it.dataset.i];
       sheet(`<h2>${esc(x.name)}</h2><div class="sub">${esc(x.login)} · solde ${F(x.balance)} · aujourd'hui ${F(x.today)}</div>
         <label class="f">Transférer de ton solde (négatif = reprendre)</label><input class="in" id="ta" type="number" inputmode="numeric" placeholder="Ex : 5000">
-        <button class="btn" data-t style="margin-top:10px">${I('wallet')} Transférer</button>
+        <button class="btn mt-10" data-t>${I('wallet')} Transférer</button>
         <label class="f">Ses droits</label><div>${boxes(x.perms)}</div>
         <label class="f">Sa commission (%)</label><input class="in" id="tc" type="number" inputmode="decimal" value="${x.commission_pct}">
         <div class="stack"><button class="btn soft" data-s>Enregistrer droits et commission</button><button class="btn ghost" data-p>Nouveau mot de passe</button>

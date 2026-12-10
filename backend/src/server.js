@@ -370,6 +370,8 @@ const migrated = (async () => {
     'create index if not exists tickets_redeemed on tickets(redeemed_acct) where redeemed_acct is not null',
     'create index if not exists tickets_payment on tickets(payment_id) where payment_id is not null',
     'create index if not exists accounts_login_lower on accounts(lower(login))',
+    // forfaits des promos : intitulé sans emoji (« Promo · … » au lieu de « 🎁 … »)
+    "update pricings set label = left('Promo · ' || substr(label, 3), 30) where promo and label like '🎁 %'",
     // Messagerie d'équipe : une conversation par revendeur et son responsable (le gérant, ou son grossiste pour un détaillant)
     `create table if not exists team_threads (
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade,
@@ -4439,7 +4441,7 @@ app.post('/api/admin/promos', async (req, res) => {
     try {
       await c.query('begin');
       const { rows: [p] } = await c.query(`insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb,active,promo)
-         values($1,'tmp',$2,0,$3,999,'smartphone',$4,$5,$8,$6,$7,false,true) returning id`, [z.id, ('🎁 ' + f.title).slice(0, 30), uptime, up, down, shared ? durSec(uptime) : validity, data, users]);
+         values($1,'tmp',$2,0,$3,999,'smartphone',$4,$5,$8,$6,$7,false,true) returning id`, [z.id, ('Promo · ' + f.title).slice(0, 30), uptime, up, down, shared ? durSec(uptime) : validity, data, users]);
       await c.query("update pricings set profile='F' || id where id=$1", [p.id]);
       const keys = Object.keys(f), ph = keys.map((_, i) => '$' + (i + 3)).join(',');
       const { rows: [o] } = await c.query('insert into promos(zone_id,pricing_id,' + keys.join(',') + ') values($1,$2,' + ph + ') returning id', [z.id, p.id, ...keys.map((k) => f[k])]);
