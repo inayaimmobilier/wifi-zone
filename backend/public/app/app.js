@@ -256,7 +256,7 @@
 
   // ====================================================================== COQUILLE
   const NAV = {
-    admin: [['home', 'Accueil', 'home'], ['live', 'En direct', 'live'], ['codes', 'Codes', 'ticket'], ['sales', 'Ventes', 'chart'], ['more', 'Plus', 'more']],
+    admin: [['home', 'Accueil', 'home'], ['sell', 'Vendre', 'cash'], ['live', 'En direct', 'live'], ['codes', 'Codes', 'ticket'], ['sales', 'Ventes', 'chart'], ['more', 'Plus', 'more']],
     reseller: [['sell', 'Vendre', 'cash'], ['rcodes', 'Mes codes', 'ticket'], ['rstats', 'Stats', 'chart'], ['raccounts', 'Comptes', 'users'], ['rmsg', 'Messages', 'chat'], ['more', 'Plus', 'more']],
   };
   function shell() {
@@ -293,7 +293,7 @@
   }
   function allowedR(k) {
     const p = S.me?.perms || {};
-    return !!{ sell: p.sell, rcodes: p.codes, rstats: p.stats, raccounts: p.recharge || p.create_accounts, rmsg: p.messages, more: true }[k];
+    return !!{ sell: p.sell, rcodes: p.codes, rstats: p.stats, raccounts: p.recharge || p.create_accounts, rmsg: true, more: true }[k];
   }
   function go(v, sub) { S.view = v; S.sub = sub || null; store.set('wp_view', v); render(); window.scrollTo(0, 0); }
   function setTitle(title, sub) { $('#tb-title').textContent = title; $('#tb-sub').textContent = sub || ''; }
@@ -359,7 +359,7 @@
     v.onclick = async (e) => {
       const b = e.target.closest('[data-qa]'); if (!b) return;
       const q = b.dataset.qa;
-      if (q === 'sell') return sellSheet(st.stock || []);
+      if (q === 'sell') return go('sell');
       const txt = { kick_all: ['Déconnecter tout le monde ?', 'Les clients gardent leur temps restant et devront retaper leur code.', 'Tout déconnecter'],
         backup: ['Sauvegarder le routeur ?', 'Crée la sauvegarde wz-auto dans les fichiers du routeur.', 'Sauvegarder'],
         reboot: ['Redémarrer le routeur ?', 'Tout le monde est coupé 1 à 2 minutes.', 'Redémarrer'] }[q];
@@ -369,31 +369,39 @@
   };
 
   // vente directe (espèces / Mobile Money reçu) par le gérant
-  function sellSheet(stock) {
-    const offers = stock.filter((p) => p.active);
+  async function adminSell(v) {
+    await loadZones();
+    const z = zoneObj();
+    setTitle('Vendre', z.name);
+    const st = await api(`/stats?${zq()}&days=1`);
+    const offers = (st.stock || []).filter((p) => p.active);
+    const k = st.kpi || {};
     let chosen = null;
-    sheet(`<h2>Vendre un code</h2><div class="sub">Le client te paie en espèces ou par Mobile Money : un code lui est attribué.</div>
-      <div class="offers">${offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? N(o.free) + ' en stock' : 'épuisé'}</small></button>`).join('')}</div>
-      <label class="f">Paiement</label><select class="in" id="sm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
-      <label class="f">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
-      <div class="stack"><button class="btn" id="sg" disabled>Choisis un forfait</button></div><div id="sr"></div>`, (el) => {
-      $('.offers', el).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
-        $$('.offer', el).forEach((x) => x.classList.toggle('sel', x === b)); chosen = offers.find((o) => String(o.id) === b.dataset.o);
-        $('#sg', el).disabled = false; $('#sg', el).textContent = `Vendre « ${chosen.label} » — ${F(chosen.price)}`; };
-      $('#sg', el).onclick = async () => {
-        $('#sg', el).disabled = true;
-        try {
-          const r = await api('/sell', { body: { zoneId: S.zone, pricingId: chosen.id, method: $('#sm', el).value, phone: $('#sp', el).value } });
-          const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Merci !`;
-          $('#sr', el).innerHTML = `<div class="card" style="margin-top:14px;text-align:center;background:var(--ok-bg)"><div class="note">Code à donner au client</div>
-            <div class="bigcode code">${esc(r.code)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}</div>
-            <div class="grid2" style="margin-top:12px"><button class="btn soft" id="c1">${I('copy')} Copier</button><button class="btn wa" id="w1">WhatsApp</button></div>
-            <button class="btn" id="m1" style="margin-top:10px">${I('chat')} Envoyer dans Mon Wi-Fi</button></div>`;
-          $('#m1', el).onclick = () => shareInApp(r.code, $('#sp', el).value);
-          $('#c1', el).onclick = () => copy(msg); $('#w1', el).onclick = () => shareWA(msg, $('#sp', el).value ? (zoneObj().dial_code || '225') + $('#sp', el).value.replace(/\D/g, '').replace(/^0?/, '0') : '');
-        } catch (x) { oops(x); $('#sg', el).disabled = false; }
-      };
-    });
+    v.innerHTML = `<div class="kpis"><div class="kpi hero tap" data-go="sales" data-days="1"><small>Ventes aujourd'hui</small><b>${F(k.today_gross)}</b><span>${N(k.today_tickets)} vente${k.today_tickets > 1 ? 's' : ''}</span></div></div>
+      <div class="sec-title">Choisis le forfait</div>
+      <div class="offers">${offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? N(o.free) + ' en stock' : 'épuisé'}</small></button>`).join('') || emptyBox('tag', 'Aucun forfait en vente')}</div>
+      <label class="f" for="sm">Paiement</label><select class="in" id="sm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
+      <label class="f" for="sp">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
+      <p class="note" style="margin:6px 2px 0">Avec son numéro, le code arrive aussi dans sa conversation Mon Wi-Fi s'il en a une.</p>
+      <button class="btn" id="sg" style="margin-top:14px" disabled>Choisis un forfait</button>
+      <div class="sec-title">Autres ventes</div><div class="list">
+        <div class="item" data-go="more" data-sub="accounts"><div class="av">${I('users')}</div><div class="tx"><b>Recharger un compte client</b><span>Identifiant + mot de passe, rechargeable</span></div><span class="chev">${I('chev')}</span></div>
+        <div class="item" data-go="more" data-sub="msgs"><div class="av">${I('chat')}</div><div class="tx"><b>Vendre dans une conversation</b><span>Ouvre la conversation du client, touche « + »</span></div><span class="chev">${I('chev')}</span></div></div>`;
+    if (!offers.length) return;
+    $('.offers', v).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
+      $$('.offer', v).forEach((x) => x.classList.toggle('sel', x === b)); chosen = offers.find((o) => String(o.id) === b.dataset.o);
+      $('#sg', v).disabled = false; $('#sg', v).textContent = `Vendre « ${chosen.label} » — ${F(chosen.price)}`; };
+    $('#sg', v).onclick = async () => {
+      if (!chosen) return;
+      const method = $('#sm', v).value, phone = $('#sp', v).value;
+      if (!await confirmSheet(`Vendre « ${chosen.label} » ?`, `Encaisse ${F(chosen.price)} ${method === 'ESPECES' ? 'en espèces' : 'par Mobile Money'} : la vente est enregistrée et un code est attribué.`, 'Vendre')) return;
+      $('#sg', v).disabled = true;
+      try {
+        const r = await api('/sell', { body: { zoneId: S.zone, pricingId: chosen.id, method, phone } });
+        saleResult({ ...r, commission: null }, phone, { zone: z.name || '', dial: z.dial_code || '225' });
+        adminSell(v).catch(oops);
+      } catch (x) { oops(x); $('#sg', v).disabled = false; }
+    };
   }
 
   // ====================================================================== GÉRANT : EN DIRECT
@@ -557,7 +565,7 @@
         <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? '🏪 ' + p.reseller : p.account ? '👤 ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
         <div class="rt"><b>${F(p.amount)}</b><span class="badge ${p.status === 'success' ? 'b-ok' : p.status === 'pending' ? 'b-warn' : 'b-bad'}">${p.status === 'success' ? 'payé' : esc(p.status)}</span></div></div>`).join('') || emptyBox('cash', '—')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { salesDays = +b.dataset.d; VIEWS.sales(v); } };
-    $('#sell', v).onclick = () => sellSheet(st.stock || []);
+    $('#sell', v).onclick = () => go('sell');
   };
 
   // ====================================================================== PLUS (menu)
@@ -568,7 +576,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
           ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
-          ${it('msgs', 'chat', 'Messages clients', 'Écrire au gérant : répondre aux clients')}
+          ${it('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces')}
           ${it('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, vérifier, valider')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
@@ -1284,7 +1292,7 @@
       : `Votre compte Wi-Fi ${r.account} a été rechargé : ${r.label}.`;
     const tel = String(phone || '').replace(/\D/g, ''), intl = tel ? (tel.startsWith(me.dial || '225') ? tel : (me.dial || '225') + tel) : '';
     sheet(`<div style="text-align:center"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
-      <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)} · tu gagnes ${F(r.commission)}</div></div>
+      <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}${r.commission != null ? ' · tu gagnes ' + F(r.commission) : ''}</div></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>${r.code ? `<button class="btn" data-m>${I('chat')} Envoyer dans Mon Wi-Fi</button>` : ''}<button class="btn ghost" data-x>Fermer</button></div>`,
     (el, close) => { $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, intl); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
   }
@@ -1308,6 +1316,7 @@
     });
   }
   VIEWS.sell = async (v) => {
+    if (S.role === 'admin') return adminSell(v);
     const me = await loadMe();
     setTitle(me.name, '📶 ' + me.zone + (me.level === 2 && me.parent ? ' · détaillant de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
     let chosen = null;
@@ -1385,13 +1394,23 @@
     };
   };
   // ---------- Messages des clients (« Écrire au gérant ») : le gérant, et les revendeurs à qui il les a confiés
-  let msgFilter = 'open', msgTimer = 0;
+  let msgFilter = 'open', msgTimer = 0, msgTab = 'clients';
   VIEWS.msgs = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
-    setTitle('Messages clients', adm ? zoneObj().name : S.me?.zone);
+    if (!adm && !S.me) await loadMe();
+    const canClients = adm || !!S.me?.perms?.messages;
+    if (!canClients && msgTab === 'clients') msgTab = 'team';
+    if (!adm && msgTab === 'news') msgTab = 'team';
+    const tabs = `<div class="chips">${canClients ? `<button class="chip ${msgTab === 'clients' ? 'on' : ''}" data-mt="clients">Clients</button>` : ''}
+      <button class="chip ${msgTab === 'team' ? 'on' : ''}" data-mt="team">Équipe<span class="n" id="tmn"></span></button>
+      ${adm ? `<button class="chip ${msgTab === 'news' ? 'on' : ''}" data-mt="news">Annonces clients</button>` : ''}</div>`;
+    const bindTabs = () => $$('[data-mt]', v).forEach((b) => { b.onclick = () => { msgTab = b.dataset.mt; msgTimer++; VIEWS.msgs(v).catch(oops); }; });
+    if (msgTab === 'team') return teamView(v, tabs, bindTabs);
+    if (msgTab === 'news') return newsView(v, tabs, bindTabs);
+    setTitle('Messages', adm ? zoneObj().name : S.me?.zone);
     const d = await api('/support' + q);
     const list = d.list.filter((t) => (msgFilter === 'open' ? !t.closed : t.closed));
-    v.innerHTML = `${S.sub ? back() : ''}<p class="note">Les clients t'écrivent depuis le portail Wi-Fi ou l'application Mon Wi-Fi, même sans forfait. Ta réponse s'affiche chez eux avec ton nom.</p>
+    v.innerHTML = `${S.sub ? back() : ''}${tabs}<p class="note">Les clients t'écrivent depuis le portail Wi-Fi ou l'application Mon Wi-Fi, même sans forfait. Ta réponse s'affiche chez eux avec ton nom.</p>
       <div class="chips"><button class="chip ${msgFilter === 'open' ? 'on' : ''}" data-f="open">En cours<span class="n">${d.list.filter((t) => !t.closed).length}</span></button>
         <button class="chip ${msgFilter === 'closed' ? 'on' : ''}" data-f="closed">Terminées<span class="n">${d.list.filter((t) => t.closed).length}</span></button></div>
       <div class="list">${list.map((t) => `<div class="item" data-t="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
@@ -1399,6 +1418,7 @@
         <span>${t.last_admin ? '↩ ' + esc(t.last_author || 'Gérant') + ' : ' : ''}${esc((t.last_body || '').slice(0, 70))}</span></div>
         <div class="rt"><span class="note">${ago(t.last_at)}</span></div></div>`).join('') || emptyBox('chat', msgFilter === 'open' ? 'Aucun message en attente.' : 'Aucune conversation terminée.')}</div>`;
     if (S.sub) bindBack(v);
+    bindTabs();
     $$('[data-f]', v).forEach((b) => { b.onclick = () => { msgFilter = b.dataset.f; render(); }; });
     $$('[data-t]', v).forEach((b) => { b.onclick = () => openMsg(b.dataset.t); });
     // temps réel : le serveur répond dès qu'un message arrive dans la zone, la liste se redessine aussitôt
@@ -1407,12 +1427,77 @@
       let st = d.st || '';
       while (token === msgTimer && (S.sub || S.view) === here && S.token) {
         if (document.visibilityState !== 'visible' || $('#sheet-layer').innerHTML) { await new Promise((r) => setTimeout(r, 1500)); continue; }
-        try { const n = await api('/support' + (q ? q + '&' : '?') + 'st=' + encodeURIComponent(st)); if (token !== msgTimer) return; if (n.st !== st) { render(); return; } }
+        try { const n = await api('/support' + (q ? q + '&' : '?') + 'st=' + encodeURIComponent(st)); if (token !== msgTimer || msgTab !== 'clients') return; if (n.st !== st) { render(); return; } }
         catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
       }
     })();
   };
   VIEWS.rmsg = VIEWS.msgs;
+  // ---- Équipe : gérant ↔ revendeurs, grossiste ↔ détaillants (chacun ne voit que ses conversations)
+  async function teamView(v, tabs, bindTabs) {
+    const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
+    const boss = adm || !!S.me?.perms?.subs;
+    setTitle('Messages', adm ? zoneObj().name : S.me?.zone);
+    const d = await api('/team' + q);
+    v.innerHTML = `${S.sub ? back() : ''}${tabs}
+      <p class="note">${adm ? 'Une conversation avec chaque revendeur et détaillant. Les crédits envoyés y apparaissent automatiquement.' : 'Ta conversation avec ' + (S.me?.parent ? 'ton grossiste et ' : '') + 'le gérant' + (S.me?.perms?.subs ? ', et une avec chacun de tes détaillants.' : '.')}</p>
+      ${boss ? `<button class="btn ghost" id="tann" style="margin-bottom:10px">${I('chat')} Annonce à ${adm ? 'tous les revendeurs' : 'tous mes détaillants'}</button>` : ''}
+      <div class="list">${d.list.map((t) => `<div class="item" data-tt="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
+        <div class="tx"><b>${esc(t.name)} ${t.unread ? `<span class="badge b-bad">${t.unread} nouveau${t.unread > 1 ? 'x' : ''}</span>` : ''}</b>
+        <span>${t.last_body ? (t.last_mine ? 'Toi : ' : '') + esc(t.last_body.slice(0, 70)) : esc(t.role)}</span></div>
+        <div class="rt"><span class="note">${t.last_at ? ago(t.last_at) : ''}</span></div></div>`).join('') || emptyBox('users', adm ? 'Aucun revendeur : crée-en dans Plus › Revendeurs.' : 'Aucune conversation.')}</div>`;
+    if (d.unread) $('#tmn', v).textContent = d.unread;
+    if (S.sub) bindBack(v);
+    bindTabs();
+    $$('[data-tt]', v).forEach((b) => { b.onclick = () => openMsg(b.dataset.tt, '/team'); });
+    if ($('#tann', v)) $('#tann', v).onclick = () => sheet(`<h2>Annonce à ${adm ? 'tous les revendeurs' : 'tous mes détaillants'}</h2>
+      <div class="sub">Le message arrive dans la conversation de chacun, marqué « Annonce ».</div>
+      <textarea class="in" id="anb" rows="4" maxlength="1000" placeholder="Ex : nouveau forfait 3 jours à 500 F dès demain"></textarea>
+      <div class="stack"><button class="btn" id="ang">Envoyer à tous</button></div>`, (el, close) => {
+      $('#ang', el).onclick = async () => {
+        const body = $('#anb', el).value.trim(); if (!body) return;
+        $('#ang', el).disabled = true;
+        try { const r = await api('/team-announce', { body: { zone: S.zone, body } }); close(); toast(`Annonce envoyée à ${r.sent} personne${r.sent > 1 ? 's' : ''}`); VIEWS.msgs(v).catch(oops); }
+        catch (e) { oops(e); $('#ang', el).disabled = false; }
+      };
+    });
+    // temps réel : la liste se met à jour dès qu'un message arrive
+    const token = ++msgTimer, here = S.sub || S.view;
+    (async () => {
+      let st = d.st || '';
+      while (token === msgTimer && (S.sub || S.view) === here && msgTab === 'team' && S.token) {
+        if (document.visibilityState !== 'visible' || $('#sheet-layer').innerHTML) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+        try { const n = await api('/team' + (q ? q + '&' : '?') + 'st=' + encodeURIComponent(st)); if (token !== msgTimer || msgTab !== 'team') return; if (n.st !== st) { VIEWS.msgs(v).catch(() => {}); return; } }
+        catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
+      }
+    })();
+  }
+  // ---- Annonces aux clients : affichées en haut de Mon Wi-Fi jusqu'à leur fin
+  async function newsView(v, tabs, bindTabs) {
+    setTitle('Messages', zoneObj().name);
+    const list = await api('/news?' + zq());
+    v.innerHTML = `${S.sub ? back() : ''}${tabs}
+      <div class="card"><h3>Nouvelle annonce</h3>
+        <textarea class="in" id="nwb" rows="3" maxlength="500" placeholder="Ex : coupure de courant prévue samedi de 8 h à 12 h"></textarea>
+        <label class="f" for="nwd">Affichée pendant</label><select class="in" id="nwd"><option value="1">1 jour</option><option value="3" selected>3 jours</option><option value="7">7 jours</option><option value="30">30 jours</option></select>
+        <button class="btn" id="nwg" style="margin-top:12px">Publier dans Mon Wi-Fi</button>
+        <p class="note" style="margin:8px 0 0">Tous les clients de la zone la voient en haut de leur application.</p></div>
+      <div class="sec-title">Annonces</div>
+      <div class="list">${list.map((n) => `<div class="item"><div class="tx"><b style="white-space:normal">${esc(n.body)}</b>
+        <span>${dt(n.created_at)} · ${n.live ? "jusqu'au " + dt(n.ends_at) : 'terminée'}</span></div>
+        ${n.live ? `<button class="btn danger sm" data-nx="${n.id}">Arrêter</button>` : '<span class="badge b-mu">terminée</span>'}</div>`).join('') || emptyBox('chat', 'Aucune annonce.')}</div>`;
+    if (S.sub) bindBack(v);
+    bindTabs();
+    $('#nwg', v).onclick = async () => {
+      const body = $('#nwb', v).value.trim(); if (!body) return;
+      $('#nwg', v).disabled = true;
+      try { await api('/news', { body: { zone: S.zone, body, days: +$('#nwd', v).value } }); toast('Annonce publiée'); newsView(v, tabs, bindTabs).catch(oops); }
+      catch (e) { oops(e); $('#nwg', v).disabled = false; }
+    };
+    $$('[data-nx]', v).forEach((b) => { b.onclick = async () => {
+      if (!await confirmSheet("Arrêter l'annonce ?", 'Elle disparaît de Mon Wi-Fi.', 'Arrêter', true)) return;
+      try { await api(`/news/${b.dataset.nx}?${zq()}`, { method: 'DELETE' }); newsView(v, tabs, bindTabs).catch(oops); } catch (e) { oops(e); } }; });
+  }
   // ---------- Bande passante en direct : tous les appareils (avec code, accès libres, sans code, équipements)
   let bwF = 'all', bwTok = 0;
   const rate = (b) => { b = Number(b) || 0; return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1).replace('.', ',') + ' Mb/s' : b >= 1e3 ? Math.round(b / 1e3) + ' kb/s' : (b ? b + ' b/s' : '0'); };
@@ -1538,10 +1623,10 @@
       try { await api(`/wave/${b.dataset.no}${q}`, { body: { action: 'no', note, zone: S.zone } }); toast('Refusé'); render(); } catch (e) { oops(e); render(); }
     }; });
   };
-  async function openMsg(id) {
-    const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
+  async function openMsg(id, base = '/support') {
+    const adm = S.role === 'admin', q = adm ? '?' + zq() : '', team = base === '/team';
     let d;
-    try { d = await api(`/support/${id}${q}`); } catch (e) { return oops(e); }
+    try { d = await api(`${base}/${id}${q}`); } catch (e) { return oops(e); }
     const t = d.thread;
     const tel = String(t.phone || '').replace(/\D/g, '');
     const hm = (x) => new Date(x).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -1551,8 +1636,8 @@
     let pend = [];   // messages en cours d'envoi (affichés tout de suite, comme WhatsApp)
     // une bulle : nom de l'auteur (1re d'une série), texte, code à copier, heure et ✓✓ (bleus quand le client a lu)
     const bub = (m, first, seen) => {
-      const me = !!m.from_admin, body = m.code ? m.body.replace(/^🎟️\s*/, '') : m.body;
-      return `<div class="bb${me ? ' me' : ''}${first ? ' first' : ''}${m.pend ? ' pend' : ''}">${me && first ? `<div class="au">${esc(m.author || 'Gérant')}</div>` : ''}`
+      const me = !!m.from_admin, body = m.code ? m.body.replace(/^🎟️\s*/, '') : m.body, tag = { annonce: 'Annonce', credit: 'Crédit', ask: 'Demande de crédit' }[m.kind];
+      return `<div class="bb${me ? ' me' : ''}${first ? ' first' : ''}${m.pend ? ' pend' : ''}">${tag ? `<div class="au">${tag}</div>` : me && first && !team ? `<div class="au">${esc(m.author || 'Gérant')}</div>` : ''}`
         + `<span class="tx">${esc(body)}</span>${m.code ? `<div class="cd">${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : ''}`
         + `<span class="mt">${m.pend ? '' : hm(m.created_at)}${me ? ` <span class="tk${seen ? ' seen' : ''}">${m.pend ? '🕓' : '✓✓'}</span>` : ''}</span></div>`;
     };
@@ -1562,7 +1647,7 @@
       all.forEach((m) => {
         const dd = dayOf(m.created_at);
         if (dd !== day) { day = dd; prev = null; out += `<div class="ch-day"><span>${dd}</span></div>`; }
-        const first = !prev || !!prev.from_admin !== !!m.from_admin || (m.from_admin && prev.author !== m.author) || new Date(m.created_at) - new Date(prev.created_at) > 10 * 60e3;
+        const first = !prev || !!prev.from_admin !== !!m.from_admin || (m.from_admin && prev.author !== m.author) || !!m.kind !== !!prev.kind || new Date(m.created_at) - new Date(prev.created_at) > 10 * 60e3;
         out += bub(m, first, x.thread.seen); prev = m;
       });
       if (!all.length) out += '<div class="ch-sys">Aucun message.</div>';
@@ -1570,6 +1655,7 @@
       return out;
     };
     const sub = () => d.typing ? '<span class="typ">écrit…</span>'
+      : team ? `<span>${esc(t.role || '')}${t.balance != null ? ' · solde ' + F(t.balance) : ''}</span>`
       : `<span>${t.phone ? '+' + esc(t.phone) : 'pas de numéro'}${t.login ? ' · ' + esc(t.login) : ''}${t.closed ? ' · terminée' : ''}</span>`;
     const layer = $('#sheet-layer');
     layer.innerHTML = `<div class="chat" role="dialog" aria-modal="true">
@@ -1577,13 +1663,13 @@
         <div class="ch-t"><b>${esc(t.name)}</b><div id="csub">${sub()}</div></div>
         ${tel ? `<a class="ch-ic" href="tel:+${tel}" aria-label="Appeler">📞</a>` : ''}<button class="ch-ic" id="cm" aria-label="Menu">⋮</button></header>
       <div class="ch-menu" id="cmenu" hidden>
-        <button id="mclose">${t.closed ? '↺ Rouvrir la conversation' : '✓ Marquer comme terminée'}</button>
+        ${team ? '' : `<button id="mclose">${t.closed ? 'Rouvrir la conversation' : 'Marquer comme terminée'}</button>`}
         ${tel ? `<a href="https://wa.me/${tel}" target="_blank" rel="noopener">Écrire sur WhatsApp</a><button id="ccopy">Copier le numéro</button>` : ''}
         <div style="padding:8px 18px;color:var(--muted);font-size:12.5px">Conversation ouverte ${dt(t.created_at)}</div></div>
       <div class="ch-body" id="mth">${thread(d)}</div>
       <button class="ch-down" id="cdown" hidden aria-label="Derniers messages">⌄</button>
       <div id="mplus" class="ch-plus" hidden></div>
-      <form class="ch-bar" id="cform"><div class="ch-in"><button type="button" class="ch-ic" id="mpb" title="Vendre un forfait, envoyer un code">+</button>
+      <form class="ch-bar" id="cform"><div class="ch-in"><button type="button" class="ch-ic" id="mpb" title="${team ? 'Crédit' : 'Vendre un forfait, envoyer un code'}">+</button>
         <textarea id="mrep" rows="1" maxlength="1000" placeholder="Message" enterkeyhint="send"></textarea></div>
         <button class="ch-send" id="msend" aria-label="Envoyer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button></form>
     </div>`;
@@ -1613,7 +1699,7 @@
       let st = d.st || '';
       while (alive()) {
         try {
-          const n = await api(`/support/${id}${q ? q + '&' : '?'}st=${encodeURIComponent(st)}`);
+          const n = await api(`${base}/${id}${q ? q + '&' : '?'}st=${encodeURIComponent(st)}`);
           if (!alive()) return;
           if (n.st !== st || n.typing !== d.typing || n.thread.seen !== d.thread.seen) { st = n.st; d = n; paint(); }
         } catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
@@ -1625,7 +1711,7 @@
     rep.addEventListener('input', () => {
       grow();
       if (!rep.value.trim() || Date.now() - typAt < 3000) return;
-      typAt = Date.now(); api(`/support/${id}/typing`, { body: { zone: S.zone } }).catch(() => {});
+      if (team) return; typAt = Date.now(); api(`/support/${id}/typing`, { body: { zone: S.zone } }).catch(() => {});
     });
     const touch = matchMedia('(pointer: coarse)').matches;
     rep.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !touch) { e.preventDefault(); send(); } });
@@ -1634,29 +1720,61 @@
       const p = { body, author: S.me?.name || (adm ? 'Gérant' : ''), k: Date.now() };
       pend.push(p); rep.value = ''; grow(); rep.focus(); atBottom = true; paint();
       try {
-        await api(`/support/${id}/reply`, { body: { body, zone: S.zone } });
+        await api(`${base}/${id}/reply`, { body: { body, zone: S.zone } });
         pend = pend.filter((x) => x !== p);
-        const n = await api(`/support/${id}${q}`).catch(() => null); if (n && alive()) d = n;
+        const n = await api(`${base}/${id}${q}`).catch(() => null); if (n && alive()) d = n;
       } catch (e) { pend = pend.filter((x) => x !== p); if (!rep.value) rep.value = body; grow(); oops(e); }
       if (alive()) paint();
     }
     $('#cform', el).onsubmit = (e) => { e.preventDefault(); send(); };
     $('#msend', el).addEventListener('mousedown', (e) => e.preventDefault());   // le clavier reste ouvert
-    $('#mclose', el).onclick = async () => {
+    if (!team) $('#mclose', el).onclick = async () => {
       try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); toast(t.closed ? 'Conversation rouverte' : 'Conversation terminée ✓'); render(); } catch (e) { oops(e); }
     };
-    {
+    if (team) {
+      const box = $('#mplus', el);
+      const form = () => {
+        box.innerHTML = t.boss
+          ? `<b>Envoyer du crédit à ${esc(t.name)}</b><div class="note">Solde actuel : ${F(t.balance || 0)}${adm ? '' : ' · pris sur ton solde'}. Un montant négatif le reprend.</div>
+            <input class="in" id="tca" type="number" inputmode="numeric" placeholder="Montant en F" style="margin-top:8px">
+            ${adm ? '<input class="in" id="tcn" maxlength="120" placeholder="Note (facultatif) : ex. payé en espèces" style="margin-top:8px">' : ''}
+            <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-tx>Fermer</button><button class="btn" id="tcg">Envoyer</button></div>`
+          : `<b>Demander du crédit</b><div class="note">Ta demande arrive dans la conversation avec ${esc(t.name)}.</div>
+            <input class="in" id="tca" type="number" inputmode="numeric" placeholder="Montant en F" style="margin-top:8px">
+            <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-tx>Fermer</button><button class="btn" id="tcg">Demander</button></div>`;
+        $('[data-tx]', box).onclick = () => { box.hidden = true; };
+        let armed = false;
+        $('#tcg', box).onclick = async () => {
+          const amount = Math.round(Number($('#tca', box).value)); if (!amount) return;
+          const go = $('#tcg', box);
+          if (t.boss && !armed) { armed = true; go.textContent = amount > 0 ? `Confirmer : ${F(amount)}` : `Confirmer la reprise de ${F(-amount)}`; return; }
+          go.disabled = true;
+          try {
+            if (t.boss) {
+              const r = await api(`/team/${id}/credit`, { body: { zone: S.zone, amount, note: adm ? $('#tcn', box).value : undefined } });
+              t.balance = r.balance; toast(`Crédit envoyé · solde de ${t.name} : ${F(r.balance)}`);
+              if (!adm) loadMe().catch(() => {});
+            } else {
+              await api(`/team/${id}/reply`, { body: { zone: S.zone, body: `Je demande ${F(amount)} de crédit.`, kind: 'ask' } });
+            }
+            box.hidden = true;
+            const n = await api(`/team/${id}${q}`).catch(() => null); if (n && alive()) { d = n; paint(); }
+          } catch (e) { oops(e); go.disabled = false; armed = false; go.textContent = t.boss ? 'Envoyer' : 'Demander'; }
+        };
+      };
+      $('#mpb', el).onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { form(); if (atBottom) th.scrollTop = th.scrollHeight; } };
+    } else {
       // ---- bouton « + » (comme WhatsApp) : vendre un forfait au client (vente enregistrée, code envoyé dans sa conversation)
       const box = $('#mplus', el);
       const tile = (k, ic, l) => `<button class="btn ghost" data-pm="${k}" style="flex-direction:column;height:auto;padding:12px 6px;gap:4px;font-size:13px"><span style="font-size:24px">${ic}</span>${l}</button>`;
       const menu = () => { box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${tile('sell', '🎟️', 'Vendre un forfait')}${tile('code', '🔑', 'Code déjà vendu')}${tile('x', '✕', 'Fermer')}</div>`; };
       const sellView = async () => {
         let plans = [];
-        if (adm) plans = (await api('/paylinks?' + zq()).catch(() => [])).filter((x) => x.active).map((x) => ({ ...x, stock: 1 }));
+        if (adm) plans = ((await api(`/stats?${zq()}&days=1`).catch(() => ({}))).stock || []).filter((x) => x.active).map((x) => ({ ...x, stock: x.free }));
         else { const me = await loadMe(); if (!me.perms?.sell) { box.innerHTML = `<p class="note">Le gérant ne t'a pas donné le droit de vendre des codes.</p>`; return; } plans = me.offers; }
         let chosen = null, armed = false;
         box.innerHTML = `<b>Vendre un forfait à ${esc(t.name)}</b><div class="note">${adm ? 'La vente est enregistrée' : 'Le prix coûtant est débité de ton solde'} et le code arrive dans sa conversation Mon Wi-Fi.</div>
-          <div class="offers" style="margin:8px 0">${plans.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>${o.cost != null ? `<small>tu paies ${F(o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small>` : ''}</button>`).join('') || '<p class="note">Aucun forfait.</p>'}</div>
+          <div class="offers" style="margin:8px 0">${plans.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>${adm ? `<small>${o.stock > 0 ? N(o.stock) + ' en stock' : 'épuisé'}</small>` : ''}${o.cost != null ? `<small>tu paies ${F(o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small>` : ''}</button>`).join('') || '<p class="note">Aucun forfait.</p>'}</div>
           ${adm ? '<select class="in" id="mpm"><option value="ESPECES">Payé en espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>' : ''}
           <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mps" disabled>Choisis un forfait</button></div>`;
         const go = $('#mps', box);

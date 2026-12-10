@@ -222,3 +222,9 @@ input:focus{border-color:var(--ink)}
 .lk-out{margin-top:22px;background:none;border:0;color:#fff;opacity:.75;font:inherit;font-size:14px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .who{display:flex;gap:12px;align-items:center}.who .av{width:48px;height:48px;font-size:22px}
 .who-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.who-acts button{flex:1;min-width:120px;border:1px solid var(--line);background:none;color:var(--ink);border-radius:8px;padding:10px;font:700 14px var(--f-disp);letter-spacing:.03em;cursor:pointer}
+
+/* annonce du gérant : bandeau à liseré, texte tel quel (retours à la ligne gardés) */
+.news{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:12px 14px;margin-top:14px}
+.news b{display:block;font:700 12px var(--f-disp);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.news p{margin:4px 0 2px;white-space:pre-line;font-weight:600}
+.news small{color:var(--muted);font-size:12px}

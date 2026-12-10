@@ -370,6 +370,23 @@ const migrated = (async () => {
     'create index if not exists tickets_redeemed on tickets(redeemed_acct) where redeemed_acct is not null',
     'create index if not exists tickets_payment on tickets(payment_id) where payment_id is not null',
     'create index if not exists accounts_login_lower on accounts(lower(login))',
+    // Messagerie d'équipe : une conversation par revendeur et son responsable (le gérant, ou son grossiste pour un détaillant)
+    `create table if not exists team_threads (
+       id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade,
+       reseller_id integer not null references resellers(id) on delete cascade, boss_id integer references resellers(id) on delete cascade,
+       r_unread integer not null default 0, b_unread integer not null default 0,
+       created_at timestamptz not null default now(), last_at timestamptz not null default now())`,
+    'create unique index if not exists team_threads_pair on team_threads(reseller_id, coalesce(boss_id, 0))',
+    'create index if not exists team_threads_boss on team_threads(zone_id, boss_id, last_at desc)',
+    `create table if not exists team_msgs (
+       id bigserial primary key, thread_id bigint not null references team_threads(id) on delete cascade,
+       from_boss boolean not null, author text, body text not null, kind text not null default 'text', created_at timestamptz not null default now())`,
+    'create index if not exists team_msgs_thread on team_msgs(thread_id, id)',
+    // Annonces du gérant aux clients : affichées dans Mon Wi-Fi jusqu'à leur fin
+    `create table if not exists client_news (
+       id serial primary key, zone_id uuid not null references zones(id) on delete cascade, body text not null,
+       created_at timestamptz not null default now(), ends_at timestamptz not null, active boolean not null default true)`,
+    'create index if not exists client_news_zone on client_news(zone_id, ends_at desc)',
     // Application client « Mon Wi-Fi » : sessions (compte client ou code de ticket)
     `create table if not exists client_sessions (
        token_hash text primary key, kind text not null, ref_id bigint not null, zone_id uuid not null references zones(id) on delete cascade,
@@ -2808,7 +2825,8 @@ app.get('/api/client/feed', async (req, res) => {
   ]);
   // promos gratuites en cours (Tableau de bord > Promos), comme sur la page Wi-Fi
   const { promos } = await withAds({ id: s.zone_id }).catch(() => ({ promos: [] }));
-  res.json({ ads, promos, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
+  const { rows: news } = await db.query('select id, body, created_at from client_news where zone_id=$1 and active and ends_at > now() order by created_at desc limit 3', [s.zone_id]).catch(() => ({ rows: [] }));
+  res.json({ ads, promos, news, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
 });
 
 // ============================================================ ESPACE REVENDEUR
@@ -3140,26 +3158,8 @@ app.post('/api/reseller/subs/:id', needPerm('subs'), async (req, res) => {
 });
 // Transfert de solde grossiste -> détaillant (négatif : il reprend du solde)
 app.post('/api/reseller/subs/:id/credit', needPerm('subs'), async (req, res) => {
-  const amount = Math.round(Number(req.body?.amount));
-  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) return res.status(400).json({ error: 'Montant invalide' });
-  const c = await db.connect();
-  try {
-    await c.query('begin');
-    const { rows: [me] } = await c.query('select id, balance, name from resellers where id=$1 for update', [req.rs.id]);
-    const { rows: [x] } = await c.query('select id, balance, name from resellers where id=$1 and parent_id=$2 for update', [req.params.id, req.rs.id]);
-    if (!x) throw new Error('Détaillant introuvable');
-    if (amount > 0 && me.balance < amount) throw new Error(`Ton solde (${me.balance} F) ne suffit pas pour transférer ${amount} F.`);
-    if (amount < 0 && x.balance < -amount) throw new Error(`Son solde n'est que de ${x.balance} F.`);
-    const { rows: [a] } = await c.query('update resellers set balance=balance-$2 where id=$1 returning balance', [me.id, amount]);
-    const { rows: [bb] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [x.id, amount]);
-    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
-      [me.id, amount > 0 ? 'transfert' : 'reprise', -amount, a.balance, (amount > 0 ? 'vers ' : 'repris à ') + x.name]);
-    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
-      [x.id, amount > 0 ? 'credit' : 'retrait', amount, bb.balance, (amount > 0 ? 'de ' : 'repris par ') + me.name]);
-    await c.query('commit');
-    res.json({ balance: a.balance, sub_balance: bb.balance });
-  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
-  finally { c.release(); }
+  try { res.json(await subCredit(req.rs.id, req.params.id, Math.round(Number(req.body?.amount)))); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 app.post('/api/reseller/logout', async (req, res) => {
@@ -3875,6 +3875,217 @@ app.patch('/api/admin/support/:id', async (req, res) => ((await SUP.close(req.bo
 app.delete('/api/admin/support/:id', async (req, res) => {
   const { rowCount } = await db.query('delete from support_threads where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Conversation inconnue' });
+});
+
+// ---------------------------------------------------------------- MESSAGERIE D'ÉQUIPE (gérant ↔ revendeurs ↔ détaillants)
+// Une conversation par revendeur et son responsable : le gérant (boss_id nul) ou son grossiste (boss_id).
+// Chacun ne voit que SES conversations : le gérant celles où il est responsable, un revendeur les siennes et celles de ses détaillants.
+// « who » : { zone, admin: true } pour le gérant, { zone, rs } pour un revendeur.
+const TEAM = {
+  who(req) { return req.rs ? { zone: req.rs.zone_id, rs: req.rs } : { zone: req.query.zone || req.body?.zone, admin: true }; },
+  listKey(who) { return who.admin ? 'tl:a:' + who.zone : 'tl:r:' + who.rs.id; },
+  ping(t) { rtPing('tm:' + t.id, 'tl:r:' + t.reseller_id, t.boss_id ? 'tl:r:' + t.boss_id : 'tl:a:' + t.zone_id); },
+  // conversations prêtes pour chaque interlocuteur possible (créées au premier affichage)
+  async ensure(who) {
+    if (who.admin) {
+      await db.query(`insert into team_threads(zone_id, reseller_id, boss_id) select zone_id, id, null from resellers where zone_id=$1 and active
+        on conflict do nothing`, [who.zone]);
+    } else {
+      await db.query('insert into team_threads(zone_id, reseller_id, boss_id) values($1,$2,null) on conflict do nothing', [who.zone, who.rs.id]);
+      if (who.rs.parent_id) await db.query('insert into team_threads(zone_id, reseller_id, boss_id) values($1,$2,$3) on conflict do nothing', [who.zone, who.rs.id, who.rs.parent_id]);
+      await db.query(`insert into team_threads(zone_id, reseller_id, boss_id) select zone_id, id, $1 from resellers where parent_id=$1 and active
+        on conflict do nothing`, [who.rs.id]);
+    }
+  },
+  // la conversation, si elle appartient à « who », et de quel côté il est
+  async thread(who, id) {
+    if (!/^\d{1,15}$/.test(String(id))) return null;
+    const { rows: [t] } = await db.query(`select t.*, r.name as r_name, r.phone as r_phone, r.balance as r_balance, r.parent_id as r_parent, b.name as b_name, b.phone as b_phone
+        from team_threads t join resellers r on r.id=t.reseller_id left join resellers b on b.id=t.boss_id where t.id=$1`, [id]).catch(() => ({ rows: [] }));
+    if (!t || t.zone_id !== who.zone) return null;
+    if (who.admin) return t.boss_id == null ? { t, boss: true } : null;
+    if (t.reseller_id === who.rs.id) return { t, boss: false };
+    if (t.boss_id === who.rs.id) return { t, boss: true };
+    return null;
+  },
+  async list(who) {
+    await this.ensure(who);
+    const cols = `t.id, t.last_at, t.r_unread, t.b_unread, t.reseller_id, t.boss_id, r.name as r_name, r.parent_id as r_parent, r.active as r_active, b.name as b_name,
+      (select body from team_msgs m where m.thread_id=t.id order by m.id desc limit 1) as last_body,
+      (select from_boss from team_msgs m where m.thread_id=t.id order by m.id desc limit 1) as last_boss`;
+    const { rows } = who.admin
+      ? await db.query(`select ${cols} from team_threads t join resellers r on r.id=t.reseller_id left join resellers b on b.id=t.boss_id
+          where t.zone_id=$1 and t.boss_id is null order by t.last_at desc limit 300`, [who.zone])
+      : await db.query(`select ${cols} from team_threads t join resellers r on r.id=t.reseller_id left join resellers b on b.id=t.boss_id
+          where t.zone_id=$1 and (t.reseller_id=$2 or t.boss_id=$2) order by (t.reseller_id=$2) desc, t.last_at desc limit 300`, [who.zone, who.rs.id]);
+    const list = rows.filter((t) => t.r_active || t.last_body).map((t) => {
+      const boss = who.admin || t.boss_id === who.rs?.id;
+      return {
+        id: t.id, last_at: t.last_body ? t.last_at : null, last_body: t.last_body, last_mine: t.last_body ? t.last_boss === boss : false,
+        unread: boss ? t.b_unread : t.r_unread,
+        name: boss ? t.r_name : (t.boss_id ? t.b_name : 'Gérant'),
+        role: boss ? (who.admin && t.r_parent ? 'détaillant' : who.admin ? 'revendeur' : 'mon détaillant') : (t.boss_id ? 'mon grossiste' : 'gérant de la zone'),
+      };
+    });
+    return { list, unread: list.reduce((n, t) => n + (t.unread || 0), 0) };
+  },
+  async listWait(req, who) {
+    const sig = async () => { const l = await this.list(who); return { l, s: l.list.map((t) => t.id + ':' + t.unread + ':' + (t.last_at || '')).join() }; };
+    let x = await sig();
+    if (req.query.st && req.query.st === x.s) { await rtWait(req, this.listKey(who), 25000); if (req.destroyed) return null; x = await sig(); }
+    x.l.st = x.s; return x.l;
+  },
+  async get(who, id) {
+    const a = await this.thread(who, id); if (!a) return null;
+    const { t, boss } = a;
+    const { rows } = await db.query('select id, from_boss, author, body, kind, created_at from team_msgs where thread_id=$1 order by id desc limit 300', [t.id]);
+    const { rowCount: read } = await db.query(`update team_threads set ${boss ? 'b_unread' : 'r_unread'}=0 where id=$1 and ${boss ? 'b_unread' : 'r_unread'}>0`, [t.id]);
+    if (read) this.ping(t);
+    const msgs = rows.reverse().map((m) => ({ id: m.id, from_admin: m.from_boss === boss, author: m.author, body: m.body, kind: m.kind, code: null, created_at: m.created_at }));
+    const peerName = boss ? t.r_name : (t.boss_id ? t.b_name : 'Gérant');
+    const phone = String((boss ? t.r_phone : t.b_phone) || '').replace(/\D/g, '') || null;
+    return {
+      thread: { id: t.id, name: peerName, phone, created_at: t.created_at, closed: false, seen: !(boss ? t.r_unread : t.b_unread),
+        role: boss ? (t.r_parent && who.admin ? 'détaillant' : 'revendeur') : (t.boss_id ? 'ton grossiste' : 'gérant de la zone'),
+        boss, balance: boss ? t.r_balance : undefined },
+      msgs, st: (rows[0]?.id || 0) + '.' + ((boss ? t.r_unread : t.b_unread) ? 0 : 1),
+    };
+  },
+  async getWait(req, who, id) {
+    let r = await this.get(who, id); if (!r) return null;
+    if (req.query.st && req.query.st === r.st) { await rtWait(req, 'tm:' + r.thread.id, 25000); if (req.destroyed) return undefined; r = await this.get(who, id); }
+    if (r) r.typing = false;
+    return r;
+  },
+  // message dans une conversation (texte, annonce, crédit, demande de crédit)
+  async post(t, fromBoss, author, text, kind = 'text') {
+    const body = supText(text, 1000);
+    if (!body) throw new Error('Écris ton message');
+    await db.query(`update team_threads set last_at=now(), ${fromBoss ? 'r_unread=r_unread+1' : 'b_unread=b_unread+1'} where id=$1`, [t.id]);
+    await db.query('insert into team_msgs(thread_id, from_boss, author, body, kind) values($1,$2,$3,$4,$5)', [t.id, fromBoss, author, body, kind]);
+    this.ping(t);
+  },
+  async reply(who, id, text, kind = 'text') {
+    const a = await this.thread(who, id); if (!a) return false;
+    if (!['text', 'ask'].includes(kind)) kind = 'text';
+    await this.post(a.t, a.boss, who.admin ? 'Gérant' : who.rs.name, text, kind);
+    return true;
+  },
+  // trace automatique d'un mouvement de solde dans la conversation (visible des deux côtés)
+  async note(zone, resellerId, bossId, text) {
+    try {
+      await db.query('insert into team_threads(zone_id, reseller_id, boss_id) values($1,$2,$3) on conflict do nothing', [zone, resellerId, bossId]);
+      const { rows: [t] } = await db.query('select * from team_threads where reseller_id=$1 and coalesce(boss_id,0)=coalesce($2::int,0)', [resellerId, bossId]);
+      if (t) await this.post(t, true, bossId ? null : 'Gérant', text, 'credit');
+    } catch (e) { console.error('team note', e.message); }
+  },
+  // annonce à tous les revendeurs (gérant) ou à tous ses détaillants (grossiste)
+  async announce(who, text) {
+    const body = supText(text, 1000);
+    if (!body) throw new Error('Écris ton annonce');
+    await this.ensure(who);
+    const { rows } = who.admin
+      ? await db.query('select t.* from team_threads t join resellers r on r.id=t.reseller_id where t.zone_id=$1 and t.boss_id is null and r.active', [who.zone])
+      : await db.query('select t.* from team_threads t join resellers r on r.id=t.reseller_id where t.boss_id=$1 and r.active', [who.rs.id]);
+    for (const t of rows) await this.post(t, true, who.admin ? 'Gérant' : who.rs.name, body, 'annonce');
+    return rows.length;
+  },
+};
+const fmtF = (n) => Number(n).toLocaleString('fr-FR').replace(/ | /g, ' ') + ' F';
+// Crédit du gérant à un revendeur (ou retrait), tracé dans l'historique et dans leur conversation
+async function adminCredit(r, amount, note) {
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) throw new Error('Montant invalide');
+  const { rows: [b] } = await db.query('update resellers set balance=balance+$2 where id=$1 and balance+$2 >= 0 returning balance', [r.id, amount]);
+  if (!b) throw new Error('Le solde ne peut pas devenir négatif');
+  await db.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
+    [r.id, amount > 0 ? 'credit' : 'retrait', amount, b.balance, String(note || '').slice(0, 120) || null]);
+  TEAM.note(r.zone_id, r.id, null, (amount > 0 ? `Crédit envoyé : ${fmtF(amount)}` : `Crédit repris : ${fmtF(-amount)}`) + ` · nouveau solde ${fmtF(b.balance)}` + (note ? ` · ${String(note).slice(0, 120)}` : ''));
+  return b.balance;
+}
+// Transfert de solde d'un grossiste à son détaillant (ou reprise)
+async function subCredit(meId, subId, amount) {
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) throw new Error('Montant invalide');
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [me] } = await c.query('select id, zone_id, balance, name from resellers where id=$1 for update', [meId]);
+    const { rows: [x] } = await c.query('select id, balance, name from resellers where id=$1 and parent_id=$2 for update', [subId, meId]);
+    if (!x) throw new Error('Détaillant introuvable');
+    if (amount > 0 && me.balance < amount) throw new Error(`Ton solde (${me.balance} F) ne suffit pas pour transférer ${amount} F.`);
+    if (amount < 0 && x.balance < -amount) throw new Error(`Son solde n'est que de ${x.balance} F.`);
+    const { rows: [a] } = await c.query('update resellers set balance=balance-$2 where id=$1 returning balance', [me.id, amount]);
+    const { rows: [bb] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [x.id, amount]);
+    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
+      [me.id, amount > 0 ? 'transfert' : 'reprise', -amount, a.balance, (amount > 0 ? 'vers ' : 'repris à ') + x.name]);
+    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
+      [x.id, amount > 0 ? 'credit' : 'retrait', amount, bb.balance, (amount > 0 ? 'de ' : 'repris par ') + me.name]);
+    await c.query('commit');
+    TEAM.note(me.zone_id, x.id, me.id, (amount > 0 ? `Crédit envoyé : ${fmtF(amount)}` : `Crédit repris : ${fmtF(-amount)}`) + ` · nouveau solde ${fmtF(bb.balance)}`);
+    return { balance: a.balance, sub_balance: bb.balance };
+  } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+}
+const teamNF = (res) => res.status(404).json({ error: 'Conversation inconnue' });
+for (const base of ['/api/admin/team', '/api/reseller/team']) {
+  app.get(base, async (req, res) => {
+    const who = TEAM.who(req); if (!UUID.test(String(who.zone || ''))) return res.status(400).json({ error: 'Zone inconnue' });
+    const r = await TEAM.listWait(req, who); if (r) res.set('Cache-Control', 'no-store').json(r);
+  });
+  app.get(base + '/:id', async (req, res) => {
+    const r = await TEAM.getWait(req, TEAM.who(req), req.params.id); if (r === undefined) return;
+    r ? res.set('Cache-Control', 'no-store').json(r) : teamNF(res);
+  });
+  app.post(base + '/:id/reply', async (req, res) => {
+    try { (await TEAM.reply(TEAM.who(req), req.params.id, req.body?.body, req.body?.kind)) ? res.json({ ok: true }) : teamNF(res); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post(base + '/:id/typing', (req, res) => res.json({ ok: true }));
+  // envoyer (ou reprendre) du crédit depuis la conversation : réservé au responsable
+  app.post(base + '/:id/credit', async (req, res) => {
+    try {
+      const who = TEAM.who(req), a = await TEAM.thread(who, req.params.id);
+      if (!a) return teamNF(res);
+      if (!a.boss) throw new Error('Seul ton responsable peut envoyer du crédit. Utilise « Demander du crédit ».');
+      const amount = Math.round(Number(req.body?.amount));
+      if (who.admin) {
+        const { rows: [r] } = await db.query('select * from resellers where id=$1', [a.t.reseller_id]);
+        res.json({ balance: await adminCredit(r, amount, req.body?.note) });
+      } else {
+        if (!who.rs.perms?.subs) throw new Error("Le gérant ne t'a pas donné le droit de gérer des détaillants.");
+        const r = await subCredit(who.rs.id, a.t.reseller_id, amount);
+        res.json({ balance: r.sub_balance, my_balance: r.balance });
+      }
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+}
+app.post('/api/admin/team-announce', async (req, res) => {
+  try { if (!UUID.test(String(req.body?.zone || ''))) throw new Error('Zone inconnue'); res.json({ sent: await TEAM.announce(TEAM.who(req), req.body?.body) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/reseller/team-announce', async (req, res) => {
+  try {
+    if (!req.rs.perms?.subs) throw new Error("Le gérant ne t'a pas donné le droit de gérer des détaillants.");
+    res.json({ sent: await TEAM.announce(TEAM.who(req), req.body?.body) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Annonces aux clients (affichées dans Mon Wi-Fi jusqu'à leur fin)
+app.get('/api/admin/news', async (req, res) => {
+  if (!UUID.test(String(req.query.zone || ''))) return res.status(400).json({ error: 'Zone inconnue' });
+  const { rows } = await db.query(`select id, body, created_at, ends_at, (active and ends_at > now()) as live from client_news
+     where zone_id=$1 order by created_at desc limit 30`, [req.query.zone]);
+  res.json(rows);
+});
+app.post('/api/admin/news', async (req, res) => {
+  try {
+    const zone = req.body?.zone; if (!UUID.test(String(zone || ''))) throw new Error('Zone inconnue');
+    const body = supText(req.body?.body, 500); if (!body) throw new Error("Écris l'annonce");
+    const days = Math.min(60, Math.max(1, Math.round(Number(req.body?.days) || 3)));
+    const { rows: [n] } = await db.query(`insert into client_news(zone_id, body, ends_at) values($1,$2, now() + make_interval(days => $3)) returning id`, [zone, body, days]);
+    res.json({ id: n.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/admin/news/:id', async (req, res) => {
+  const { rowCount } = await db.query('update client_news set active=false where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Annonce inconnue' });
 });
 
 // Sites : liste blanche (passe avec ou sans forfait) et liste noire (ne passe jamais)
@@ -4692,13 +4903,7 @@ app.patch('/api/admin/resellers/:id', async (req, res) => {
 app.post('/api/admin/resellers/:id/credit', async (req, res) => {
   try {
     const r = await resellerOr404(req, res); if (!r) return;
-    const amount = Math.round(Number(req.body.amount));
-    if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) throw new Error('Montant invalide');
-    const { rows: [b] } = await db.query('update resellers set balance=balance+$2 where id=$1 and balance+$2 >= 0 returning balance', [r.id, amount]);
-    if (!b) throw new Error('Le solde ne peut pas devenir négatif');
-    await db.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
-      [r.id, amount > 0 ? 'credit' : 'retrait', amount, b.balance, String(req.body.note || '').slice(0, 120) || null]);
-    res.json({ balance: b.balance });
+    res.json({ balance: await adminCredit(r, Math.round(Number(req.body.amount)), req.body.note) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 

@@ -477,6 +477,8 @@ function adHtml(a) {
 }
 function renderFeed() {
   const ads = FEED?.ads || [];
+  // annonces du gérant (coupure, nouveau forfait…) : en haut de l'accueil
+  $('hNews').innerHTML = (FEED?.news || []).map((n) => `<div class="news"><b>Message du gérant</b><p>${esc(n.body)}</p><small>${esc(dt(n.created_at))}</small></div>`).join('');
   if (renderFeed.k !== ads.map((a) => a.id).join()) { renderFeed.k = ads.map((a) => a.id).join(); ADS.set(ads, $('hBan')); }
   // promos gratuites d'abord (J'en profite / code gratuit), puis les publicités
   const pr = FEED?.promos || [], pc = promoCards(pr);
