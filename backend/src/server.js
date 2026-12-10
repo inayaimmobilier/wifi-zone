@@ -33,7 +33,9 @@ for (const k of ['PUBLIC_URL', 'DATABASE_URL', 'CINETPAY_API_KEY', 'CINETPAY_API
   if (!process.env[k]) { console.error(`Variable manquante dans .env : ${k}`); process.exit(1); }
 }
 
-const db = new Pool({ connectionString: DATABASE_URL, ssl: /@(localhost|127.0.0.1)[:/]/.test(DATABASE_URL) ? false : { rejectUnauthorized: false }, max: 5 });
+const db = new Pool({ connectionString: DATABASE_URL, ssl: /@(localhost|127.0.0.1)[:/]/.test(DATABASE_URL) ? false : { rejectUnauthorized: false },
+  max: Math.min(Math.max(parseInt(process.env.PG_POOL_MAX, 10) || 15, 5), 50), connectionTimeoutMillis: 15_000, idleTimeoutMillis: 30_000 });
+db.on('error', (e) => console.error('pool', e.message));   // connexion coupée côté base : on continue
 // Mise à jour automatique de la base (sans effet si déjà faite)
 const migrated = (async () => {
   for (const sql of [
@@ -185,6 +187,7 @@ const migrated = (async () => {
        zone_id uuid not null references zones(id) on delete cascade, login text not null, mac text not null,
        dl bigint not null, ul bigint not null, up_s integer, seen_at timestamptz not null default now(), primary key (zone_id, login, mac))`,
     'create index if not exists usage_daily_login on usage_daily(zone_id, login, day)',
+    'create index if not exists usage_hourly_login on usage_hourly(zone_id, login)',
     // Débit limité pour UN client (code ou compte) : profil « wzl-<id> » sur le routeur, retiré à l'échéance
     `create table if not exists bw_limits (
        id serial primary key, zone_id uuid not null references zones(id) on delete cascade, login text not null,
@@ -293,6 +296,9 @@ const migrated = (async () => {
     'alter table payments add column if not exists review_note text',
     'alter table payments add column if not exists reviewed_by text',
     'create index if not exists payments_manual on payments(zone_id, proof_at desc) where manual',
+    'create index if not exists payments_account on payments(account_id) where account_id is not null',
+    'create index if not exists payments_zone_done on payments(zone_id, completed_at desc)',
+    'create index if not exists payments_zone_created on payments(zone_id, created_at desc)',
     'alter table zones add column if not exists portal_at timestamptz',
     // Comptes créés avant le délai d'utilisation : délai du forfait de leur dernière recharge
     `update accounts a set validity_s = p.validity_s from pricings p
@@ -354,6 +360,16 @@ const migrated = (async () => {
     'alter table payments add column if not exists client_id bigint',
     'alter table support_threads add column if not exists client_id bigint',
     'create index if not exists tickets_client on tickets(client_id) where client_id is not null',
+    // code de verrouillage : erreurs comptées en base (un redémarrage du serveur ne remet plus le compteur à zéro)
+    'alter table clients add column if not exists pin_fails integer not null default 0',
+    'alter table clients add column if not exists pin_lock_until timestamptz',
+    'create index if not exists tickets_code on tickets(code)',
+    'create index if not exists tickets_pricing on tickets(pricing_id, status)',
+    'create index if not exists tickets_promo on tickets(promo_id) where promo_id is not null',
+    'create index if not exists tickets_merged on tickets(merged_into) where merged_into is not null',
+    'create index if not exists tickets_redeemed on tickets(redeemed_acct) where redeemed_acct is not null',
+    'create index if not exists tickets_payment on tickets(payment_id) where payment_id is not null',
+    'create index if not exists accounts_login_lower on accounts(lower(login))',
     // Application client « Mon Wi-Fi » : sessions (compte client ou code de ticket)
     `create table if not exists client_sessions (
        token_hash text primary key, kind text not null, ref_id bigint not null, zone_id uuid not null references zones(id) on delete cascade,
@@ -618,7 +634,28 @@ ${rows.map((z) => `<a class="offer" href="acheter.html?zone=${z.id}"><span>${esc
 app.get('/api/health', (_, res) => res.json({ status: 'ok', paiement: cinetpay.isSandbox() ? 'bac a sable' : 'production', wave: wave.configured() ? 'automatique' : 'manuel' }));
 
 // ============================================================ API PUBLIQUE CLIENT
-const payLimiter = rateLimit({ windowMs: 60_000, max: 10 });
+// Tous les clients d'une zone sortent sur internet par la MÊME adresse (celle du routeur) : une limite « par adresse »
+// s'appliquerait à toute la zone (des centaines de clients). Depuis une adresse de zone, la limite est comptée par
+// appareil (jeton de session, sinon adresse MAC envoyée par le portail), et le reste de la zone a une limite large.
+let ZONE_IPS = new Set();
+async function loadZoneIps() {
+  const { rows } = await db.query('select distinct jsonb_array_elements_text(router_ips) as ip from zones').catch(() => ({ rows: null }));
+  if (rows) ZONE_IPS = new Set(rows.map((r) => r.ip));
+}
+setInterval(loadZoneIps, 60_000).unref();
+setTimeout(loadZoneIps, 3_000).unref();
+function devKey(req) {
+  if (!ZONE_IPS.has(req.ip)) return 'ip:' + req.ip;
+  const t = String(req.get('Authorization') || '').replace(/^Bearer /, '') || String(req.get('X-Client') || '') || String(req.get('X-Support-Token') || '');
+  if (/^[a-f0-9]{32,64}$/i.test(t)) return 'tk:' + sha(t).slice(0, 24);
+  const mac = String(req.body?.mac || req.query?.mac || '').toUpperCase().replace(/-/g, ':');
+  if (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) return 'mac:' + req.ip + ':' + mac;
+  return 'zip:' + req.ip;
+}
+// max : par appareil (ou par adresse hors zone) ; zoneMax : pour les appareils d'une zone qui ne se font pas reconnaître
+const limiter = (windowMs, max, zoneMax = max * 40) => rateLimit({ windowMs, keyGenerator: devKey, limit: (req) => (devKey(req).startsWith('zip:') ? zoneMax : max),
+  standardHeaders: true, legacyHeaders: false, validate: false, message: { error: 'Trop de demandes : réessaie dans un instant.' } });
+const payLimiter = limiter(60_000, 10);
 // Moyens de paiement : Orange Money, MTN MoMo, Moov Money passent par CinetPay ; Wave par le lien Wave Business du gérant
 const CP_OPS = ['orange', 'mtn', 'moov'];
 const PAY_OPS_DEFAULT = { orange: true, mtn: true, moov: true, wave: true };
@@ -703,9 +740,9 @@ app.get('/api/remaining', async (req, res) => {
   res.json({ remaining_b: Math.max(0, limit - used), total_b: r.data_mb * 1048576, at: r.reported_at });
 });
 
-const takeoverZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 60, keyGenerator: (req) => 'z:' + String(req.body?.zone || '') });
+const takeoverZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 400, keyGenerator: (req) => 'z:' + String(req.body?.zone || '') });
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-app.get('/api/ad/ev', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
+app.get('/api/ad/ev', limiter(60_000, 60, 3000), async (req, res) => {
   const id = parseInt(req.query.id, 10), k = req.query.k === 'c' ? 'clicks' : 'views';
   if (Number.isInteger(id) && id > 0)
     await db.query(`insert into ad_stats(ad_id, day, ${k}) select id, current_date, 1 from ads where id=$1
@@ -724,7 +761,7 @@ async function adVideo(id) {
   while (videoCache.size > 6) videoCache.delete(videoCache.keys().next().value);
   return v;
 }
-app.get('/api/ad/video/:id', rateLimit({ windowMs: 60_000, max: 300 }), async (req, res) => {
+app.get('/api/ad/video/:id', limiter(60_000, 300, 6000), async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const v = Number.isInteger(id) && id > 0 ? await adVideo(id) : null;
   if (!v) return res.status(404).send('');
@@ -752,7 +789,7 @@ function promoDesc(o) {
   if (o.data_mb) d += ' (' + (o.data_mb >= 1024 ? String(+(o.data_mb / 1024).toFixed(1)).replace('.', ',') + ' Go' : o.data_mb + ' Mo') + ')';
   return d;
 }
-const promoZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 120, keyGenerator: (req) => 'pz:' + String(req.body?.zone || '') });
+const promoZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 1000, keyGenerator: (req) => 'pz:' + String(req.body?.zone || '') });
 // Le client touche 🎁 sur le portail : il reçoit un code gratuit (une fois par téléphone, ou une fois par jour).
 // S'il l'a déjà pris, on lui redonne le même code (il se reconnecte avec).
 // Une promo se prend DEPUIS le Wi-Fi de la zone : la demande sort alors par l'adresse internet du routeur.
@@ -766,7 +803,7 @@ async function promoWhere(req, res, next) {
 }
 const promoOutside = rateLimit({ windowMs: 60 * 60_000, max: 3, keyGenerator: (req) => 'po:' + String(req.body?.zone || ''), skip: (req) => req.wzInside,
   handler: (req, res) => res.set('Access-Control-Allow-Origin', '*').status(429).json({ error: 'Ouvre cette page depuis le Wi-Fi de la zone pour profiter de la promo.' }) });
-app.post('/api/promo/claim', rateLimit({ windowMs: 10 * 60_000, max: 200 }), promoZoneLimit, promoWhere, promoOutside, async (req, res) => {
+app.post('/api/promo/claim', limiter(10 * 60_000, 20, 1000), promoZoneLimit, promoWhere, promoOutside, async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   const b = req.body || {};
   const mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':');
@@ -802,14 +839,14 @@ app.post('/api/promo/claim', rateLimit({ windowMs: 10 * 60_000, max: 200 }), pro
 });
 app.options(/^\/api\/promo\//, (_, res) => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET, POST' }).sendStatus(204));
 // Le code gratuit est-il arrivé sur le routeur ? (le portail attend avant de connecter le client)
-app.get('/api/promo/ready', rateLimit({ windowMs: 60_000, max: 600 }), async (req, res) => {
+app.get('/api/promo/ready', limiter(60_000, 60, 6000), async (req, res) => {
   res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   const { rows: [t] } = await db.query('select status from tickets where zone_id=$1 and code=$2 and promo_id is not null',
     [String(req.query.zone || ''), String(req.query.code || '').toUpperCase()]).catch(() => ({ rows: [] }));
   res.json({ ready: !!t && (t.status === 'free' || t.status === 'sold') });
 });
 
-app.post('/api/takeover', rateLimit({ windowMs: 10 * 60_000, max: 10 }), takeoverZoneLimit, async (req, res) => {
+app.post('/api/takeover', limiter(10 * 60_000, 10, 400), takeoverZoneLimit, async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { zone, code, login, password } = req.body || {};
@@ -928,7 +965,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
 // Statut du paiement + ticket (la page ticket.html l'interroge toutes les 3 s)
 // Accepte la référence WZ... (ou l'identifiant interne)
 // interrogée toutes les 3 s par la page du ticket ; un appel peut interroger CinetPay : limité par appareil
-app.get('/api/payment/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
+app.get('/api/payment/:key', limiter(60_000, 60, 3000), async (req, res) => {
   try {
     const key = req.params.key;
     const where = UUID.test(key) ? 'id=$1' : 'ref=$1';
@@ -992,7 +1029,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
 });
 // Annuler un achat en attente (le client n'a pas payé). Impossible après l'envoi d'une capture : le gérant tranche.
 // Wave automatique : on demande d'abord à Wave, un paiement déjà fait n'est jamais annulé.
-app.post('/api/pay/:ref/cancel', rateLimit({ windowMs: 10 * 60_000, max: 20 }), async (req, res) => {
+app.post('/api/pay/:ref/cancel', limiter(10 * 60_000, 20, 400), async (req, res) => {
   try {
     const ref = String(req.params.ref || '');
     if (!/^[A-Z]{2}[0-9A-F]{24}$/.test(ref)) throw new Error('Paiement inconnu');
@@ -1022,8 +1059,8 @@ app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {
 });
 
 // Retrouver ses tickets (numéro de téléphone + montant payé, pour limiter les abus)
-const recoverZoneLimit = rateLimit({ windowMs: 60 * 60_000, max: 100, keyGenerator: (req) => 'z:' + String(req.body?.zoneId || '') });
-app.post('/api/recover', rateLimit({ windowMs: 60_000, max: 5 }), recoverZoneLimit, async (req, res) => {
+const recoverZoneLimit = rateLimit({ windowMs: 60 * 60_000, max: 400, keyGenerator: (req) => 'z:' + String(req.body?.zoneId || '') });
+app.post('/api/recover', limiter(60_000, 5, 150), recoverZoneLimit, async (req, res) => {
   const { zoneId, phone, amount } = req.body || {}, mac = payMac(req.body?.mac), mine = UUID.test(String(req.body?.pay || '')) ? req.body.pay : null;
   try {
     const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [zoneId]);
@@ -1939,7 +1976,7 @@ async function devRule(z, sessions) {
   return out;
 }
 // Le portail demande avant de connecter un ordinateur ou une télé (ou au chargement, pour un appareil déjà refusé)
-app.post('/api/portal/devcheck', rateLimit({ windowMs: 60_000, max: 30 }), express.json({ limit: '4kb' }), async (req, res) => {
+app.post('/api/portal/devcheck', limiter(60_000, 30, 3000), express.json({ limit: '4kb' }), async (req, res) => {
   res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   try {
     const b = req.body || {}, zone = String(b.zone || '');
@@ -2297,7 +2334,7 @@ function startMonitor() {
 // Tous les clients d'une zone sortent par la même adresse IP (celle du routeur) : limites par conversation et par zone.
 const SUP_TOK_RE = /^[a-f0-9]{48}$/;
 const supText = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
-const supIpLimit = rateLimit({ windowMs: 10 * 60_000, max: 600 });
+const supIpLimit = limiter(10 * 60_000, 600, 12000);
 const supNewLimit = rateLimit({ windowMs: 60 * 60_000, max: 40, keyGenerator: (req) => 'sn:' + String(req.body?.zone || ''),
   skip: (req) => SUP_TOK_RE.test(String(req.body?.token || '')), handler: (req, res) => res.status(429).json({ error: 'Beaucoup de messages en ce moment : réessaie dans quelques minutes.' }) });
 const supMsgLimit = rateLimit({ windowMs: 10 * 60_000, max: 15, keyGenerator: (req) => 'sm:' + String(req.body?.token || req.body?.zone || ''),
@@ -2406,13 +2443,24 @@ async function clientAuth(req, res) {
   if (!s) { res.status(401).json({ error: 'Session expirée : reconnecte-toi' }); return null; }
   return s;
 }
-const clientLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30 });
+const clientLimiter = limiter(15 * 60_000, 30, 1500);
 // ---- Compte Mon Wi-Fi (identité du client) : numéro + code de verrouillage à 4 chiffres. Sert à savoir à qui
 // appartient chaque code (plus de confusion entre deux clients) et permet au gérant de joindre ses clients.
 const pinHash = (pin) => { const salt = crypto.randomBytes(12).toString('hex'); return salt + ':' + crypto.scryptSync(String(pin), salt, 32).toString('hex'); };
 const pinOk = (pin, h) => { const [salt, x] = String(h || '').split(':'); if (!salt || !x) return false;
   return safeEq(crypto.scryptSync(String(pin), salt, 32).toString('hex'), x); };
 const PIN_RE = /^\d{4}$/;
+// 4 chiffres = 10 000 possibilités : blocage de plus en plus long (5 erreurs : 30 min, 10 : 6 h, 15 et plus : 24 h)
+const pinWait = (c) => { const ms = c?.pin_lock_until ? new Date(c.pin_lock_until) - Date.now() : 0;
+  return ms > 0 ? (ms >= 3600e3 ? Math.ceil(ms / 3600e3) + ' h' : Math.ceil(ms / 60e3) + ' min') : ''; };
+async function pinFailed(id) {
+  const { rows: [r] } = await db.query(`update clients set pin_fails=pin_fails+1,
+      pin_lock_until = case when (pin_fails+1) % 5 = 0 then now() + case when pin_fails+1 >= 15 then interval '24 hours' when pin_fails+1 >= 10 then interval '6 hours' else interval '30 minutes' end else pin_lock_until end
+      where id=$1 returning pin_fails, pin_lock_until`, [id]);
+  if (r?.pin_lock_until && new Date(r.pin_lock_until) > Date.now()) return `Code faux : compte bloqué ${pinWait(r)}. Le gérant peut te donner un nouveau code.`;
+  const left = 5 - ((r?.pin_fails || 0) % 5);
+  return `Code faux (${left} essai${left > 1 ? 's' : ''} restant${left > 1 ? 's' : ''})`;
+}
 const cleanName = (v) => String(v || '').replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 async function idAuth(req) {
   const tok = String(req.get('X-Client') || '');
@@ -2423,7 +2471,8 @@ async function idAuth(req) {
 }
 // rattache un code au compte du client (seulement s'il n'appartient encore à personne)
 async function claimTicket(clientId, ticketId) {
-  if (clientId && ticketId) await db.query('update tickets set client_id=$1 where id=$2 and client_id is null', [clientId, ticketId]).catch(() => {});
+  if (clientId && ticketId) await db.query(`update tickets set client_id=$1 where id=$2 and client_id is null
+      and not (promo_id is not null and bind_mac is null)`, [clientId, ticketId]).catch(() => {});   // code promo partagé : à tout le monde
 }
 async function idPhone(b) {
   const { rows: [z] } = UUID.test(String(b.zone || '')) ? await db.query('select id, dial_code from zones where id=$1', [b.zone]).catch(() => ({ rows: [] })) : { rows: [] };
@@ -2446,12 +2495,13 @@ async function idSession(c, zone) {
   }
   return { id_token: token, client: idOut(c), follow };
 }
-const idLimiter = rateLimit({ windowMs: 15 * 60_000, max: 60 });
+const idLimiter = limiter(15 * 60_000, 60, 2000);
 app.post('/api/client/id/start', idLimiter, async (req, res) => {
   try {
     const { tel } = await idPhone(req.body || {});
-    const { rows: [c] } = await db.query('select first_name from clients where phone=$1', [tel]);
-    res.json({ exists: !!c, phone: tel, first_name: c?.first_name || undefined });
+    // le prénom n'est jamais renvoyé ici : sinon n'importe qui saurait qui a un compte, et son prénom, à partir d'un numéro
+    const { rows: [c] } = await db.query('select 1 from clients where phone=$1', [tel]);
+    res.json({ exists: !!c, phone: tel });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/client/id/register', idLimiter, async (req, res) => {
@@ -2471,22 +2521,28 @@ app.post('/api/client/id/register', idLimiter, async (req, res) => {
 app.post('/api/client/id/login', idLimiter, async (req, res) => {
   try {
     const b = req.body || {}, { tel, zone } = await idPhone(b);
-    if (lockedOut('cid:' + tel, 5)) return res.status(429).json({ error: 'Trop d’essais : compte bloqué 30 minutes. Le gérant peut te donner un nouveau code.' });
     const { rows: [c] } = await db.query('select * from clients where phone=$1', [tel]);
     if (!c) throw new Error('Aucun compte avec ce numéro');
-    if (!pinOk(String(b.pin || ''), c.pin_hash)) { const n = failed('cid:' + tel); throw new Error(n >= 5 ? 'Code faux : compte bloqué 30 minutes.' : `Code faux (${5 - n} essai${5 - n > 1 ? 's' : ''} restant${5 - n > 1 ? 's' : ''})`); }
-    FAILS.delete('cid:' + tel);
+    const wait = pinWait(c);
+    if (wait) return res.status(429).json({ error: `Trop d’erreurs : compte bloqué encore ${wait}. Le gérant peut te donner un nouveau code.` });
+    if (!pinOk(String(b.pin || ''), c.pin_hash)) return res.status(403).json({ error: await pinFailed(c.id) });
+    await db.query('update clients set pin_fails=0, pin_lock_until=null where id=$1 and pin_fails > 0', [c.id]);
     res.json(await idSession(c, zone));
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 // déverrouillage après une pause : 5 erreurs et la session est fermée (il faut se reconnecter)
 app.post('/api/client/id/unlock', idLimiter, async (req, res) => {
   const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
-  const { rows: [x] } = await db.query('select pin_hash from clients where id=$1', [c.id]);
-  if (pinOk(String(req.body?.pin || ''), x.pin_hash)) { FAILS.delete('cul:' + c.id); return res.json({ ok: true, client: idOut(c) }); }
-  const n = failed('cul:' + c.id);
-  if (n >= 5) { FAILS.delete('cul:' + c.id); await db.query('delete from client_ids where token_hash=$1', [sha(req.get('X-Client'))]); return res.status(401).json({ error: 'Trop d’erreurs : reconnecte-toi avec ton numéro.' }); }
-  res.status(403).json({ error: `Code faux (${5 - n} essai${5 - n > 1 ? 's' : ''} restant${5 - n > 1 ? 's' : ''})` });
+  const { rows: [x] } = await db.query('select id, pin_hash, pin_fails, pin_lock_until from clients where id=$1', [c.id]);
+  if (pinWait(x)) { await db.query('delete from client_ids where token_hash=$1', [sha(req.get('X-Client'))]); return res.status(401).json({ error: 'Trop d’erreurs : reconnecte-toi avec ton numéro plus tard.' }); }
+  if (pinOk(String(req.body?.pin || ''), x.pin_hash)) {
+    await db.query('update clients set pin_fails=0, pin_lock_until=null where id=$1 and pin_fails > 0', [c.id]);
+    return res.json({ ok: true, client: idOut(c) });
+  }
+  const msg = await pinFailed(c.id);
+  const { rows: [y] } = await db.query('select pin_lock_until from clients where id=$1', [c.id]);
+  if (y?.pin_lock_until) { await db.query('delete from client_ids where token_hash=$1', [sha(req.get('X-Client'))]); return res.status(401).json({ error: msg }); }
+  res.status(403).json({ error: msg });
 });
 app.get('/api/client/id/me', async (req, res) => {
   const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
@@ -2494,8 +2550,11 @@ app.get('/api/client/id/me', async (req, res) => {
 });
 app.post('/api/client/id/pin', idLimiter, async (req, res) => {
   const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
-  const { rows: [x] } = await db.query('select pin_hash from clients where id=$1', [c.id]);
-  if (!pinOk(String(req.body?.old || ''), x.pin_hash)) return res.status(403).json({ error: 'Ancien code faux' });
+  const { rows: [x] } = await db.query('select id, pin_hash, pin_fails, pin_lock_until from clients where id=$1', [c.id]);
+  const wait = pinWait(x);
+  if (wait) return res.status(429).json({ error: `Trop d’erreurs : réessaie dans ${wait}.` });
+  if (!pinOk(String(req.body?.old || ''), x.pin_hash)) return res.status(403).json({ error: 'Ancien code faux. ' + await pinFailed(c.id) });
+  if (/^(\d)\1{3}$|^(0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321|3210)$/.test(String(req.body?.pin || ''))) return res.status(400).json({ error: 'Code trop facile à deviner : choisis-en un autre' });
   if (!PIN_RE.test(String(req.body?.pin || ''))) return res.status(400).json({ error: 'Le nouveau code doit avoir 4 chiffres' });
   await db.query('update clients set pin_hash=$2 where id=$1', [c.id, pinHash(req.body.pin)]);
   res.json({ ok: true });
@@ -2519,9 +2578,9 @@ app.post('/api/client/login', clientLimiter, async (req, res) => {
     if (b.code !== undefined) {
       const code = String(b.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (code.length < 4) throw new Error('Entre ton code');
-      if (lockedOut('clc:' + req.ip, 15)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
+      if (lockedOut('clc:' + devKey(req), devKey(req).startsWith('zip:') ? 300 : 15)) return res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' });
       ({ rows: [row] } = await db.query('select id, zone_id from tickets where code=$1 and not retire order by id desc limit 1', [code]));
-      if (!row) { failed('clc:' + req.ip); throw new Error('Code introuvable : vérifie-le (lettres et chiffres)'); }
+      if (!row) { failed('clc:' + devKey(req)); throw new Error('Code introuvable : vérifie-le (lettres et chiffres)'); }
       kind = 'code';
     } else {
       const login = String(b.login || '').trim().toLowerCase(), pw = String(b.password || '').trim();
@@ -2581,17 +2640,21 @@ app.get('/api/client/me', async (req, res) => {
       const { rows: [t] } = await db.query(`
         select t.code, t.status, t.disabled, t.expired, t.first_used_at, t.removed_at, coalesce(t.validity_s, p.validity_s) as validity_s, t.limit_s, t.limit_mb,
                case when t.first_used_at is not null then ${T_EXPIRES} end as expires_at, p.label as plan, p.uptime, p.data_mb, p.rate_down_k,
-               (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b
+               (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b,
+               (p.promo and t.bind_mac is null and p.shared_users > 1) as shared
           from tickets t join pricings p on p.id=t.pricing_id where t.id=$1`, [s.ref_id]);
       if (!t) return res.status(401).json({ error: 'Code supprimé : contacte le service client' });
       me = { kind: 'code', ...t, uptime_s: t.limit_s > 0 ? t.limit_s : durSec(t.uptime), data_mb: tMb(t), limit_s: undefined, limit_mb: undefined };
+      // code promo partagé : la conso et les appareils des AUTRES personnes ne sont jamais montrés
+      if (t.shared) me.data_b = 0;
       login = t.code;
     }
     const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
     const { rows: days } = await db.query(`select to_char(d, 'YYYY-MM-DD') as day, coalesce(sum(u.dl + u.ul), 0)::float8 as b
         from generate_series((now() at time zone '${tz}')::date - 6, (now() at time zone '${tz}')::date, interval '1 day') d
         left join usage_daily u on u.zone_id=$1 and u.login=$2 and u.day=d::date group by d order by d`, [z.id, login]).catch(() => ({ rows: [] }));
-    res.json({ zone, me: { ...me, sessions: live(login), days } });
+    const shared = me.shared === true;
+    res.json({ zone, me: { ...me, sessions: shared ? [] : live(login), days: shared ? days.map((d) => ({ ...d, b: 0 })) : days } });
   } catch (e) { console.error('client/me', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 // Ajouter un code (ticket acheté chez le gérant, un revendeur ou en ligne) à son compte : le forfait du code passe sur le
@@ -2675,7 +2738,7 @@ app.post('/api/client/stack', redeemLimit, async (req, res) => {
   finally { c.release(); }
 });
 // Mes codes : codes achetés avec mon numéro, ajoutés à mon compte ou à mon code, et ceux déjà suivis par l'application
-app.get('/api/client/codes', rateLimit({ windowMs: 60_000, max: 30 }), async (req, res) => {
+app.get('/api/client/codes', limiter(60_000, 30, 3000), async (req, res) => {
   const s = await clientAuth(req, res); if (!s) return;
   try {
     const extra = String(req.query.c || '').toUpperCase().split(',').map((x) => x.replace(/[^A-Z0-9]/g, '')).filter((x) => x.length >= 4 && x.length <= 20).slice(0, 30);
@@ -2686,7 +2749,7 @@ app.get('/api/client/codes', rateLimit({ windowMs: 60_000, max: 30 }), async (re
     const me = await idAuth(req);
     if (me) {
       await claimTicket(me.id, cur);
-      if (extra.length) await db.query('update tickets set client_id=$1 where client_id is null and code = any($2::text[]) and not retire', [me.id, extra]).catch(() => {});
+      if (extra.length) await db.query('update tickets set client_id=$1 where client_id is null and code = any($2::text[]) and not retire and not (promo_id is not null and bind_mac is null)', [me.id, extra]).catch(() => {});
     }
     const { rows } = await db.query(`
       with mine as (select id from tickets where ($1::bigint is not null and client_id=$1) or id = any($2::bigint[]) or redeemed_acct=$3
@@ -2715,7 +2778,7 @@ const APP_AD_LIVE = `active and on_app and (case when app_own
     else (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now()) end)`;
 // Mon Wi-Fi sans connexion (comme le portail) : zone, publicités, promos gratuites. La zone est celle demandée, ou
 // reconnue par l'adresse internet du routeur quand le téléphone est sur le Wi-Fi de la zone.
-app.get('/api/client/guest', rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
+app.get('/api/client/guest', limiter(60_000, 60, 6000), async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
     let id = UUID.test(String(req.query.zone || '')) ? req.query.zone : null, here = false;
@@ -4429,7 +4492,7 @@ app.get('/api/admin/clients/:id', async (req, res) => {
 app.post('/api/admin/clients/:id/pin', async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
   const pin = String(crypto.randomInt(1000, 10000));
-  const { rowCount } = await db.query('update clients set pin_hash=$2 where id=$1', [req.params.id, pinHash(pin)]);
+  const { rowCount } = await db.query('update clients set pin_hash=$2, pin_fails=0, pin_lock_until=null where id=$1', [req.params.id, pinHash(pin)]);
   if (!rowCount) return res.status(404).json({ error: 'Client introuvable' });
   await db.query('delete from client_ids where client_id=$1', [req.params.id]);
   res.json({ pin });
