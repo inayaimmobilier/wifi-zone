@@ -11,7 +11,7 @@
   --on-brand:#fff; --on-accent:#2A1A00; --brand-ink:var(--brand-ink-l,#0E5A49);
   --r:12px; --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
   --f-body:Roboto,"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
-  --f-disp:"Roboto Condensed","sans-serif-condensed","Arial Narrow","Helvetica Neue Condensed",Roboto,"Segoe UI",sans-serif;
+  --f-disp:var(--pds-font-display);
   --f-mono:"Roboto Mono","Droid Sans Mono",ui-monospace,Consolas,monospace;
   font-family:var(--f-body);
   -webkit-text-size-adjust:100%;

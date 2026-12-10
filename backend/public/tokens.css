@@ -5,6 +5,14 @@
    Rien ici ne change la mise en page : seulement des valeurs, le focus clavier, la réduction
    des animations et la sélection de texte.
    ========================================================================================== */
+/* Police des titres et des chiffres : Barlow Condensed (licence SIL OFL 1.1, fonts/OFL-barlow-condensed.txt),
+   servie par notre serveur (le jardin clos du Wi-Fi n'autorise que lui), 2 graisses, alphabet latin avec accents français.
+   font-display: swap : le texte s'affiche tout de suite avec la police du téléphone, puis bascule. */
+@font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 100 549; font-display: swap;
+  src: url(/fonts/barlow-condensed-latin-500-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 550 900; font-display: swap;
+  src: url(/fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+
 :root {
   /* marque (logo Smart Connection) */
   --pds-brand: #0E5A49; --pds-brand-2: #17836A; --pds-brand-deep: #0A4537;
@@ -23,7 +31,7 @@
   --pds-text-min: 12px;     /* plus petit texte autorisé */
   /* typographie */
   --pds-font-body: Roboto, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
-  --pds-font-display: "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", Roboto, "Segoe UI", sans-serif;
+  --pds-font-display: "Barlow Condensed", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", Roboto, "Segoe UI", sans-serif;
   --pds-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, Consolas, monospace;
 }
 

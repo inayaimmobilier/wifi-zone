@@ -9,7 +9,7 @@
   --shadow: none;
   --r: 8px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
   --f-body: Roboto, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
-  --f-disp: "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", Roboto, "Segoe UI", sans-serif;
+  --f-disp: var(--pds-font-display);
   --f-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
