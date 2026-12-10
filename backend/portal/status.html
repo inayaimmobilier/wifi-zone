@@ -20,7 +20,8 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
  <h1>Vous êtes connecté</h1>
  <table>
   <tr><td>Code / identifiant</td><td>$(username)</td></tr>
-  <tr class="big"><td>Temps restant</td><td>$(if session-time-left)$(session-time-left)$(else)—$(endif)</td></tr>
+  <tr class="big"><td>Temps restant</td><td id="tl" data-s="$(session-time-left-secs)">$(if session-time-left)$(session-time-left)$(else)—$(endif)</td></tr>
+  <tr id="endrow" style="display:none"><td>Fin du forfait</td><td id="end"></td></tr>
   <tr class="big" id="rbrow" style="display:none"><td>Données restantes</td><td id="rb" data-b="$(remain-bytes-total)"></td></tr>
   <tr><td>Connecté depuis</td><td>$(uptime)</td></tr>
   <tr><td>Données reçues</td><td>$(bytes-out-nice)</td></tr>
@@ -38,14 +39,32 @@ $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)
     e.textContent = b >= 1073741824 ? String(+(b / 1073741824).toFixed(2)).replace('.', ',') + ' Go' : Math.round(b / 1048576) + ' Mo';
     row.style.display = '';
   }
-  var v = e.getAttribute('data-b'), b = parseInt(v, 10);
-  if (b >= 0 && String(b) === v) { show(b); return; }
-  // le routeur ne donne pas la valeur : on la demande au serveur (dernier relevé du routeur)
+  var v = e.getAttribute('data-b'), b = parseInt(v, 10), known = b >= 0 && String(b) === v;
+  if (known) show(b);
+  // Temps restant lisible (« 58 min 38 s ») qui défile chaque seconde. C'est le plus court entre le temps de connexion
+  // restant (routeur) et la fin du délai du forfait, comptée depuis la 1re connexion (donnée par le serveur).
+  var tl = document.getElementById('tl'), left = parseInt(tl.getAttribute('data-s'), 10), t0 = Date.now(), endAt = null;
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function fmt(s) { var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? d + ' j ' + h + ' h' : h ? h + ' h ' + two(m) + ' min' : m + ' min ' + two(s % 60) + ' s'; }
+  function tick() {
+    var el = (Date.now() - t0) / 1000, a = left >= 0 ? left - el : null, c = endAt ? (endAt - Date.now()) / 1000 : null;
+    var r = a === null ? c : c === null ? a : Math.min(a, c);
+    if (r !== null) tl.textContent = fmt(Math.max(0, Math.round(r)));
+  }
+  if (left >= 0 && String(left) === tl.getAttribute('data-s')) { tick(); setInterval(tick, 1000); } else left = -1;
   try {
     var x = new XMLHttpRequest();
     x.open('GET', '__SITE__/api/remaining?zone=__ZONE__&user=' + encodeURIComponent('$(username)'));
     x.timeout = 8000;
-    x.onload = function () { try { var d = JSON.parse(x.responseText); if (d.remaining_b !== null && d.remaining_b >= 0) show(d.remaining_b); } catch (er) {} };
+    x.onload = function () { try { var d = JSON.parse(x.responseText);
+      if (!known && d.remaining_b !== null && d.remaining_b >= 0) show(d.remaining_b);
+      if (d.ends_in >= 0 && d.ends) {   // fin du délai, à l'heure du téléphone
+        endAt = Date.now() + d.ends_in * 1000; var f = new Date(endAt);
+        document.getElementById('end').textContent = 'à ' + two(f.getHours()) + ':' + two(f.getMinutes());
+        document.getElementById('endrow').style.display = '';
+        if (left < 0) setInterval(tick, 1000); tick();
+      } } catch (er) {} };
     x.send();
   } catch (er) {}
 })();</script>

@@ -868,13 +868,15 @@ const CODE_ST = { merged: ['ajouté', '#18876C'], acct: ['ajouté au compte', '#
 let codesOpen = false, CODES = [];
 // code encore valable : jamais utilisé ou en cours d'utilisation (ni terminé, ni suspendu, ni ajouté à un autre)
 const codeOk = (c) => c.current ? !(ME && (ME.expired || ME.disabled)) : c.state === 'new' || c.state === 'used';
+// Le routeur ne change pas de code sur un téléphone déjà connecté : il réaffiche la session en cours
+const ALREADY = '<p class="center small muted" style="margin-top:10px">Déjà connecté au Wi-Fi avec un autre code ? La page Wi-Fi affichera cet autre code : touche « Me déconnecter » sur cette page, puis reviens ici et touche à nouveau le bouton.</p>';
 const hsLink = (code) => 'http://login.wifi/login?username=' + encodeURIComponent(code) + '&password=' + encodeURIComponent(code);
 function acctLink(m) { return 'http://login.wifi/login?username=' + encodeURIComponent(m.login) + '&password=' + encodeURIComponent(m.hs_pw || ''); }
 // toucher un code de la liste : me connecter avec, le suivre dans l'application, ou ajouter son temps au code actuel
 function connectSheet(code) {
   sheet(`<div class="ok-ic">✓</div><h3 class="center">Code ${esc(code)} enregistré</h3>
     <p class="center small muted">Dernière étape : connecte-toi au Wi-Fi avec ce code. Internet marche dès que le Wi-Fi l’accepte ; son temps démarre à ce moment-là.</p>
-    <a class="btn" href="${hsLink(code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>
+    <a class="btn" href="${hsLink(code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>${ALREADY}
     <button class="btn alt" id="cOk" style="background:none">Plus tard</button>`);
   $('cOk').onclick = closeSheet;
 }
@@ -883,7 +885,7 @@ function myCodeSheet(c) {
   sheet(`<h3 class="center">Code <span class="code">${esc(c.code)}</span></h3><p class="center small muted">${esc(c.label)}${c.current ? ' · code suivi par l’application' : c.state === 'used' ? ' · déjà commencé' : ' · jamais utilisé'}</p>
     ${c.current ? '' : '<button class="btn" id="cUse">Utiliser ce code maintenant</button>'}
     ${st ? `<button class="btn alt" id="cStack">Ajouter son temps à mon code ${esc(ME.code)}</button>` : ''}
-    <a class="btn ${c.current ? '' : 'alt'}" href="${hsLink(c.code)}" style="text-decoration:none">Me connecter au Wi-Fi avec ce code</a>
+    <a class="btn ${c.current ? '' : 'alt'}" href="${hsLink(c.code)}" style="text-decoration:none">Me connecter au Wi-Fi avec ce code</a>${ALREADY}
     <button class="btn alt" id="cCopy" style="background:none">Copier le code</button>
     <button class="btn alt" id="cX" style="background:none">Fermer</button>`);
   $('cX').onclick = closeSheet;

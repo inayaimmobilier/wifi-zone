@@ -785,11 +785,15 @@ app.get('/api/remaining', async (req, res) => {
     select rs.sessions, rs.reported_at,
       (select p.data_mb from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code=upper($2) limit 1) as data_mb
       from router_status rs where rs.zone_id=$1`, [req.query.zone, user]).catch(() => ({ rows: [] }));
+  // fin du délai (comptée depuis la 1re connexion) : la page « Vous êtes connecté » affiche le vrai temps restant
+  const { rows: [t] } = await db.query(`select case when t.first_used_at is not null then ${T_EXPIRES} end as ends, t.expired
+      from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code=upper($2) limit 1`, [req.query.zone, user]).catch(() => ({ rows: [] }));
+  const ends = t?.ends ? { ends: t.ends, ends_in: Math.max(0, Math.round((new Date(t.ends) - Date.now()) / 1000)), expired: t.expired } : {};
   const s = r && (r.sessions || []).find((x) => String(x.user).toUpperCase() === user.toUpperCase());
-  if (!r || !r.data_mb || !s) return res.json({ remaining_b: null });
+  if (!r || !r.data_mb || !s) return res.json({ remaining_b: null, ...ends });
   const used = s ? (s.dl || 0) + (s.ul || 0) : 0;
   const limit = s && s.lb ? s.lb : r.data_mb * 1048576;   // le routeur donne le volume restant au début de la session
-  res.json({ remaining_b: Math.max(0, limit - used), total_b: r.data_mb * 1048576, at: r.reported_at });
+  res.json({ remaining_b: Math.max(0, limit - used), total_b: r.data_mb * 1048576, at: r.reported_at, ...ends });
 });
 
 const takeoverZoneLimit = rateLimit({ windowMs: 10 * 60_000, max: 400, keyGenerator: (req) => 'z:' + String(req.body?.zone || '') });
