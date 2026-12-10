@@ -5,41 +5,47 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <link rel="stylesheet" href="/tokens.css">
 <style>
-:root{--c1:#126B57;--c1d:#0b4a3c;--c2:#E3A23B;--ink:#16201c}
+/* Affiche de la zone — identité « le ticket » : aplat de la couleur de zone au bord dentelé, chiffres de caisse, prix en tickets. */
+:root{--c1:#0E5A49;--c1d:#0A4537;--c2:#EE9A1F;--ink:#16150F;--paper:#F3EFE6;--fd:var(--pds-font-display);--fm:var(--pds-font-mono)}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#e9ecea;color:var(--ink)}
-.bar{background:#fff;border-bottom:1px solid #dde3df;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end}
-.bar label{display:flex;flex-direction:column;font-size:12px;font-weight:700;color:#5b655f;gap:3px}
-.bar input,.bar select{font:inherit;font-size:14px;padding:7px 9px;border:1px solid #cfd8d3;border-radius:8px;min-width:0}
-.bar button{font:inherit;background:var(--c1);color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:800;cursor:pointer}
+body{margin:0;font-family:var(--pds-font-body);background:#EEF0EC;color:var(--ink)}
+.bar{background:#fff;border-bottom:2px solid #121815;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;font-family:var(--pds-font-body)}
+.bar label{display:flex;flex-direction:column;font:700 12px var(--pds-font-display);letter-spacing:.08em;text-transform:uppercase;color:#5F6B65;gap:3px}
+.bar input,.bar select{font:inherit;font-family:var(--pds-font-body);letter-spacing:0;text-transform:none;font-size:14px;color:#121815;padding:0 9px;min-height:40px;border:1px solid #DCE1DD;border-radius:6px;min-width:0}
+.bar button{font:700 16px var(--pds-font-display);letter-spacing:.04em;background:#137A5F;color:#fff;border:0;border-radius:6px;padding:0 18px;min-height:44px;cursor:pointer}
+.bar button:disabled{opacity:.5}
 .wrap{padding:16px;overflow:auto}
 /* ------- affiche (dimensionnée en mm, s'agrandit en A3 à l'impression) ------- */
 .poster{width:210mm;height:297mm;margin:0 auto;background:#fff;display:flex;flex-direction:column;overflow:hidden;
   box-shadow:0 4px 24px rgba(0,0,0,.15);font-size:4.2mm}
-.top{background:var(--c1);color:#fff;padding:12mm 12mm 9mm;position:relative}
-.top::after{content:"";position:absolute;left:0;right:0;bottom:-6mm;height:12mm;background:var(--c1);border-radius:0 0 50% 50%/0 0 100% 100%}
-.top .kicker{font-weight:800;letter-spacing:.3em;font-size:3.6mm;color:var(--c2);text-transform:uppercase}
-.top h1{margin:2mm 0 1mm;font-size:19mm;line-height:.95;font-weight:900;letter-spacing:-.02em}
-.top p{margin:0;font-size:5.2mm;opacity:.92}
-.steps{display:grid;grid-template-columns:1fr 1fr;gap:6mm;padding:13mm 12mm 6mm}
-.step{border:0.6mm solid #e1e7e4;border-radius:5mm;padding:5mm;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2.5mm}
-.num{width:10mm;height:10mm;border-radius:50%;background:var(--c2);color:#1d1300;font-weight:900;font-size:5.5mm;display:grid;place-items:center}
-.step h2{margin:0;font-size:6.4mm;line-height:1.15}
-.step .qr{width:56mm;height:56mm}
+.top{background:var(--c1);color:#fff;padding:9mm 12mm 9mm;position:relative}
+.top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4mm;background:radial-gradient(circle at 4mm 4mm,#fff 2.6mm,transparent 2.8mm) 0 0/8mm 4mm repeat-x}
+.top .kicker{display:inline-block;font:700 4.2mm var(--fd);letter-spacing:.3em;color:var(--ink);background:var(--c2);padding:.6mm 2.4mm;text-transform:uppercase}
+.top h1{margin:3mm 0 1.5mm;font:700 21mm/.92 var(--fd);letter-spacing:.005em;text-transform:uppercase}
+.top p{margin:0;font-size:5.4mm;opacity:.92}
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:6mm;padding:8mm 12mm 5mm}
+.step{border:.4mm solid var(--ink);border-radius:2mm;padding:5mm;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2.5mm}
+.num{width:10mm;height:10mm;border-radius:1.5mm;background:var(--ink);color:#fff;font:700 6.5mm var(--fd);display:grid;place-items:center}
+.step h2{margin:0;font:700 7.6mm/1.05 var(--fd);text-transform:uppercase;letter-spacing:.01em}
+.step .qr{width:50mm;height:50mm}
 .step .qr svg{width:100%;height:100%;display:block}
 .step small{font-size:3.6mm;color:#4a5550}
-.ssid{font-family:ui-monospace,Consolas,monospace;font-weight:900;background:#eef5f2;color:var(--c1d);padding:1mm 3mm;border-radius:2mm;font-size:5mm}
+.ssid{font:700 5.4mm var(--fm);letter-spacing:.04em;border:.4mm dashed var(--ink);color:var(--ink);padding:1mm 3mm;border-radius:1mm}
 .ops{display:flex;flex-wrap:wrap;justify-content:center;gap:1.5mm}
-.ops span{border:0.4mm solid #cfd8d3;border-radius:10mm;padding:.6mm 2.5mm;font-size:3.3mm;font-weight:700}
+.ops span{border:.3mm solid var(--ink);border-radius:1mm;padding:.4mm 2mm;font:700 3.8mm var(--fd);letter-spacing:.04em;text-transform:uppercase}
 .prices{margin:2mm 12mm 0;display:grid;grid-template-columns:repeat(var(--n),1fr);gap:3mm}
-.price{background:var(--c1d);color:#fff;border-radius:4mm;padding:6mm 2mm;text-align:center}
-.price .d{font-size:4.6mm;font-weight:700;opacity:.9}
-.price .p{font-size:12mm;font-weight:900;line-height:1.05;color:var(--c2)}
-.price .p small{font-size:4.5mm;color:#fff}
-.go{margin:7mm 12mm 0;background:#fff7e8;border-radius:4mm;padding:5mm 6mm;display:flex;gap:4mm;align-items:center;font-size:5mm}
+/* prix : un petit ticket chacun, talon perforé */
+.price{border:.5mm solid var(--ink);border-radius:2mm;text-align:center;overflow:hidden;background:#fff}
+.price .d{background:var(--ink);color:#fff;font:700 5mm var(--fd);letter-spacing:.06em;text-transform:uppercase;padding:2mm 1mm}
+.price .p{font:700 14mm/1 var(--fd);color:var(--c1d);padding:2.5mm 1mm 2mm;border-bottom:.4mm dashed var(--ink);font-variant-numeric:tabular-nums}
+.price .p small{font-size:6mm;color:var(--ink)}
+.price::after{content:"Ticket Wi-Fi";display:block;font:700 3.2mm var(--fd);letter-spacing:.2em;text-transform:uppercase;padding:1.2mm 0;color:#4a4a42}
+.go{margin:5mm 12mm 0;background:#FFF6E5;border-left:2mm solid var(--c2);border-radius:1mm;padding:3.5mm 5mm;display:flex;gap:4mm;align-items:center;font-size:5mm}
+.go.alt{margin-top:3mm;background:var(--paper);border-left-color:var(--c1)}
+.go.alt .num{background:var(--c1)}
 .go .num{flex:none}
-.foot{margin-top:auto;padding:5mm 12mm 8mm;display:flex;justify-content:space-between;align-items:end;gap:6mm;font-size:4mm;border-top:0.5mm dashed #dfe5e2}
-.foot b{font-size:5.2mm;color:var(--c1)}
+.foot{margin-top:auto;padding:4mm 12mm 6mm;display:flex;justify-content:space-between;align-items:end;gap:6mm;font-size:4mm;border-top:.5mm dashed var(--ink)}
+.foot b{font:700 8mm/1 var(--fd);color:var(--ink);letter-spacing:.03em}
 @media print{
   @page{size:var(--page,A4);margin:0}
   body{background:#fff}
@@ -56,7 +62,7 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-s
   <label>Slogan<input id="slogan" value="Internet haut débit par satellite, partout au village" size="38"></label>
   <label>WhatsApp<input id="wa" value="07 00 00 00 00" size="14"></label>
   <label>Format<select id="fmt"><option value="A4">A4</option><option value="A3">A3 (grand)</option></select></label>
-  <button id="print">🖨 Imprimer / PDF</button>
+  <button id="print">Imprimer / PDF</button>
 </div>
 <div class="wrap">
   <div class="poster" id="poster">
@@ -83,7 +89,7 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-s
     </div>
     <div class="prices" id="prices"></div>
     <div class="go"><div class="num">3</div><div><b>Touchez « Me connecter maintenant »</b> ou entrez votre code sur la page Wi-Fi. C'est parti !</div></div>
-    <div class="go" style="margin-top:3mm;background:#eef5f2"><div class="num" style="background:var(--c1d);color:#fff">!</div>
+    <div class="go alt"><div class="num">!</div>
       <div><b>Plus d'internet ? Temps fini ?</b> Coupez puis rallumez le Wi-Fi de votre téléphone : la page Wi-Fi revient pour racheter ou entrer un nouveau code.</div></div>
     <div class="foot">
       <div>Tickets papier aussi en vente<br>chez nos revendeurs du village</div>

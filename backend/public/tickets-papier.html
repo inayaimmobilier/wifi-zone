@@ -4,24 +4,33 @@
 <title>Tickets papier — impression</title>
 <link rel="stylesheet" href="/tokens.css">
 <style>
-:root{--c1:#126B57;--c2:#E3A23B}
+/* Tickets papier — même identité que Mon Wi-Fi et le portail : un vrai ticket de caisse.
+   Pensé pour une imprimante noir et blanc : tout est lisible sans couleur, l'encre se limite au texte. */
+:root{--c1:#0E5A49;--ink:#121815}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#e9ecea;color:#1d2421}
-.bar{position:sticky;top:0;background:#fff;border-bottom:1px solid #dde3df;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;z-index:2}
-.bar b{color:var(--c1)}
+body{margin:0;font-family:var(--pds-font-body);background:#EEF0EC;color:var(--ink)}
+.bar{position:sticky;top:0;background:#fff;border-bottom:2px solid var(--ink);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;z-index:2}
+.bar b{color:var(--ink)}
 .bar .msg{font-size:14px}
-.bar .warn{color:#9b1c1c;font-weight:700}
-button{font:inherit;background:var(--c1);color:#fff;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer}
+.bar .warn{color:#B3261E;font-weight:700}
+.bar .ok{color:#137A45;font-weight:700}
+.bar label{font:700 13px var(--pds-font-display);letter-spacing:.08em;text-transform:uppercase;color:#5F6B65}
+.bar input{font:15px var(--pds-font-body);padding:0 8px;min-height:40px;width:160px;border:1px solid #DCE1DD;border-radius:6px;text-transform:none;letter-spacing:0;color:var(--ink)}
+button{font:700 16px var(--pds-font-display);letter-spacing:.04em;background:#137A5F;color:#fff;border:0;border-radius:6px;padding:0 18px;min-height:44px;cursor:pointer}
 button:disabled{opacity:.5}
 /* Planche A4 : 4 colonnes x 10 lignes = 40 tickets par page (48 x 27 mm) */
 .page{width:210mm;min-height:297mm;margin:16px auto;background:#fff;padding:8mm 9mm;
   display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:27.4mm;box-shadow:0 2px 12px rgba(0,0,0,.12)}
-.t{border:1px dashed #9aa5a0;margin:-0.5px;padding:2mm 2.5mm;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
-.t .h{display:flex;justify-content:space-between;align-items:baseline;font-size:7.5pt;font-weight:800;color:var(--c1);white-space:nowrap}
-.t .h span:last-child{background:var(--c2);color:#1d1300;border-radius:3px;padding:0 3px}
-.t .code{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:17pt;font-weight:900;letter-spacing:2.5px;text-align:center;line-height:1}
-.t .f{font-size:6.3pt;color:#3b4541;line-height:1.25;text-align:center}
-.t .f b{color:#1d2421}
+.t{border:1px dashed #9aa5a0;margin:-0.5px;padding:1.8mm 2.5mm 1.6mm;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
+/* en-tête : nom de la zone à gauche, forfait et prix dans une étiquette à droite */
+.t .h{display:flex;justify-content:space-between;align-items:center;gap:1.5mm;white-space:nowrap;padding-bottom:1mm;border-bottom:.3mm solid var(--ink)}
+.t .h span:first-child{font:700 8pt/1 var(--pds-font-display);letter-spacing:.04em;text-transform:uppercase;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.t .h span:last-child{flex:none;font:700 8pt/1 var(--pds-font-display);letter-spacing:.02em;border:.3mm solid var(--ink);border-radius:.8mm;padding:.5mm 1.2mm}
+/* le code : chiffres de caisse, lisibles de loin */
+.t .code{font:700 17pt/1 var(--pds-font-mono);letter-spacing:.14em;text-indent:.14em;text-align:center}
+/* talon : ligne perforée, puis le mode d'emploi */
+.t .f{font-size:6.3pt;color:#2E3833;line-height:1.25;text-align:center;padding-top:.9mm;border-top:.3mm dashed #7d8a84}
+.t .f b{color:var(--ink)}
 @media print{
   @page{size:A4;margin:0}
   body{background:#fff}
@@ -36,8 +45,8 @@ button:disabled{opacity:.5}
 <div class="bar">
   <div class="msg" id="msg">Chargement…</div>
   <div>
-    <label style="font-size:14px">Nom du Wi-Fi : <input id="ssid" value="VILLAGE-WIFI" style="font:inherit;padding:6px;width:150px"></label>
-    <button id="print" disabled>🖨 Imprimer</button>
+    <label>Nom du Wi-Fi <input id="ssid" value="VILLAGE-WIFI"></label>
+    <button id="print" disabled>Imprimer</button>
   </div>
 </div>
 <div id="pages"></div>
@@ -74,16 +83,16 @@ async function load() {
   const pages = Math.ceil(d.codes.length / 40);
   const ready = d.on_router === d.codes.length;
   $('msg').innerHTML = `Lot <b>${esc(d.lot)}</b> · ${d.codes.length} tickets « ${esc(d.label)} » · ${pages} page(s) A4 · ` +
-    (ready ? '✅ tous les codes sont sur le routeur'
-           : `<span class="warn">⏳ ${d.on_router}/${d.codes.length} codes sur le routeur — attends la prochaine synchro avant d'imprimer</span>`);
+    (ready ? '<span class="ok">Tous les codes sont sur le routeur</span>'
+           : `<span class="warn">${d.on_router}/${d.codes.length} codes sur le routeur — attends la prochaine synchro avant d'imprimer</span>`);
   $('print').disabled = !ready;
   if (!ready) setTimeout(load, 20000);
 }
 // Page ouverte dans un nouvel onglet : on redemande le mot de passe gérant ici
 function askPw(err) {
-  $('msg').innerHTML = `<form id="pwf" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-    Mot de passe gérant : <input id="pwi" type="password" autocomplete="current-password" required style="padding:6px 8px">
-    <button style="padding:6px 12px">Afficher les codes</button> <span class="warn">${esc(err)}</span></form>`;
+  $('msg').innerHTML = `<form id="pwf" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    Mot de passe gérant : <input id="pwi" type="password" autocomplete="current-password" required style="font:15px var(--pds-font-body);padding:0 8px;min-height:40px;border:1px solid #DCE1DD;border-radius:6px">
+    <button>Afficher les codes</button> <span class="warn">${esc(err)}</span></form>`;
   $('pwi').focus();
   $('pwf').onsubmit = (e) => { e.preventDefault(); PW = $('pwi').value;
     try { sessionStorage.setItem('pw', PW); } catch (x) {} load(); };
