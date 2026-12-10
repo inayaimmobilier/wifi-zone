@@ -14,7 +14,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --brand: #0A0F0D; --brand2: #34B98E; --brand-soft: #15291F; --bg: #0B0F0D; --card: #131916; --ink: #E4EAE6; --rule: #E4EAE6;
+    --brand: #0A0F0D; --brand2: #34B98E; --brand-ink2: #34B98E; --brand-soft: #15291F; --bg: #0B0F0D; --card: #131916; --ink: #E4EAE6; --rule: #E4EAE6;
     --muted: #8E9C95; --line: #243029; --ok: #3CC27E; --ok-bg: #143523; --warn: #E9A640; --warn-bg: #3A2A0F; --bad: #F0716A; --bad-bg: #3B1716;
   }
 }
@@ -86,7 +86,7 @@ main { padding: 12px 12px 10px; max-width: 760px; margin: 0 auto; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; display: inline-flex; align-items: center; min-height: var(--pds-tap); border: 1px solid var(--line); background: var(--card); padding: 6px 12px; border-radius: 4px; font: 700 13px var(--f-disp); letter-spacing: .03em; cursor: pointer; color: var(--muted); }
 .chip.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
-.chip .n { opacity: .7; font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.chip .n { font-weight: 700; margin-left: 4px; font-variant-numeric: tabular-nums; }
 .list { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; margin-bottom: 10px; }
 .item { position: relative; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .item:last-child { border-bottom: 0; }
@@ -108,7 +108,7 @@ main { padding: 12px 12px 10px; max-width: 760px; margin: 0 auto; }
 .code { font-family: var(--f-mono); letter-spacing: .1em; font-weight: 700; }
 .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font: 700 var(--pds-text-min)/1.5 var(--f-disp); letter-spacing: .06em; text-transform: uppercase; vertical-align: middle; }
 .b-ok { background: var(--ok-bg); color: var(--ok); } .b-bad { background: var(--bad-bg); color: var(--bad); }
-.b-warn { background: var(--warn-bg); color: var(--warn); } .b-mu { background: var(--line); color: var(--muted); } .b-br { background: var(--brand-soft); color: var(--brand2); }
+.b-warn { background: var(--warn-bg); color: var(--warn); } .b-mu { background: var(--line); color: var(--muted); } .b-br { background: var(--brand-soft); color: var(--brand-ink2, #0D604B); }
 .btn { border: 0; border-radius: 6px; padding: 13px 16px; font: 700 16px var(--f-disp); letter-spacing: .04em; background: var(--brand2); color: #fff; cursor: pointer; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; }
 .btn:active { transform: translateY(1px); }
 .btn svg { width: 19px; height: 19px; }
@@ -276,3 +276,9 @@ label.f { display: block; font: 700 var(--pds-text-min) var(--f-disp); letter-sp
 .tone-bad { background: var(--bad-bg) !important; color: var(--bad) !important; } .tone-ok { background: var(--ok-bg) !important; }
 .row-sb { display: flex !important; justify-content: space-between; align-items: center; }
 .row-ic { display: flex !important; gap: 10px; align-items: center; font-weight: 600; }
+/* Mode sombre : la tuile vedette reste sombre (l'orange ne se lit pas sur fond clair) et le texte des boutons verts passe en encre */
+@media (prefers-color-scheme: dark) {
+  .kpi.hero { background: #1C2420; border-color: #34B98E; color: var(--ink); }
+  .kpi.hero small, .kpi.hero span, .kpi.hero.tap[data-go]::after { color: rgba(228, 234, 230, .72); }
+  .btn { color: #04140E; }
+}

@@ -80,7 +80,7 @@ input:focus{border-color:var(--ink)}
 .btn:active{transform:translateY(1px)}.btn:disabled{opacity:.55}
 .btn.alt{background:transparent;color:var(--brand-ink);border:1.5px solid currentColor;font-size:15.5px;letter-spacing:0}
 .btn.wa{background:#1FA855;color:#fff}
-.link{color:var(--brand-ink);font-weight:700;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.link{color:var(--brand-ink);font-weight:700;font-size:14px;padding:12px 0;margin:-12px 0;text-decoration:underline;text-underline-offset:3px}
 
 /* ---------- application ---------- */
 #app{padding:calc(var(--sat) + 8px) 16px calc(var(--sab) + 92px);max-width:560px;margin:0 auto}

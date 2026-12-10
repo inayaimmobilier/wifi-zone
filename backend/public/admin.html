@@ -178,7 +178,7 @@ details.note summary{cursor:pointer;font-weight:650}
 #login .card{width:100%;max-width:380px;padding:30px 26px;border:0;box-shadow:0 20px 60px rgba(0,0,0,.25)}
 #login .lg{width:54px;height:54px;border-radius:15px;background:var(--c1s);display:grid;place-items:center;margin-bottom:14px}
 #login .lg .ico{width:30px;height:30px;color:var(--c1)}
-#login h1{margin:0 0 4px;font-size:22px}#login h1 span{color:var(--c2)}
+#login h1{margin:0 0 4px;font-size:22px}#login h1 span{color:#A35F00}@media (prefers-color-scheme:dark){#login h1 span{color:var(--c2)}}
 #login input{width:100%;padding:12px;margin:14px 0 10px}
 #login button{width:100%;padding:12px}
 
@@ -287,7 +287,7 @@ aside{background:var(--side)}
 .brand .logo{border-radius:6px;background:transparent;border:1.5px solid rgba(255,255,255,.3)}
 .brand b{font:700 22px/1 var(--fd);letter-spacing:.04em;text-transform:uppercase}
 .zonebox{border-radius:6px}
-.zonebox label,nav .grp{font:700 12px var(--fd);letter-spacing:.14em}
+.zonebox label,nav .grp{font:700 12px var(--fd);letter-spacing:.14em;opacity:.85}
 .zonebox select,#mtop select{border-radius:4px}
 nav a{border-radius:4px}
 nav a.on{background:rgba(255,255,255,.14)}
@@ -322,6 +322,8 @@ th:first-child,th:last-child{border-radius:0}
 .cstats button{border-radius:6px}
 .cstats button b{font:700 26px/1.1 var(--fd)}
 .cstats button.on{border-color:var(--txt);box-shadow:0 0 0 1px var(--txt) inset}
+.cstats button.on span{color:var(--txt)}
+.seg button.on .muted{color:inherit}
 .cbar{border-radius:6px;border-color:var(--txt)}
 #login{background:var(--side)}
 #login .card{border-radius:8px;border-top:4px solid var(--c2);box-shadow:none}
@@ -342,9 +344,14 @@ th:first-child,th:last-child{border-radius:0}
 .ico.i-inline{width:16px;height:16px;vertical-align:-3px}
 @media (max-width:900px){
   #mtop{background:var(--side)}
-  #mnav a{border-radius:4px;font-family:var(--fd);font-size:15px;letter-spacing:.04em}
+  #mnav a{border-radius:4px;font-family:var(--fd);font-size:15px;letter-spacing:.04em;min-height:44px}
+  #mtop button{min-height:44px;min-width:44px}
   .kpi .v{font-size:30px}
 }
+/* Mode sombre : le vert clair des boutons demande un texte encre (le blanc ne se lit pas) */
+@media (prefers-color-scheme:dark){button{color:#04140E}nav a .badge{color:#1A0605}#mtop button{color:#fff}}
+/* Téléphone : cibles tactiles d'au moins 40-44 px */
+@media (max-width:900px){button{min-height:44px}button.small{min-height:40px;min-width:40px}input[type=checkbox],input[type=radio]{width:24px!important;height:24px}select,input:not([type=checkbox]):not([type=radio]){min-height:44px}.stchips .code button{min-width:32px;min-height:32px}a.muted[data-go]{display:inline-block;padding:12px 0;margin:-12px 0}}
 </style></head>
 <body>
 
@@ -2322,7 +2329,7 @@ async function loadSites() {
   }
   // applications prêtes à l'emploi : déjà autorisées ou à ajouter d'un clic
   const have = new Set(d.list.filter((x) => x.kind === 'allow' && x.app).map((x) => x.app));
-  $('stApps').innerHTML = PAY_APPS.map((a, i) => `<div class="stapp ${have.has(a.n) ? 'on' : ''}"><span class="stico" style="background:${a.c};color:${a.n === 'MTN MoMo' ? '#1A1A1A' : '#fff'}">${a.i}</span>
+  $('stApps').innerHTML = PAY_APPS.map((a, i) => `<div class="stapp ${have.has(a.n) ? 'on' : ''}"><span class="stico" style="background:${a.c};color:${a.n === 'Moov Money' || a.n === 'Djamo' ? '#fff' : '#10141A'}">${a.i}</span>
     <div><b>${esc(a.n)}</b><small>${esc(a.h.join(', '))}</small></div>
     ${have.has(a.n) ? '<span class="chip ok">autorisée</span>' : `<button type="button" class="small" data-stpre="${i}">＋ Autoriser</button>`}</div>`).join('');
 }

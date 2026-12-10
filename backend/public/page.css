@@ -40,3 +40,4 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--c1)}
 .ok-mark{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--c1);color:#fff;margin:4px auto 8px}
 .ok-mark svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden]{display:none!important}
