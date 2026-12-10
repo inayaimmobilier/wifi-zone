@@ -3107,7 +3107,8 @@ app.get('/api/reseller/codes', needPerm('codes'), async (req, res) => {
 app.post('/api/reseller/codes/disable', needPerm('suspend'), async (req, res) => {
   const code = String(req.body?.code || '').trim().toUpperCase(), disabled = Boolean(req.body?.disabled);
   const { rowCount } = await db.query(`update tickets t set disabled=$3, flag_pending=true, flag_batch=null from payments y
-      where y.ticket_id=t.id and y.reseller_id=$1 and t.code=$2 and t.zone_id=$4 and t.disabled <> $3`, [req.rs.id, code, disabled, req.rs.zone_id])
+      where y.ticket_id=t.id and y.reseller_id=$1 and t.code=$2 and t.zone_id=$4 and t.disabled <> $3
+        and ($3 or (t.merged_into is null and t.redeemed_acct is null))`, [req.rs.id, code, disabled, req.rs.zone_id])
     .catch(() => ({ rowCount: 0 }));
   if (rowCount) wake(req.rs.zone_id);
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Code introuvable parmi tes ventes (ou déjà dans cet état).' });
@@ -3572,20 +3573,32 @@ app.get('/api/admin/live', async (req, res) => {
     // Forfait de chaque client connecté (retrouvé grâce à son code de ticket)
     const sessions = st?.sessions || [];
     const { rows: codes } = sessions.length ? await db.query(
-      `select t.code, p.label, p.uptime, t.limit_s, (select count(*)::int from tickets m where m.merged_into=t.id) as merged
+      `select t.code, p.label, p.uptime, t.limit_s, (select count(*)::int from tickets m where m.merged_into=t.id) as merged,
+                case when t.first_used_at is not null then ${T_EXPIRES} end as expires_at, t.first_used_at,
+                (select json_agg(json_build_object('code', c.code, 'label', cp.label, 'at', c.merged_at) order by c.merged_at)
+                  from tickets c join pricings cp on cp.id=c.pricing_id where c.merged_into=t.id) as stacked
          from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)`,
       [zone, sessions.map((s) => s.user)]) : { rows: [] };
     // codes cumulés (« Recharger » dans Mon Wi-Fi) : le temps total réel, pas seulement le forfait de départ
     const tot = (sec) => (sec % 86400 === 0 ? sec / 86400 + ' j' : sec % 3600 === 0 ? sec / 3600 + ' h' : Math.round(sec / 60) + ' min');
     const label = Object.fromEntries(codes.map((c) => [c.code, c.limit_s > 0 && c.limit_s !== durSec(c.uptime)
       ? `${c.label} · ${c.merged ? c.merged + 1 + ' codes cumulés, ' : 'modifié, '}${tot(c.limit_s)} au total` : c.label]));
+    const byCode = Object.fromEntries(codes.map((c) => [c.code, c]));
     if (sessions.length) {   // clients connectés avec un compte : on affiche leur nom
       const { rows: acc } = await db.query('select login, name from accounts where zone_id=$1 and login = any($2)', [zone, sessions.map((s) => s.user)]);
       acc.forEach((a) => { label[a.login] = '👤 Compte' + (a.name ? ' · ' + a.name : ''); });
     }
     const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
     res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
-      sessions: sessions.map((s) => ({ ...s, label: label[s.user] || null })),
+      // Temps restant réel : le plus court entre le temps de connexion restant (routeur) et la fin du délai
+      // compté depuis la 1re connexion (le délai a la priorité : 1 h activée à 10 h = coupé à 11 h)
+      sessions: sessions.map((s) => {
+        const c = byCode[s.user];
+        const ends = c?.expires_at ? new Date(c.expires_at) : null;
+        const byClock = ends ? Math.max(0, Math.round((ends - Date.now()) / 1000)) : null;
+        return { ...s, label: label[s.user] || null, left_conn: s.left, left: byClock != null && (s.left == null || byClock < s.left) ? byClock : s.left,
+          ends, started: c?.first_used_at || null, trail: c?.stacked || undefined };
+      }),
       hours, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK,
       login_fails: LOGIN_FAILS.get(String(zone)) || [], promo_router: PROMO_SEEN.get(String(zone)) || null });
   } catch (e) { console.error('admin/live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
@@ -5227,8 +5240,10 @@ app.get('/api/admin/tickets', async (req, res) => {
         select t.id, t.code, t.status, t.channel, t.lot, t.promo_id, t.disabled, t.flag_pending, t.created_at, t.sold_at,
                t.first_used_at, t.last_used_at, t.expired, t.removed_at, t.validity_s as own_validity_s, t.note, t.pricing_id, t.edit_pending,
                coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
-               p.label, p.price, p.uptime, pay.phone
-          from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id
+               p.label, p.price, p.uptime, pay.phone, t.limit_s, t.merged_at, m.code as merged_code,
+               (select json_agg(json_build_object('code', c.code, 'label', cp.label, 'at', c.merged_at) order by c.merged_at)
+                  from tickets c join pricings cp on cp.id=c.pricing_id where c.merged_into=t.id) as stacked
+          from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id left join tickets m on m.id=t.merged_into
          where t.zone_id=$1 and not t.retire and ${where}${extra}
          order by coalesce(t.sold_at, t.created_at) desc, t.id desc
          limit ${limit} offset ${offset}`, params),
@@ -5330,7 +5345,8 @@ app.post('/api/admin/tickets/disable', async (req, res) => {
   const disabled = !!req.body.disabled;
   const { rowCount } = await db.query(
     `update tickets set disabled=$2, flag_pending=true, flag_batch=null
-      where id = any($1) and zone_id=$3 and disabled <> $2`, [ids, disabled, req.body.zone])
+      where id = any($1) and zone_id=$3 and disabled <> $2
+        and ($2 or (merged_into is null and redeemed_acct is null))`, [ids, disabled, req.body.zone])   // un code ajouté à un autre (ou à un compte) ne sert plus jamais seul : son temps compterait deux fois
     .catch(() => ({ rowCount: 0 }));
   // Réactiver un code EXPIRÉ : il est remis à neuf (temps, données et délai repartent de zéro à la prochaine connexion).
   // S'il avait déjà été retiré du routeur (ménage après 24 h), il y est recréé.
@@ -5339,7 +5355,7 @@ app.post('/api/admin/tickets/disable', async (req, res) => {
     const r = await db.query(
       `update tickets set expired=false, first_used_at=null, last_used_at=null, disabled=false,
               reset_pending=true, flag_pending=true, flag_batch=null, removed_at=null, purge_batch=null
-        where id = any($1) and zone_id=$2 and expired`, [ids, req.body.zone]).catch(() => ({ rowCount: 0 }));
+        where id = any($1) and zone_id=$2 and expired and merged_into is null and redeemed_acct is null`, [ids, req.body.zone]).catch(() => ({ rowCount: 0 }));
     renewed = r.rowCount;
   }
   res.json({ changed: rowCount + renewed, renewed });

@@ -1625,15 +1625,23 @@ function renderSessions() {
   $('lqn').textContent = LIVE_ROWS.length ? (q.length ? `· ${list.length} sur ${LIVE_ROWS.length}` : `· ${LIVE_ROWS.length}`) : '';
   const fresh = LIVE_FRESH;
   $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
-    list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}</td>
+    list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}${c.trail?.length ? '<div class="sub">' + c.trail.map((x) => '+ ' + esc(x.code) + ' (' + esc(x.label) + ') ajouté ' + dt(x.at)).join('<br>') + '</div>' : ''}</td>
       <td>${devCell(c)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
-      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td>
+      <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left != null ? dhm(c.left) : '—'}${c.ends ? `<div class="sub" title="Délai compté depuis la 1re connexion${c.started ? ' (' + dt(c.started) + ')' : ''}">fin ${dt(c.ends)}</div>` : ''}</td>
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client" aria-label="Déconnecter ce client">${IC('eject')}</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil" aria-label="Internet sans code pour cet appareil">${IC('check')}</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil" aria-label="Bloquer cet appareil">${IC('ban')}</button></td></tr>`).join('')
     : `<tr><td class="empty">${LIVE_ROWS.length ? 'Aucun client ne correspond à la recherche.' : fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
 }
 $('lq').addEventListener('input', renderSessions);
+// Trace des codes cumulés : quels codes ont été ajoutés, quand, et le temps total qui en résulte
+const trail = (r) => {
+  const out = [];
+  if (r.stacked?.length) out.push('Cumul : ' + r.stacked.map((x) => `+ <span class="code" style="font-size:12px">${esc(x.code)}</span> (${esc(x.label)}) le ${dt(x.at)}`).join(', ')
+    + (r.limit_s ? ` · ${dhm(r.limit_s)} de connexion au total` : ''));
+  if (r.merged_code) out.push(`Ajouté au code <span class="code" style="font-size:12px">${esc(r.merged_code)}</span>${r.merged_at ? ' le ' + dt(r.merged_at) : ''} : ne sert plus seul`);
+  return out.length ? `<div class="sub">${out.join('<br>')}</div>` : '';
+};
 
 // ---------------------------------------------------------------- codes
 const CF = [['all','Tous'],['available','Disponibles en ligne'],['sold','Vendus'],['used','Déjà utilisés'],['expired','Expirés'],['paper','Papier'],['waiting','En route'],['disabled','Suspendus']];
@@ -1660,7 +1668,7 @@ async function loadCodes(more) {
   $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="${k === cFilter ? 'on' : ''}" data-cf="${k}" style="--k:${KC[k]}" aria-pressed="${k === cFilter}">
     <b>${(k === 'all' ? c.total : c[k]) || 0}</b><span>${k === 'all' ? 'Tous les codes' : l}</span></button>`).join('');
   $('cvN1').textContent = '· ' + (c.total || 0);
-  const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? 'suspension en cours' : 'Suspendu'}</span>`
+  const state = (r) => r.merged_code ? `<span class="chip grey">Ajouté à ${esc(r.merged_code)}</span>` : r.disabled ? `<span class="chip bad">${r.flag_pending ? 'suspension en cours' : 'Suspendu'}</span>`
     : r.flag_pending ? '<span class="chip pending">réactivation en cours</span>'
     : r.removed_at ? `<span class="chip grey" title="Retiré du routeur le ${dt(r.removed_at)} (gardé dans l'historique)">Expiré · retiré du routeur</span>`
     : r.expired ? `<span class="chip bad">${r.flag_pending ? 'expiration en cours' : 'Expiré'}</span>`
@@ -1672,12 +1680,12 @@ async function loadCodes(more) {
   const keep = new Set(checked());
   $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code · forfait</th><th>État · délai</th><th>Origine · client</th><th>Dates</th><th></th></tr>` +
     cRows.map((r) => `<tr class="${keep.has(+r.id) ? 'sel' : ''}"><td><input type="checkbox" data-cid="${r.id}" ${keep.has(+r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.code)}"></td>
-      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}${r.edit_pending ? ' · <span title="Modification envoyée au routeur">modif. en cours</span>' : ''}</div>${r.note ? `<div class="cnote">${esc(r.note)}</div>` : ''}</td>
+      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}${r.edit_pending ? ' · <span title="Modification envoyée au routeur">modif. en cours</span>' : ''}</div>${r.note && !(r.merged_code && /^Ajouté au code /.test(r.note)) ? `<div class="cnote">${esc(r.note)}</div>` : ''}${trail(r)}</td>
       <td>${state(r)}<div class="sub" title="Compté à partir de la 1re connexion">${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''} · ${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1ʳᵉ connexion'}</div></td>
       <td>${r.channel === 'paper' ? 'Papier' : r.promo_id ? 'Promo' : 'Vente en ligne'}<div class="sub">${r.channel === 'paper' ? 'lot ' + esc(r.lot || '—') : r.phone ? '' + esc(r.phone) : '—'}</div></td>
       <td><span class="muted" style="font-size:13px">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</span>
         <div class="sub">${r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté'}</div></td>
-      <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-cedit="${r.id}" title="Modifier ce code">✎ Modifier</button> <button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
+      <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-cedit="${r.id}" title="Modifier ce code">✎ Modifier</button> ${r.merged_code ? '' : `<button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button>`}</td></tr>`).join('')
     : '<tr><td class="empty">Aucun code ne correspond.</td></tr>';
   $('cMore').hidden = cRows.length >= c.matching;
   $('cMore').textContent = `Voir plus (${Math.min(100, c.matching - cRows.length)} de plus)`;
