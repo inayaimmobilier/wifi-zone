@@ -7,7 +7,9 @@ const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { r
 const q = new URLSearchParams(location.search);
 if (q.get('zone')) LS.set('mwZone', q.get('zone'));
 if (q.get('paid')) { sessionStorage.setItem('mwPaid', q.get('paid')); }
-if (q.get('zone') || q.get('paid')) history.replaceState(null, '', location.pathname);
+// code avec lequel ce téléphone vient de se connecter au Wi-Fi (lien de la page « Vous êtes connecté » du routeur)
+if (/^[A-Z0-9]{4,20}$/.test(String(q.get('code') || '').toUpperCase())) sessionStorage.setItem('mwHere', q.get('code').toUpperCase());
+if (q.get('zone') || q.get('paid') || q.get('code')) history.replaceState(null, '', location.pathname);
 let TOKEN = LS.get('mwToken'), ME = null, ZONE = null, FEED = null, TAB = 'home', timer = null;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isApp = !!window.Capacitor || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -240,6 +242,7 @@ $('lForm').onsubmit = async (e) => {
 };
 async function showLogin() {
   $('app').hidden = true; $('login').hidden = false;
+  if (await hereCode()) return;
   if (LS.get('mwLogin')) $('lLogin').value = LS.get('mwLogin');
   let zid = LS.get('mwZone'), d = null;
   try { d = await api('/client/guest' + (zid ? '?zone=' + encodeURIComponent(zid) : '')); } catch (e) {}
@@ -382,6 +385,35 @@ async function start() {
   let wa = null; try { wa = JSON.parse(LS.get('mwWaveAuto') || 'null'); } catch (e) {}
   if (wa && Date.now() - wa.t > 40 * 60e3) { LS.set('mwWaveAuto', null); wa = null; }   // session Wave expirée (30 min)
   const paid = sessionStorage.getItem('mwPaid'); if (paid) { sessionStorage.removeItem('mwPaid'); paidSheet(paid); } else if (wa) paidSheet(wa.ref); else waveResume();
+  hereCode();
+}
+// Code tapé sur la page Wi-Fi du routeur : il rejoint « Mes codes ». L'application le suit s'il n'y a pas de code suivi
+// ou si celui-ci est terminé ; sinon il reste dans la liste (le client peut y ajouter son temps ou l'utiliser).
+// Code suivi terminé : l'application passe d'elle-même au code en cours d'utilisation le plus récent du client
+// (jamais à un code neuf : son temps ne démarre qu'à la connexion au Wi-Fi, le client choisit lui-même)
+let nextTried = '';
+async function nextCode() {
+  if (!ME || nextTried === ME.code || sessionStorage.getItem('mwHere')) return;
+  nextTried = ME.code;
+  let l = []; try { l = JSON.parse(LS.get('mwCodes') || '[]'); } catch (e) {}
+  try {
+    const r = await api('/client/codes?c=' + encodeURIComponent((Array.isArray(l) ? l : []).join(',')));
+    const n = r.codes.filter((c) => !c.current && c.state === 'used').sort((a, b) => new Date(b.last || b.first || 0) - new Date(a.last || a.first || 0))[0];
+    if (!n) return;
+    const t = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: n.code }) });
+    TOKEN = t.token; LS.set('mwToken', TOKEN); await refresh(true); toast('Ton code précédent est terminé : l’application suit maintenant ' + n.code);
+  } catch (e) {}
+}
+async function hereCode() {
+  const c = sessionStorage.getItem('mwHere'); if (!c || !LS.get('mwId')) return false;
+  sessionStorage.removeItem('mwHere');
+  rememberCode(c);
+  if (ME && ME.kind === 'code' && ME.code === c) return false;
+  if (TOKEN && !(ME && ME.kind === 'code' && (ME.expired || ME.disabled))) { toast('Code ' + c + ' ajouté à Mes codes'); if (codesOpen) loadCodes(); return false; }
+  try {
+    const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: c }) });
+    TOKEN = r.token; LS.set('mwToken', TOKEN); ME = null; await start(); toast('L’application suit maintenant ' + c); return true;
+  } catch (e) { toast(e.message || 'Code introuvable'); return false; }
 }
 // code reçu dans « Écrire au gérant » : la page de discussion l'a enregistré, l'application le suit aussitôt
 function tokenChanged() { const t = LS.get('mwToken'); if (t && t !== TOKEN) { TOKEN = t; ME = null; FEED = null; start(); return true; } return false; }
@@ -404,6 +436,7 @@ async function refresh(full) {
     ME = m.me; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
     if (ME.kind === 'code') rememberCode(ME.code);
     theme(ZONE); render(); if (codesOpen) loadCodes();
+    if (ME.kind === 'code' && (ME.expired || ME.disabled)) nextCode();
     $('netErr').hidden = true;
   } catch (e) {
     // hors connexion : bandeau qui reste (avec « Réessayer ») ; les dernières infos connues restent affichées

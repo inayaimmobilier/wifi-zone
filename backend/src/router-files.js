@@ -108,7 +108,7 @@ function portalPage(site, zone) {
 function hotspotFiles(site, zone) {
   const c = colors(zone);
   const brand = (html) => html.replace(/#126B57/gi, c.color);
-  return { 'login.html': portalPage(site, zone), 'alogin.html': brand(read('alogin.html')), 'status.html': brand(read('status.html')).replace('__SITE__', site).replace('__ZONE__', zone.id)
+  return { 'login.html': portalPage(site, zone), 'alogin.html': brand(read('alogin.html')), 'status.html': brand(read('status.html')).replace(/__SITE__/g, site).replace(/__ZONE__/g, zone.id)
     .replace('/*__ADS__*/[]', () => safeJson(adsOf(zone, site).filter((a) => a.m !== 'before'))).replace('__ADSITE__', site) };
 }
 
