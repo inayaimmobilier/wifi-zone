@@ -1,0 +1,46 @@
+/* ==========================================================================================
+   Socle commun Wi-Fi Zone — d'après le PRINCE DESIGN SYSTEM (tokens adaptés à Smart Connection).
+   Chargé AVANT la feuille propre à chaque page : chaque produit garde son identité
+   (Mon Wi-Fi « le ticket », WiFi Pro « le comptoir ») et s'appuie sur ces valeurs communes.
+   Rien ici ne change la mise en page : seulement des valeurs, le focus clavier, la réduction
+   des animations et la sélection de texte.
+   ========================================================================================== */
+:root {
+  /* marque (logo Smart Connection) */
+  --pds-brand: #0E5A49; --pds-brand-2: #17836A; --pds-brand-deep: #0A4537;
+  --pds-accent: #EE9A1F; --pds-accent-soft: #FFC25C; --pds-ink: #16150F; --pds-paper: #F3EFE6;
+  /* états */
+  --pds-success: #157F4C; --pds-warning: #A35F00; --pds-danger: #B3261E; --pds-info: #0B6FA4;
+  /* espacement : échelle de 4 px */
+  --pds-space-1: 4px; --pds-space-2: 8px; --pds-space-3: 12px; --pds-space-4: 16px; --pds-space-5: 20px; --pds-space-6: 24px;
+  --pds-space-7: 32px; --pds-space-8: 40px; --pds-space-9: 48px; --pds-space-10: 64px; --pds-space-11: 80px;
+  /* arrondis */
+  --pds-radius-sm: 6px; --pds-radius-md: 10px; --pds-radius-lg: 16px; --pds-radius-xl: 24px; --pds-radius-pill: 9999px;
+  /* mouvement : court et utile */
+  --pds-dur-fast: 120ms; --pds-dur-normal: 200ms; --pds-dur-slow: 320ms; --pds-ease: cubic-bezier(.2, 0, 0, 1);
+  /* lisibilité et toucher */
+  --pds-tap: 44px;          /* hauteur minimale d'une cible tactile */
+  --pds-text-min: 12px;     /* plus petit texte autorisé */
+  /* typographie */
+  --pds-font-body: Roboto, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  --pds-font-display: "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", Roboto, "Segoe UI", sans-serif;
+  --pds-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, Consolas, monospace;
+}
+
+/* Focus clavier visible partout (jamais au toucher ni au clic) : contour de la couleur du texte, donc toujours contrasté */
+:focus:not(:focus-visible) { outline: none; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; }
+
+/* Le téléphone demande moins d'animations : on les coupe (les changements d'état restent instantanés) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+}
+
+::selection { background: var(--pds-accent-soft); color: var(--pds-ink); }
+
+/* utilitaire : texte lu par les lecteurs d'écran, invisible à l'écran */
+.pds-sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

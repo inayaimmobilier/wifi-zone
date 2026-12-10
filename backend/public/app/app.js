@@ -1531,7 +1531,7 @@
           <div class="tx" style="flex:1;min-width:0"><b>${esc(nm)}</b><span>${sub}</span></div>
           <div class="rt" style="text-align:right;white-space:nowrap"><b>↓ ${rate(x.down)}</b><span class="note">↑ ${rate(x.up)}</span></div></div>
           <div style="height:6px;border-radius:3px;background:var(--line);margin-top:8px;overflow:hidden"><div style="height:100%;width:${Math.min(100, pct)}%;background:linear-gradient(90deg,var(--brand2),var(--accent));transition:width .6s"></div></div>
-          ${x.down > 0 ? `<div class="note" style="font-size:11px;margin-top:2px">${pct} % du débit reçu</div>` : ''}</div>`;
+          ${x.down > 0 ? `<div class="note" style="font-size:12px;margin-top:2px">${pct} % du débit reçu</div>` : ''}</div>`;
       }).join('') || emptyBox('wifi', d.age == null ? 'Le routeur n’a pas encore envoyé de relevé.' : 'Aucun appareil dans cette catégorie.');
     }
     (async () => { while (tok === bwTok && (S.sub || S.view) === here && S.token && document.body.contains(v)) {

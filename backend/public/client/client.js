@@ -188,11 +188,27 @@ function mix(hex, p) {   // éclaircit une couleur (#RRGGBB) de p (0..1)
   const n = parseInt(hex.slice(1), 16), c = [n >> 16, n >> 8 & 255, n & 255].map((v) => Math.round(v + (255 - v) * p));
   return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 }
+// Contraste (WCAG) : le gérant choisit librement la couleur de sa zone ; on garantit que tout texte reste lisible
+const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; };
+const hexOf = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const lum = (hex) => { const [r, g, b] = rgb(hex).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+// assombrit (vers le noir) ou éclaircit (vers le blanc) jusqu'au contraste voulu avec le fond
+function readable(hex, bg, toward, min = 4.5) {
+  let c = rgb(hex); const t = toward === 'white' ? 255 : 0;
+  for (let i = 0; i < 20 && ratio(hexOf(c), bg) < min; i++) c = c.map((v) => v + (t - v) * .12);
+  return hexOf(c);
+}
 function theme(z) {
   if (!z) return;
   const H = /^#[0-9a-f]{6}$/i, r = document.documentElement.style;
-  if (H.test(z.color || '')) { r.setProperty('--brand', z.color); r.setProperty('--brand2', mix(z.color, .28)); document.querySelector('meta[name=theme-color]').content = z.color; }
-  if (H.test(z.accent || '')) r.setProperty('--accent', z.accent);
+  if (H.test(z.color || '')) {
+    r.setProperty('--brand', z.color); r.setProperty('--brand2', mix(z.color, .28)); document.querySelector('meta[name=theme-color]').content = z.color;
+    r.setProperty('--on-brand', ratio(z.color, '#FFFFFF') >= Math.min(4.5, ratio(z.color, '#16150F')) ? '#FFFFFF' : '#16150F');   // texte posé sur la couleur de zone
+    r.setProperty('--brand-ink-l', readable(z.color, '#FFFDF8', 'black'));                     // couleur de zone en texte, thème clair
+    r.setProperty('--brand-ink-d', readable(z.color, '#1A1915', 'white'));                     // et thème sombre
+  }
+  if (H.test(z.accent || '')) { r.setProperty('--accent', z.accent); r.setProperty('--on-accent', ratio(z.accent, '#16150F') >= Math.min(4.5, ratio(z.accent, '#FFFFFF')) ? '#16150F' : '#FFFFFF'); }
 }
 
 // ---------- connexion

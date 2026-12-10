@@ -626,12 +626,13 @@ const APK_HASH = (() => {
   } catch (e) { return null; }
 })();
 const appVersion = () => crypto.createHash('sha256')
-  .update(fs.readFileSync(path.join(APP_DIR, 'app.js'))).update(fs.readFileSync(path.join(APP_DIR, 'app.css'))).digest('hex').slice(0, 10);
+  .update(fs.readFileSync(path.join(APP_DIR, 'app.js'))).update(fs.readFileSync(path.join(APP_DIR, 'app.css')))
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'tokens.css'))).digest('hex').slice(0, 10);
 const APP_V = appVersion();
 app.get(['/app', '/app/', '/app/index.html'], (req, res) => {
   if (req.path === '/app') return res.redirect(301, '/app/');
   const html = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8')
-    .replace('href="app.css"', `href="app.css?v=${APP_V}"`).replace('src="app.js"', `src="app.js?v=${APP_V}"`);
+    .replace('href="app.css"', `href="app.css?v=${APP_V}"`).replace('href="/tokens.css"', `href="/tokens.css?v=${APP_V}"`).replace('src="app.js"', `src="app.js?v=${APP_V}"`);
   res.set('Cache-Control', 'no-store').type('html').send(html);
 });
 app.get('/api/app-version', (_, res) => res.set('Cache-Control', 'no-store').json({ v: APP_V }));
