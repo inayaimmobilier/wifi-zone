@@ -1034,6 +1034,8 @@ th:first-child,th:last-child{border-radius:0}
           <label>Débit total ↑ envoi (Mbit/s)<input id="fTotUp" type="number" min="1" step="1" placeholder="Ex : 15"></label>
           <label>Fréquence de synchro du routeur<select id="fSync"><option value="30">Toutes les 30 secondes (recommandé)</option>
             <option value="60">Toutes les minutes</option><option value="120">Toutes les 2 minutes</option><option value="300">Toutes les 5 minutes</option></select></label>
+          <label>Coupure des codes par le routeur<select id="fRx"><option value="0">Désactivée (le serveur coupe les codes)</option><option value="1">Activée (le routeur coupe aussi, même sans internet)</option></select>
+            <span class="muted" style="font-size:12px;font-weight:400">Le routeur programme lui-même la fin de chaque code dès sa 1re connexion : le code s'arrête à l'heure exacte même si le routeur ne joint plus le serveur. À essayer d'abord avec un code de test.</span></label>
           <label>Secours 4G (box 4G branchée en câble)<select id="fWan2"><option value="">Pas de secours</option>
             <option value="ether2">Box 4G sur ether2</option><option value="ether3">Box 4G sur ether3</option>
             <option value="ether4">Box 4G sur ether4</option><option value="ether5">Box 4G sur ether5</option></select>
@@ -3064,6 +3066,7 @@ function fillForm(z) {
   $('fPhone').value = z.support_phone || '';
   $('fTotDown').value = z.total_down_k ? z.total_down_k / 1000 : ''; $('fTotUp').value = z.total_up_k ? z.total_up_k / 1000 : '';
   $('fSync').value = String(z.sync_interval_s || 30);
+  $('fRx').value = z.router_expiry ? '1' : '0';
   $('fWatch').value = String(z.watch_s ?? 5);
   $('fWan2').value = z.wan2_port || '';
   $('fTrial').value = String(z.trial_min || 0); $('fTrialRate').value = z.trial_rate_k ? z.trial_rate_k / 1000 : 1;
@@ -3134,7 +3137,7 @@ $('setForm').onsubmit = async (e) => {
   e.preventDefault(); $('fSave').disabled = true; $('fMsg').textContent = '';
   const mbk = (v) => (v === '' ? null : Math.round(parseFloat(v) * 1000));
   const body = { name: $('fName').value, locality: $('fLoc').value, ssid: $('fSsid').value, support_phone: $('fPhone').value,
-                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10), watch_s: parseInt($('fWatch').value, 10),
+                 total_down_k: mbk($('fTotDown').value), total_up_k: mbk($('fTotUp').value), sync_interval_s: parseInt($('fSync').value, 10), router_expiry: $('fRx').value === '1', watch_s: parseInt($('fWatch').value, 10),
                  trial_min: parseInt($('fTrial').value, 10), wan2_port: $('fWan2').value || null, trial_rate_k: Math.round(parseFloat($('fTrialRate').value || '1') * 1000) };
   try {
     if (body.total_down_k && body.total_up_k && body.total_up_k > body.total_down_k &&

@@ -88,6 +88,22 @@ const migrated = (async () => {
     'alter table tickets add column if not exists flag_pending boolean not null default false',
     'alter table tickets add column if not exists flag_batch uuid',
     'create index if not exists tickets_flag_idx on tickets(zone_id) where flag_pending',
+    // Coupure par le routeur : chaque code connaît sa fin sur le routeur lui-même (planificateur), même serveur injoignable.
+    // rx_pending = le routeur doit (re)apprendre le délai ou l'heure de fin de ce code ; remis à vrai par le déclencheur
+    // dès que le délai, la 1re connexion ou le code change (prolongation, remise à neuf, renommage…).
+    'alter table zones add column if not exists router_expiry boolean not null default false',
+    'alter table tickets add column if not exists rx_pending boolean not null default true',
+    'alter table tickets add column if not exists rx_batch uuid',
+    'create index if not exists tickets_rx_idx on tickets(zone_id) where rx_pending',
+    `create or replace function tickets_rx_touch() returns trigger language plpgsql as $$
+     begin
+       if new.validity_s is distinct from old.validity_s or new.first_used_at is distinct from old.first_used_at or new.code is distinct from old.code then
+         new.rx_pending := true; new.rx_batch := null;
+       end if;
+       return new;
+     end $$`,
+    'drop trigger if exists tickets_rx_touch on tickets',
+    'create trigger tickets_rx_touch before update on tickets for each row execute function tickets_rx_touch()',
     // Identité du MikroTik de chaque zone (numéro de série) : un routeur = une zone, jamais de mélange
     'alter table router_status add column if not exists serial text',
     'alter table router_status add column if not exists identity text',
@@ -456,6 +472,22 @@ const PASS_RE = /^[A-Za-z0-9]{4,20}$/;
 // routeur qui ne les connaît pas, seule cette petite partie échoue, proprement.
 const rscStr = (s) => s.replace(/[\\"$]/g, (c) => '\\' + c);   // texte échappé pour une chaîne RouterOS "..."
 const RADIO = ['wifi', 'wireless'];
+// ---- Coupure par le routeur : fin de chaque code programmée sur le routeur (planificateur « wzx<CODE> »)
+// Le planificateur se retire lui-même puis bloque le code, coupe la connexion et oublie l'appareil.
+const RX_CODE = /^[A-Za-z0-9]{3,20}$/;
+const rxEvent = (code) => `:do { /system scheduler remove [find name=wzx${code}] } on-error={}; ` +
+  `:do { /ip hotspot user set [find name=${code}] disabled=yes; /ip hotspot active remove [find user=${code}]; /ip hotspot cookie remove [find user=${code}] } on-error={}`;
+const rxDrop = (code) => `:do { /system scheduler remove [find name="wzx${code}"] } on-error={}`;
+// À la 1re connexion d'un code dont le commentaire porte « v=<secondes> » (délai d'utilisation), le routeur programme
+// lui-même la fin, sans attendre le serveur. Les comptes (acct:) et les codes sans « v= » (promos partagées) ne sont pas touchés.
+const RX_ON_LOGIN = ':do { :local u [/ip hotspot user find name=$user]; :if ([:len $u]=1) do={ ' +
+  ':local c [/ip hotspot user get $u comment]; :local i [:find $c " v="]; :local n ("wzx" . $user); ' +
+  ':if ([:pick $c 0 5]="auto:" && [:typeof $i]="num" && [:len [/system scheduler find name=$n]]=0) do={ ' +
+  ':local v [:tonum [:pick $c ($i + 3) [:len $c]]]; :if ($v > 0) do={ ' +
+  '/system scheduler add name=$n interval=[:totime ($v . "s")] comment="wz : fin du code" on-event=(' +
+  '":do { /system scheduler remove [find name=" . $n . "] } on-error={}; :do { /ip hotspot user set [find name=" . $user . ' +
+  '"] disabled=yes; /ip hotspot active remove [find user=" . $user . "]; /ip hotspot cookie remove [find user=" . $user . "] } on-error={}"); ' +
+  ':log info ("wz : fin du code " . $user . " dans " . $v . " s") } } } } on-error={ :log warning "wz : fin du code non programmee" }';
 const runIfExists = (code) => `:do { [[:parse "${rscStr(code)}"]] } on-error={}`;
 // macExpr : expression RouterOS donnant l'adresse MAC ($m, ou "AA:BB:…" entre guillemets)
 const regRemove = (macExpr) => RADIO.map((r) =>
@@ -1172,6 +1204,17 @@ app.get('/api/router/sync', async (req, res) => {
                      where t.zone_id=$1 and t.removed_at is null and not t.flag_pending
                        and ((t.expired and ${T_EXPIRES} < now() - interval '24 hours') or t.retire) order by t.id limit 300)
       returning code`, [z.id, batch]);
+    // Coupure par le routeur : délai (commentaire « v= ») et, pour un code déjà commencé, fin programmée à la seconde près
+    const { rows: rx } = z.router_expiry ? await client.query(`
+      update tickets t set rx_batch=$2 from pricings p
+       where p.id=t.pricing_id and t.id in (
+         select t2.id from tickets t2 join pricings p2 on p2.id=t2.pricing_id
+          where t2.zone_id=$1 and t2.rx_pending and t2.removed_at is null and not t2.expired and not t2.retire
+            and t2.status not in ('pending_router','pushing') and not (p2.promo and p2.shared_users > 1)
+            and coalesce(t2.validity_s, p2.validity_s) > 0
+          order by t2.id limit 200)
+      returning t.code, p.id as pid, coalesce(t.validity_s, p.validity_s) as v,
+                case when t.first_used_at is not null then ceil(extract(epoch from ${T_EXPIRES} - now()))::int end as left_s`, [z.id, batch]) : { rows: [] };
     // Comptes clients créés, rechargés, suspendus ou modifiés : à (re)écrire sur le routeur
     const { rows: accts } = await client.query(`
       update accounts set sync_batch=$2
@@ -1195,7 +1238,8 @@ app.get('/api/router/sync', async (req, res) => {
       pre.push(`:do { :if ([:len [/ip hotspot walled-garden find dst-host="${host}" action=allow disabled=no]]=0) do={ /ip hotspot walled-garden add action=allow dst-host="${host}" comment="wz : serveur (promos, pubs, achat)" } } on-error={ :log warning "sync-tickets : walled garden non modifie" }`);
     }
     // Connexion d'un client : le routeur prévient le serveur tout de suite -> début exact du délai d'utilisation
-    const onLogin = rscStr(`:do { /tool fetch url="${PUBLIC_URL}/api/router/login?zone=${z.id}&token=${z.router_token}&user=$user" mode=https check-certificate=yes output=none } on-error={}`);
+    const onLogin = rscStr(`:do { /tool fetch url="${PUBLIC_URL}/api/router/login?zone=${z.id}&token=${z.router_token}&user=$user" mode=https check-certificate=yes output=none } on-error={}`
+      + (z.router_expiry ? '; ' + RX_ON_LOGIN : ''));
     for (const p of profs) {
       if (!PROFILE_RE.test(p.profile)) continue;
       // Reconnexion sans retaper le code : le téléphone est reconnu par son adresse MAC pendant toute la validité
@@ -1247,6 +1291,10 @@ app.get('/api/router/sync', async (req, res) => {
       // forfaits cumulés : nouvelle limite, puis la connexion en cours est relancée (l'appareil se reconnecte tout seul) pour profiter du temps ajouté
       if (f.edit_pending) lines.push(`:do { /ip hotspot user set [find name="${f.code}"] profile="${f.profile}" limit-uptime=${f.shared ? '0s' : tUp(f)} limit-bytes-total=${tMb(f) > 0 && !f.shared ? tMb(f) * 1048576 : 0} comment="auto:${f.pid}"` +
         (f.limit_s > 0 ? `; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ /ip hotspot active remove $a }` : '') + ' } on-error={}');
+      // Fin programmée sur le routeur : retirée quand le code change (prolongé, remis à neuf, renommé, expiré) ;
+      // si la coupure par le routeur est active, la nouvelle fin est reprogrammée juste après (lignes « rx »)
+      if (f.edit_pending || f.reset_pending || f.expired) lines.push(rxDrop(f.code));
+      if (f.old_code && f.old_code !== f.code && RX_CODE.test(f.old_code)) lines.push(rxDrop(f.old_code));
       lines.push(f.disabled || f.expired
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : f.reset_pending
@@ -1342,10 +1390,16 @@ app.get('/api/router/sync', async (req, res) => {
         `/tool fetch url="${PUBLIC_URL}/api/router/portal-ack?zone=${z.id}&token=${z.router_token}&h=${ph}" mode=https check-certificate=yes output=none; ` +
         `:log info "sync-tickets : portail mis a jour" } on-error={ :log warning "sync-tickets : portail non mis a jour" }`);
     }
-    for (const t of purge) {
-      if (/^[A-Z0-9]{4,8}$/.test(t.code)) lines.push(`:do { /ip hotspot active remove [find user="${t.code}"]; /ip hotspot user remove [find name="${t.code}"]; /ip hotspot cookie remove [find user="${t.code}"] } on-error={}`);
+    for (const r of rx) {
+      if (!RX_CODE.test(r.code) || !(r.v > 0)) continue;
+      lines.push(`:do { /ip hotspot user set [find name="${r.code}"] comment="auto:${r.pid} v=${r.v}" } on-error={}`);
+      if (r.left_s != null) lines.push(rxDrop(r.code),
+        `:do { /system scheduler add name="wzx${r.code}" interval=${Math.max(1, r.left_s)}s comment="wz : fin du code" on-event="${rscStr(rxEvent(r.code))}" } on-error={ :log warning "wz : fin du code ${r.code} non programmee" }`);
     }
-    if (list.length || flags.length || accts.length || purge.length) {
+    for (const t of purge) {
+      if (/^[A-Z0-9]{4,8}$/.test(t.code)) lines.push(`:do { /ip hotspot active remove [find user="${t.code}"]; /ip hotspot user remove [find name="${t.code}"]; /ip hotspot cookie remove [find user="${t.code}"] } on-error={}`, rxDrop(t.code));
+    }
+    if (list.length || flags.length || accts.length || purge.length || rx.length) {
       const ack = `${PUBLIC_URL}/api/router/ack?zone=${z.id}&token=${z.router_token}&batch=${batch}`;
       lines.push(`/tool fetch url="${ack}" mode=https check-certificate=yes output=none`);
       if (list.length) lines.push(`:log info "sync-tickets : ${list.length} tickets ajoutes"`);
@@ -1524,6 +1578,8 @@ app.get('/api/router/ack', async (req, res) => {
   await db.query('update tickets set flag_pending=false, reset_pending=false, edit_pending=false, old_code=null where zone_id=$1 and flag_batch=$2 and flag_pending',
     [z.id, req.query.batch]).catch(() => {});
   await db.query('update accounts set sync_pending=false where zone_id=$1 and sync_batch=$2 and sync_pending',
+    [z.id, req.query.batch]).catch(() => {});
+  await db.query('update tickets set rx_pending=false where zone_id=$1 and rx_batch=$2 and rx_pending',
     [z.id, req.query.batch]).catch(() => {});
   await db.query('update tickets set removed_at=now() where zone_id=$1 and purge_batch=$2 and removed_at is null',
     [z.id, req.query.batch]).catch(() => {});
@@ -3252,7 +3308,7 @@ app.get('/api/admin/zones', async (_, res) => {
       coalesce((select sum(amount) from payments p where p.zone_id=z.id and p.status='success'
                 and p.completed_at > now()-interval '30 days'),0)::int as month_gross,
       rs.active, rs.reported_at, rs.serial, rs.identity, rs.board,
-      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, z.pay_ops, z.wave_link, z.pay_nums, rs.wan,
+      (z.telegram_token is not null) as telegram_set, z.telegram_chat_id, z.report_enabled, z.router_expiry, z.report_hour, z.report_sent_on, z.sync_interval_s, z.watch_s, z.trial_min, z.trial_rate_k, z.wan2_port, z.support_admin, z.pay_ops, z.wave_link, z.pay_nums, rs.wan,
       (select count(*) from payments w where w.zone_id=z.id and w.manual and w.status='pending' and w.proof_at is not null)::int as wave_pending,
       (select count(*) from alerts a where a.zone_id=z.id and a.resolved_at is null)::int as open_alerts,
       (select coalesce(sum(s.unread),0) from support_threads s where s.zone_id=z.id)::int as support_unread
@@ -3305,6 +3361,7 @@ function zoneFields(body, partial) {
     out.watch_s = n;
   }
   if (b.support_admin !== undefined) out.support_admin = Boolean(b.support_admin);
+  if (b.router_expiry !== undefined) out.router_expiry = Boolean(b.router_expiry);
   if (b.pay_ops !== undefined) {
     const o = {};
     for (const k of Object.keys(PAY_OPS_DEFAULT)) if (b.pay_ops?.[k] !== undefined) o[k] = Boolean(b.pay_ops[k]);
@@ -3364,6 +3421,8 @@ app.patch('/api/admin/zones/:id', async (req, res) => {
     if (!keys.length) return res.json({ ok: true });
     await db.query(`update zones set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`,
       [req.params.id, ...keys.map((k) => f[k])]);
+    // Coupure par le routeur activée : tous les codes en service repartent vers le routeur avec leur délai
+    if (f.router_expiry === true) await db.query('update tickets set rx_pending=true, rx_batch=null where zone_id=$1 and removed_at is null and not expired', [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -3513,9 +3572,13 @@ app.get('/api/admin/live', async (req, res) => {
     // Forfait de chaque client connecté (retrouvé grâce à son code de ticket)
     const sessions = st?.sessions || [];
     const { rows: codes } = sessions.length ? await db.query(
-      `select t.code, p.label from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)`,
+      `select t.code, p.label, p.uptime, t.limit_s, (select count(*)::int from tickets m where m.merged_into=t.id) as merged
+         from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)`,
       [zone, sessions.map((s) => s.user)]) : { rows: [] };
-    const label = Object.fromEntries(codes.map((c) => [c.code, c.label]));
+    // codes cumulés (« Recharger » dans Mon Wi-Fi) : le temps total réel, pas seulement le forfait de départ
+    const tot = (sec) => (sec % 86400 === 0 ? sec / 86400 + ' j' : sec % 3600 === 0 ? sec / 3600 + ' h' : Math.round(sec / 60) + ' min');
+    const label = Object.fromEntries(codes.map((c) => [c.code, c.limit_s > 0 && c.limit_s !== durSec(c.uptime)
+      ? `${c.label} · ${c.merged ? c.merged + 1 + ' codes cumulés, ' : 'modifié, '}${tot(c.limit_s)} au total` : c.label]));
     if (sessions.length) {   // clients connectés avec un compte : on affiche leur nom
       const { rows: acc } = await db.query('select login, name from accounts where zone_id=$1 and login = any($2)', [zone, sessions.map((s) => s.user)]);
       acc.forEach((a) => { label[a.login] = '👤 Compte' + (a.name ? ' · ' + a.name : ''); });
