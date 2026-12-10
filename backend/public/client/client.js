@@ -404,16 +404,33 @@ async function nextCode() {
     TOKEN = t.token; LS.set('mwToken', TOKEN); await refresh(true); toast('Ton code précédent est terminé : l’application suit maintenant ' + n.code);
   } catch (e) {}
 }
+// Code tapé sur la page Wi-Fi du routeur. Plusieurs personnes peuvent utiliser Mon Wi-Fi sur le même téléphone :
+// le code ne rejoint le compte ouvert qu'après confirmation (« c'est mon code »). Sinon on change de compte et la
+// question est reposée à la personne qui se connecte. Une fois confirmé, l'application le suit si le code suivi est
+// terminé ou absent ; sinon il reste dans « Mes codes ».
 async function hereCode() {
   const c = sessionStorage.getItem('mwHere'); if (!c || !LS.get('mwId')) return false;
-  sessionStorage.removeItem('mwHere');
-  rememberCode(c);
-  if (ME && ME.kind === 'code' && ME.code === c) return false;
-  if (TOKEN && !(ME && ME.kind === 'code' && (ME.expired || ME.disabled))) { toast('Code ' + c + ' ajouté à Mes codes'); if (codesOpen) loadCodes(); return false; }
-  try {
-    const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: c }) });
-    TOKEN = r.token; LS.set('mwToken', TOKEN); ME = null; await start(); toast('L’application suit maintenant ' + c); return true;
-  } catch (e) { toast(e.message || 'Code introuvable'); return false; }
+  if (ME && ME.kind === 'code' && ME.code === c) { sessionStorage.removeItem('mwHere'); return false; }
+  const name = WHO && (WHO.first_name || WHO.last_name) ? esc(((WHO.first_name || '') + ' ' + (WHO.last_name || '')).trim()) : 'ce compte';
+  const tel = WHO && WHO.phone ? ' (' + esc(String(WHO.phone).replace(/^225/, '+225 ')) + ')' : '';
+  sheet(`<h3 class="center">Code <span class="code">${esc(c)}</span></h3>
+    <p class="center small muted">Ce code vient d’être utilisé sur le Wi-Fi. Mon Wi-Fi est ouvert au nom de <b>${name}</b>${tel}.<br>Est-ce ton code ?</p>
+    <button class="btn" id="hYes">Oui, c’est mon code</button>
+    <button class="btn alt" id="hOther">Non, je ne suis pas ${name}</button>
+    <button class="btn alt" id="hNo" style="background:none">Ne pas l’ajouter</button>`);
+  $('hNo').onclick = () => { sessionStorage.removeItem('mwHere'); closeSheet(); };
+  // l'autre personne se connecte avec son numéro : le code lui sera proposé à elle
+  $('hOther').onclick = () => { closeSheet(); idLogout(); };
+  $('hYes').onclick = async () => {
+    sessionStorage.removeItem('mwHere'); closeSheet();
+    rememberCode(c);
+    if (TOKEN && !(ME && ME.kind === 'code' && (ME.expired || ME.disabled))) { toast('Code ' + c + ' ajouté à Mes codes'); if (codesOpen) loadCodes(); return; }
+    try {
+      const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: c }) });
+      TOKEN = r.token; LS.set('mwToken', TOKEN); ME = null; await start(); toast('L’application suit maintenant ' + c);
+    } catch (e) { toast(e.message || 'Code introuvable'); }
+  };
+  return false;
 }
 // code reçu dans « Écrire au gérant » : la page de discussion l'a enregistré, l'application le suit aussitôt
 function tokenChanged() { const t = LS.get('mwToken'); if (t && t !== TOKEN) { TOKEN = t; ME = null; FEED = null; start(); return true; } return false; }
