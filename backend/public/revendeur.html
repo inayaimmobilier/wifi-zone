@@ -4,55 +4,66 @@
 <title>Espace revendeur — Wi-Fi Zone</title>
 <link rel="stylesheet" href="/tokens.css">
 <style>
-:root{--c1:#126B57;--c1s:#e3f1ec;--txt:#1d2421;--muted:#66716b;--bg:#f3f6f4;--card:#fff;--line:#e4e9e6;--bad:#c53030;--badbg:#fde8e8;--ok:#1f8a4c;--okbg:#dcf3e5}
-@media (prefers-color-scheme:dark){:root{--c1:#3fb68f;--c1s:#173a30;--txt:#e8eeea;--muted:#9fb0a7;--bg:#0f1714;--card:#18231f;--line:#26332e;--badbg:#3d1b1b;--okbg:#173a26}}
-*{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--txt);font-size:16px}
+/* Espace revendeur (navigateur) — même parti pris que WiFi Pro, « le comptoir » : encre sombre, aplats, angles nets,
+   filets fins plutôt qu'ombres, chiffres étroits (Barlow Condensed), codes à chasse fixe. */
+:root{--c1:#0B4D3E;--c1b:#137A5F;--c1s:#E2EEE8;--acc:#F2A93B;--txt:#121815;--muted:#5F6B65;--bg:#EEF0EC;--card:#fff;--line:#DCE1DD;
+  --bad:#B3261E;--badbg:#FBE6E4;--ok:#137A45;--okbg:#DDF0E4;--f-disp:var(--pds-font-display);--f-mono:var(--pds-font-mono)}
+@media (prefers-color-scheme:dark){:root{--c1:#0A0F0D;--c1b:#34B98E;--c1s:#15291F;--txt:#E4EAE6;--muted:#8E9C95;--bg:#0B0F0D;--card:#131916;--line:#243029;
+  --bad:#F0716A;--badbg:#3B1716;--ok:#3CC27E;--okbg:#143523}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}[hidden]{display:none!important}
+body{margin:0;font:15px/1.45 var(--pds-font-body);background:var(--bg);color:var(--txt);-webkit-font-smoothing:antialiased}
 .wrap{max-width:520px;margin:0 auto;padding:16px 14px 40px}
 input,select,button{font:inherit;color:inherit}
-input,select{width:100%;background:var(--card);border:2px solid var(--line);border-radius:12px;padding:13px;font-size:17px}
-input:focus,select:focus{outline:0;border-color:var(--c1)}
-button{width:100%;background:var(--c1);color:#fff;border:0;border-radius:12px;padding:14px;font-weight:800;font-size:17px;cursor:pointer}
-button:disabled{opacity:.55}
-button.ghost{background:transparent;color:var(--c1);border:2px solid var(--line)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:12px}
-h1{font-size:22px;margin:0;color:var(--c1)}
+input,select{width:100%;min-height:48px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:11px 12px;font-size:17px}
+input:focus,select:focus{outline:0;border-color:var(--txt);box-shadow:0 0 0 1px var(--txt)}
+button{width:100%;min-height:48px;background:var(--c1b);color:#fff;border:0;border-radius:6px;padding:0 14px;cursor:pointer;
+  font:700 17px var(--f-disp);letter-spacing:.04em}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.5}
+button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-top:12px}
+h1{font:700 28px/1.05 var(--f-disp);margin:0;color:var(--txt);text-transform:uppercase;letter-spacing:.02em}
 .muted{color:var(--muted)}
-.err{background:var(--badbg);color:var(--bad);border-radius:12px;padding:12px;font-weight:700;margin-top:10px}
+.err{background:var(--badbg);color:var(--bad);border-left:4px solid var(--bad);border-radius:4px;padding:10px 12px;font-weight:600;margin-top:10px}
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.top button{width:auto;padding:8px 12px;font-size:14px}
-.bal{background:var(--c1);color:#fff;border-radius:18px;padding:18px;margin-top:12px}
-.bal .v{font-size:34px;font-weight:900;font-variant-numeric:tabular-nums}
-.bal .s{opacity:.85;font-size:14px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
-.mini{background:rgba(255,255,255,.14);border-radius:12px;padding:10px}
-.mini b{display:block;font-size:18px}
-.tabs{display:flex;flex-wrap:wrap;gap:2px;background:var(--line);border-radius:14px;padding:4px;margin-top:14px}
-.tabs button{flex:1 1 30%}
+.top button{width:auto;min-height:44px;padding:0 14px;font-size:15px}
+/* solde : bloc sombre, chiffres de caisse, liseré d'accent */
+.bal{background:var(--c1);color:#fff;border-radius:8px;padding:16px 18px;margin-top:12px;border-left:5px solid var(--acc)}
+.bal .v{font:700 44px/1.05 var(--f-disp);font-variant-numeric:tabular-nums}
+.bal .s{opacity:.8;font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.mini{border-top:1px solid rgba(255,255,255,.25);padding-top:8px;font-size:13px;opacity:.95}
+.mini b{display:block;font:700 24px var(--f-disp);font-variant-numeric:tabular-nums}
+/* onglets : comme ceux de WiFi Pro */
+.tabs{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--txt);margin-top:16px}
+.tabs button{flex:1 1 30%;background:transparent;color:var(--muted);border-radius:0;min-height:44px;padding:0 4px;font-size:15px;letter-spacing:.06em;text-transform:uppercase}
+.tabs button.on{background:var(--txt);color:var(--bg)}
 .kp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
-.kp div{background:var(--bg);border-radius:12px;padding:10px;text-align:center;font-size:12px;color:var(--muted)}
-.kp b{display:block;font-size:17px;color:var(--txt)}
-.bars{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:12px}
-.bars div{flex:1;background:var(--c1);border-radius:4px 4px 0 0;min-height:2px}
-.st{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:800}
-.st.ok{background:var(--okbg);color:var(--ok)}.st.bad{background:var(--badbg);color:var(--bad)}.st.on{background:var(--c1s);color:var(--c1)}.st.mu{background:var(--line);color:var(--muted)}
-.mini-btn{width:auto;padding:6px 10px;font-size:13px;margin-top:6px}
-.chips{display:flex;gap:6px;margin-bottom:10px}.chips button{width:auto;padding:7px 12px;font-size:13px}
-.tabs button{background:transparent;color:var(--muted);font-size:14px;padding:11px 4px}
-.tabs button.on{background:var(--card);color:var(--c1)}
+.kp div{border:1px solid var(--line);border-radius:6px;padding:10px;text-align:left;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.kp b{display:block;font:700 24px var(--f-disp);color:var(--txt);text-transform:none;letter-spacing:0;font-variant-numeric:tabular-nums}
+.bars{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:12px;border-bottom:1px solid var(--txt)}
+.bars div{flex:1;background:var(--c1b);border-radius:1px 1px 0 0;min-height:2px}
+.st{display:inline-block;border-radius:3px;padding:1px 6px;font:700 12px/1.5 var(--f-disp);letter-spacing:.06em;text-transform:uppercase}
+.st.ok{background:var(--okbg);color:var(--ok)}.st.bad{background:var(--badbg);color:var(--bad)}.st.on{background:var(--c1s);color:var(--c1b)}.st.mu{background:var(--line);color:var(--muted)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:4px;vertical-align:.1em}
+.mini-btn{width:auto;min-height:40px;padding:0 12px;font-size:15px;margin-top:6px}
+.chips{display:flex;gap:6px;margin-bottom:10px}.chips button{width:auto;min-height:40px;padding:0 12px;font-size:15px}
 .offers{display:grid;gap:8px}
-.offer{display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--card);color:var(--txt);border:2px solid var(--line);padding:13px 14px;font-weight:700}
-.offer.sel{border-color:var(--c1);background:var(--c1s)}
+.offer{display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--card);color:var(--txt);border:1px solid var(--line);border-left:4px solid var(--line);
+  border-radius:6px;padding:12px 14px;font:600 16px var(--pds-font-body);letter-spacing:0;min-height:56px}
+.offer.sel{border-color:var(--txt);border-left-color:var(--c1b);background:var(--c1s)}
 .offer small{display:block;font-weight:500;color:var(--muted);font-size:13px}
-.offer b{font-size:18px}
-label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12px 0 6px}
-.res{background:var(--okbg);border-radius:16px;padding:16px;margin-top:12px;text-align:center}
-.code{font-family:ui-monospace,Consolas,monospace;font-size:38px;font-weight:900;letter-spacing:.12em;margin:6px 0}
+.offer b{font:700 22px var(--f-disp);font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:10px}
+label{display:block;font:700 13px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
+.res{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--ok);border-radius:8px;padding:16px;margin-top:12px;text-align:center}
+.code{font:700 38px var(--f-mono);letter-spacing:.14em;margin:6px 0;user-select:all;-webkit-user-select:all}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .acts a{text-decoration:none}
-.acts button{font-size:15px;padding:12px}
+.acts button{font-size:16px}
+.wa{background:#1FA855!important;color:#04230F!important}
 .hist div{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
 .hist div:last-child{border-bottom:0}
+.hist b{font-variant-numeric:tabular-nums}
 </style></head>
 <body><div class="wrap">
 
@@ -76,9 +87,9 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
     <div class="s" id="comm"></div>
     <div class="row"><div class="mini">Ventes aujourd'hui<b id="tdn">—</b></div><div class="mini">Gagné aujourd'hui<b id="tde">—</b></div></div>
   </div>
-  <div class="tabs" id="tabs"><button type="button" data-t="sell" data-p="sell">🎟️ Vendre</button><button type="button" data-t="rech" data-p="rech">👤 Comptes</button>
-    <button type="button" data-t="codes" data-p="codes">🎫 Mes codes</button><button type="button" data-t="stats" data-p="stats">📊 Stats</button>
-    <button type="button" data-t="subs" data-p="subs">🏬 Mes détaillants</button><button type="button" data-t="hist">📜 Solde</button></div>
+  <div class="tabs" id="tabs"><button type="button" data-t="sell" data-p="sell">Vendre</button><button type="button" data-t="rech" data-p="rech">Comptes</button>
+    <button type="button" data-t="codes" data-p="codes">Mes codes</button><button type="button" data-t="stats" data-p="stats">Stats</button>
+    <button type="button" data-t="subs" data-p="subs">Détaillants</button><button type="button" data-t="hist">Solde</button></div>
 
   <div id="t-sell" class="card">
     <div class="offers" id="offers"></div>
@@ -97,7 +108,7 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
     <div id="rErr"></div>
     </div>
     <div id="newAcc" hidden style="margin-top:18px;border-top:1px dashed var(--line);padding-top:8px">
-      <b>➕ Nouveau compte client</b>
+      <b>Nouveau compte client</b>
       <label for="na">Nom du client</label><input id="na" placeholder="Ex : Koffi Yao">
       <label for="np">Numéro (servira d'identifiant)</label><input id="np" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
       <button style="margin-top:12px" id="nGo" class="ghost">Créer le compte</button>
@@ -114,7 +125,7 @@ label{display:block;font-weight:700;font-size:14px;color:var(--muted);margin:12p
     <div class="muted" style="font-size:14px" id="subsInfo"></div>
     <div id="subsList" style="margin-top:6px"></div>
     <div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:8px">
-      <b>➕ Nouveau détaillant</b>
+      <b>Nouveau détaillant</b>
       <label for="dn">Nom (boutique ou personne)</label><input id="dn" placeholder="Ex : Kiosque Adjamé">
       <label for="dp">Téléphone</label><input id="dp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
       <label for="dc">Sa commission (%)</label><input id="dc" type="number" min="0" step="0.5" value="10">
@@ -169,7 +180,7 @@ async function load() {
   ME = await api('/me');
   $('login').hidden = true; $('app').hidden = false;
   $('who').textContent = ME.name;
-  $('zone').textContent = '📶 ' + ME.zone + (ME.locality ? ' · ' + ME.locality : '');
+  $('zone').textContent = ME.zone + (ME.locality ? ' · ' + ME.locality : '');
   $('balance').textContent = F(ME.balance);
   $('comm').textContent = `Ta commission : ${ME.commission_pct} % sur chaque vente`;
   $('tdn').textContent = ME.today.n + ' · ' + F(ME.today.gross);
@@ -183,7 +194,7 @@ async function load() {
   const P = ME.perms || {};
   const show = { sell: P.sell, rech: P.recharge || P.create_accounts, codes: P.codes, stats: P.stats, subs: P.subs };
   if (ME.level === 2 && ME.parent) $('zone').textContent += ' · détaillant de ' + ME.parent;
-  if (P.subs) $('zone').textContent += ' · 🏬 grossiste';
+  if (P.subs) $('zone').textContent += ' · grossiste';
   document.querySelectorAll('#tabs [data-p]').forEach((b) => { b.hidden = !show[b.dataset.p]; });
   $('rechBox').hidden = !P.recharge; $('newAcc').hidden = !P.create_accounts;
   if (P.daily_limit) $('comm').textContent += ` · plafond du jour : ${F(ME.today.gross)} / ${F(P.daily_limit)}`;
@@ -209,7 +220,7 @@ const dtf = (d) => d ? new Date(d).toLocaleString('fr-FR', { day:'2-digit', mont
 function stateOf(c) {
   if (c.disabled) return '<span class="st bad">Suspendu</span>';
   if (c.expired || (c.expires_at && new Date(c.expires_at) < new Date())) return '<span class="st mu">Terminé</span>';
-  if (c.online) return '<span class="st on">🟢 Connecté</span>';
+  if (c.online) return '<span class="st on"><i class="dot"></i>Connecté</span>';
   if (c.first_used_at) return '<span class="st ok">En cours</span>';
   return '<span class="st ok">Pas encore utilisé</span>';
 }
@@ -218,7 +229,7 @@ async function loadCodes() {
     const d = await api('/codes?days=' + DAYS);
     $('codesList').innerHTML = d.rows.length ? d.rows.map((c) => `<div><span><b style="font-family:monospace;font-size:16px">${esc(c.code)}</b> ${stateOf(c)}<br>
         <span class="muted">${esc(c.label)} · vendu ${dtf(c.sold_at)}${c.phone ? ' · ' + esc(c.phone) : ''}${c.expires_at && !c.expired ? '<br>fin : ' + dtf(c.expires_at) : ''}</span>
-        ${d.can_suspend && !c.expired ? `<br><button type="button" class="ghost mini-btn" data-code="${esc(c.code)}" data-dis="${c.disabled ? 0 : 1}">${c.disabled ? '✅ Réactiver' : '⛔ Suspendre'}</button>` : ''}</span>
+        ${d.can_suspend && !c.expired ? `<br><button type="button" class="ghost mini-btn" data-code="${esc(c.code)}" data-dis="${c.disabled ? 0 : 1}">${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</span>
         <span style="text-align:right">${F(c.amount)}<br><span class="muted">+${F(c.commission)}</span></span></div>`).join('')
       : '<p class="muted" style="margin:0">Aucun code vendu sur cette période.</p>';
   } catch (x) { if (x.message !== '401') $('codesList').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
@@ -244,11 +255,11 @@ async function loadStats() {
   } catch (x) { if (x.message !== '401') $('kp').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
 }
 // ---- Mouvements du solde
-const KIND = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte',
-  commission: '🏬 Part sur un détaillant', transfert: '➡️ Transfert à un détaillant', reprise: '⬅️ Repris à un détaillant' };
+const KIND = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte',
+  commission: 'Part sur un détaillant', transfert: 'Transfert à un détaillant', reprise: 'Repris à un détaillant' };
 // ---- Grossiste : mes détaillants
-const SUBP = { sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes', create_accounts: '➕ Créer des comptes clients',
-  stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes', suspend: '⛔ Suspendre ses codes', phones: '📞 Voir les numéros' };
+const SUBP = { sell: 'Vendre des codes', recharge: 'Recharger des comptes', create_accounts: 'Créer des comptes clients',
+  stats: 'Voir ses statistiques', codes: 'Voir ses codes', suspend: 'Suspendre ses codes', phones: 'Voir les numéros' };
 const permBoxes = (p, attr) => Object.entries(SUBP).filter(([k]) => ME.perms[k]).map(([k, l]) =>
   `<label style="display:flex;gap:8px;align-items:center;margin:0;color:var(--txt);font-weight:600"><input type="checkbox" ${attr}="${k}" ${p[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
 let SUBS = [];
@@ -264,9 +275,9 @@ async function loadSubs() {
         <span style="text-align:right">solde <b>${F(x.balance)}</b><br><span style="color:var(--ok)">ta part 30 j +${F(x.my_share)}</span></span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
         <input type="number" step="500" placeholder="Montant" data-amt="${x.id}" style="width:120px;padding:8px;font-size:15px">
-        <button type="button" class="mini-btn" data-give="${x.id}">➡️ Transférer</button>
-        <button type="button" class="ghost mini-btn" data-edit="${x.id}">⚙️ Droits</button>
-        <button type="button" class="ghost mini-btn" data-pw="${x.id}">🔑</button>
+        <button type="button" class="mini-btn" data-give="${x.id}">Transférer</button>
+        <button type="button" class="ghost mini-btn" data-edit="${x.id}">Droits</button>
+        <button type="button" class="ghost mini-btn" data-pw="${x.id}">Mot de passe</button>
         <button type="button" class="ghost mini-btn" data-act="${x.id}" data-v="${x.active ? 0 : 1}">${x.active ? 'Suspendre' : 'Réactiver'}</button></div>
       <div data-box="${x.id}" hidden style="margin-top:8px;display:grid;gap:6px">${permBoxes(x.perms, 'data-ep')}
         <label style="margin:4px 0 0">Commission (%)</label><input type="number" min="0" max="${d.my_pct}" step="0.5" value="${x.commission_pct}" data-com="${x.id}">
@@ -282,8 +293,8 @@ $('dGo').onclick = async () => {
     const msg = `Ton espace revendeur Wi-Fi ${ME.zone} : ${location.origin}/revendeur.html — identifiant ${r.login}, mot de passe ${r.password}`;
     $('dRes').innerHTML = `<div class="res"><div class="muted">Détaillant créé — donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
       <div class="code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b style="font-family:monospace;font-size:20px">${esc(r.password)}</b></div>
-      <div class="acts"><button type="button" id="dCp">📋 Copier</button><a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" style="background:#25D366">💬 WhatsApp</button></a></div></div>`;
-    $('dCp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('dCp').textContent = '✅ Copié'; });
+      <div class="acts"><button type="button" id="dCp">Copier</button><a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a></div></div>`;
+    $('dCp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('dCp').textContent = 'Copié'; });
     $('dn').value = ''; $('dp').value = ''; loadSubs();
   } catch (x) { if (x.message !== '401') $('dRes').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
   $('dGo').disabled = false;
@@ -348,10 +359,10 @@ function showResult(r, phone) {
       <div class="muted">${r.code ? 'Code à donner au client' : 'Compte rechargé'} — ${esc(r.label)} · encaisse ${F(r.price)}</div>
       ${r.code ? `<div class="code">${esc(r.code)}</div>` : `<div class="code" style="font-size:24px">${esc(r.account)}</div>`}
       <div class="muted">Débité de ton solde : ${F(r.cost)} · tu gagnes ${F(r.commission)}</div>
-      <div class="acts"><button type="button" id="cp">📋 Copier</button>
-        ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" style="background:#25D366">💬 WhatsApp</button></a>`
-               : `<a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" style="background:#25D366">💬 WhatsApp</button></a>`}</div></div>`;
-  $('cp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('cp').textContent = '✅ Copié'; });
+      <div class="acts"><button type="button" id="cp">Copier</button>
+        ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a>`
+               : `<a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a>`}</div></div>`;
+  $('cp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('cp').textContent = 'Copié'; });
   $('res').scrollIntoView({ behavior: 'smooth' });
 }
 $('sGo').onclick = async () => {

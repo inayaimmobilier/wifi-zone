@@ -5,11 +5,11 @@
 <link rel="stylesheet" href="/tokens.css">
 <style>
 /* WiFi Pro — tableau de bord du gérant. Même charte que l'application mobile. */
-:root{--c1:#13795F;--c1d:#0B4D3E;--c1s:#E6F2EE;--c2:#F2A93B;--txt:#15201C;--muted:#66736D;--bg:#F3F6F5;--card:#fff;--line:#E3E9E6;
-  --side:#0B3B30;--side2:#0F4A3C;--sidetxt:#CFE4DC;--ok:#178A4C;--warn:#B86E00;--bad:#C2332E;--okbg:#DDF3E6;--warnbg:#FFF1D9;--badbg:#FDE7E6;
-  --sh:0 1px 2px rgba(16,40,32,.05),0 4px 14px rgba(16,40,32,.05);--r:14px;--ring:0 0 0 3px rgba(19,121,95,.18)}
-@media (prefers-color-scheme:dark){:root{--c1:#2FAE86;--c1d:#1E8A69;--c1s:#16342C;--txt:#E7EEEA;--muted:#93A49C;--bg:#0C1412;--card:#141F1C;--line:#22302B;
-  --side:#08120F;--side2:#0E1D18;--okbg:#143523;--warnbg:#3A2A0F;--badbg:#3B1716;--sh:0 1px 2px rgba(0,0,0,.4)}}
+:root{--c1:#137A5F;--c1d:#0B4D3E;--c1s:#E2EEE8;--c2:#F2A93B;--txt:#121815;--muted:#5F6B65;--bg:#EEF0EC;--card:#fff;--line:#DCE1DD;
+  --side:#0B4D3E;--side2:#0B4D3E;--sidetxt:#D3E5DD;--ok:#137A45;--warn:#9A5B00;--bad:#B3261E;--okbg:#DDF0E4;--warnbg:#FBEFD8;--badbg:#FBE6E4;
+  --sh:none;--r:8px;--ring:0 0 0 2px var(--txt);--fd:var(--pds-font-display);--fm:var(--pds-font-mono)}
+@media (prefers-color-scheme:dark){:root{--c1:#34B98E;--c1d:#1E8A69;--c1s:#15291F;--txt:#E4EAE6;--muted:#8E9C95;--bg:#0B0F0D;--card:#131916;--line:#243029;
+  --side:#0A0F0D;--side2:#0A0F0D;--ok:#3CC27E;--warn:#E9A640;--bad:#F0716A;--okbg:#143523;--warnbg:#3A2A0F;--badbg:#3B1716;--sh:none}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
@@ -239,7 +239,7 @@ details.note summary{cursor:pointer;font-weight:650}
 .stapp{display:flex;align-items:center;gap:10px;border:1.5px solid rgba(127,140,133,.22);border-radius:12px;padding:10px 12px}
 .stapp.on{border-color:var(--c1);background:var(--c1s)}
 .stapp>div{flex:1;min-width:0}.stapp small{display:block;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:18px;flex:none}
+.stico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font:700 13px var(--pds-font-display);letter-spacing:.02em;flex:none}
 .stchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
 .stchips span{font-size:12px;background:rgba(127,140,133,.12);border-radius:99px;padding:2px 4px 2px 9px;display:inline-flex;align-items:center;gap:2px}
 .stchips button{border:0;background:none;color:var(--muted);font-size:14px;padding:0 4px;cursor:pointer;line-height:1}
@@ -271,6 +271,80 @@ details.note summary{cursor:pointer;font-weight:650}
 .supsell .plans button.on{outline:2px solid var(--brand,#00A884)}
 
 .pltbl tr.off td:last-child,.pltbl tr.off td:nth-last-child(2){opacity:1}
+
+/* ==========================================================================================
+   « Le comptoir » (Prince Design System, phase 3) : même parti pris que l'application WiFi Pro.
+   Aplats sans dégradé, angles nets, filets plutôt qu'ombres, titres et chiffres étroits (Barlow Condensed),
+   codes à chasse fixe, état signalé par un liseré. Couche posée sur les règles ci-dessus : rien n'est déplacé.
+   ========================================================================================== */
+body{font-family:var(--pds-font-body)}
+select,input,textarea{border-radius:6px}
+button{border-radius:6px;font-family:var(--fd);font-weight:700;font-size:15px;letter-spacing:.03em}
+button.small{font-size:14px;border-radius:4px}
+button.ghost:hover{background:var(--c1s);border-color:var(--txt)}
+code{border-radius:3px;font-family:var(--fm)}
+aside{background:var(--side)}
+.brand .logo{border-radius:6px;background:transparent;border:1.5px solid rgba(255,255,255,.3)}
+.brand b{font:700 22px/1 var(--fd);letter-spacing:.04em;text-transform:uppercase}
+.zonebox{border-radius:6px}
+.zonebox label,nav .grp{font:700 12px var(--fd);letter-spacing:.14em}
+.zonebox select,#mtop select{border-radius:4px}
+nav a{border-radius:4px}
+nav a.on{background:rgba(255,255,255,.14)}
+nav a .badge{border-radius:3px;font-family:var(--fd);font-size:12px}
+.ctx{border-bottom:2px solid var(--txt)}
+.crumb{font:700 12px var(--fd);letter-spacing:.1em;text-transform:uppercase}
+.ctx h1{font:700 30px/1.05 var(--fd);letter-spacing:.01em;text-transform:uppercase}
+.router{border-radius:4px}
+.pagehead h2{font:700 22px/1.1 var(--fd);letter-spacing:.02em;text-transform:uppercase}
+.card{border-radius:8px}
+.card h3{font:700 13px var(--fd);letter-spacing:.12em;color:var(--txt)}
+[data-go]:hover{border-color:var(--txt);box-shadow:0 0 0 1px var(--txt) inset;transform:none}
+.kpi::after{opacity:1}
+.kpi:nth-child(3)::after{background:#0B6FA4}.kpi:nth-child(4)::after{background:var(--txt)}
+.kpi .v{font:700 38px/1.05 var(--fd);letter-spacing:0}
+.mini,.info div,.kgrid div{border-radius:6px}
+.mini .v{font:700 28px/1.1 var(--fd)}
+.alert{border-radius:4px;border-left:4px solid currentColor}
+th{font:700 12.5px var(--fd);letter-spacing:.1em;color:var(--muted)}
+th:first-child,th:last-child{border-radius:0}
+.scroll{border-radius:6px}
+.chip{border-radius:3px;font:700 12px/1.6 var(--fd);letter-spacing:.06em;text-transform:uppercase;padding:1px 7px}
+.bar .trk,.bar .fill,.stockbar,.stockbar div,.kbar,.kbar div{border-radius:2px}
+.bar .fill{background:var(--c1)}
+.bar .val{font:700 16px var(--fd)}
+.hbars div{background:var(--c1);border-radius:1px 1px 0 0}
+.seg{border-radius:6px;padding:3px}
+.seg button{border-radius:4px;font-size:14px}
+.seg button.on{background:var(--txt);color:var(--bg);box-shadow:none}
+.form label,.cedlg label{font:700 12.5px var(--fd);letter-spacing:.08em;text-transform:uppercase}
+.code{font-family:var(--fm);font-weight:700}
+.cstats button{border-radius:6px}
+.cstats button b{font:700 26px/1.1 var(--fd)}
+.cstats button.on{border-color:var(--txt);box-shadow:0 0 0 1px var(--txt) inset}
+.cbar{border-radius:6px;border-color:var(--txt)}
+#login{background:var(--side)}
+#login .card{border-radius:8px;border-top:4px solid var(--c2);box-shadow:none}
+#login .lg{border-radius:6px}
+#login h1{font:700 32px/1.05 var(--fd);text-transform:uppercase;letter-spacing:.02em}
+.cedlg{border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.pltbl .pname{font:700 18px var(--fd)}
+.pltbl .pspec span,.stchips span{border-radius:3px}
+.stapp,.stico{border-radius:6px}
+.supi{border-radius:4px}.supi.on{background:var(--c1s);box-shadow:inset 3px 0 0 var(--c1)}
+.supm{border-radius:8px;box-shadow:none;border:1px solid var(--line)}
+.supm.a{background:var(--c1d);border-color:var(--c1d)}
+.supmenu button,.supsell .plans button{border-radius:6px}
+.supmenu button .ico{width:24px;height:24px}
+.empty .ico{width:36px;height:36px;display:block;margin:0 auto 8px;opacity:.45}
+.dot.ok{background:#1FA855}.dot.warn{background:#E08A00}.dot.bad{background:var(--bad)}.dot.off{background:var(--muted)}
+.dot.om{background:#FF7900}.dot.mtn{background:#FFCB05}.dot.moov{background:#0066B3}.dot.wave{background:#1DC8F1}
+.ico.i-inline{width:16px;height:16px;vertical-align:-3px}
+@media (max-width:900px){
+  #mtop{background:var(--side)}
+  #mnav a{border-radius:4px;font-family:var(--fd);font-size:15px;letter-spacing:.04em}
+  .kpi .v{font-size:30px}
+}
 </style></head>
 <body>
 
@@ -324,7 +398,7 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="card"><div class="grid minis" id="liveKpis"></div><div id="liveChart" style="margin-top:14px"></div></div>
       <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
           <h3 style="margin:0;flex:1">Clients connectés <span id="lqn" class="muted" style="font-weight:600;text-transform:none;letter-spacing:0"></span></h3>
-          <input id="lq" type="search" placeholder="🔎 Chercher : code, appareil, marque, MAC, adresse IP…" autocomplete="off" style="flex:1 1 320px;max-width:460px">
+          <input id="lq" type="search" placeholder="Chercher : code, appareil, marque, MAC, adresse IP…" autocomplete="off" style="flex:1 1 320px;max-width:460px">
         </div><div class="scroll"><table id="sessions"></table></div></div>
     </section>
 
@@ -342,24 +416,24 @@ details.note summary{cursor:pointer;font-weight:650}
     <section class="page" id="p-codes">
       <div class="pagehead"><h2>Codes &amp; tickets</h2>
         <div class="tools"><div class="seg" id="cView" role="tablist">
-          <button type="button" data-cv="codes" class="on">🔑 Codes de connexion <span id="cvN1" class="muted"></span></button>
-          <button type="button" data-cv="paper">🎫 Tickets papier <span id="cvN2" class="muted"></span></button>
-          <button type="button" data-cv="print">🪧 Affiche &amp; QR</button></div></div></div>
+          <button type="button" data-cv="codes" class="on">Codes de connexion <span id="cvN1" class="muted"></span></button>
+          <button type="button" data-cv="paper">Tickets papier <span id="cvN2" class="muted"></span></button>
+          <button type="button" data-cv="print">Affiche &amp; QR</button></div></div></div>
 
       <div id="cv-codes">
         <div class="cstats" id="cTabs"></div>
         <div class="card" id="codesCard">
           <div class="ctool">
-            <input id="cq" type="search" placeholder="🔎 Chercher un code, un lot ou le numéro du client" autocomplete="off">
+            <input id="cq" type="search" placeholder="Chercher un code, un lot ou le numéro du client" autocomplete="off">
             <select id="cPricing" aria-label="Forfait"></select>
-            <button class="ghost" id="cPrint" type="button">🖨 Imprimer la liste</button>
+            <button class="ghost" id="cPrint" type="button">Imprimer la liste</button>
           </div>
           <div class="cbar" id="cBar" hidden>
             <b id="cSel"></b>
-            <button class="ghost small" id="cSusp" type="button">⛔ Suspendre</button>
-            <button class="ghost small" id="cReact" type="button">✅ Réactiver</button>
-            <button class="ghost small" id="cDelay" type="button">⏱ Changer le délai</button>
-            <button class="ghost small" id="cDel" type="button" style="color:var(--bad)">🗑 Supprimer</button>
+            <button class="ghost small" id="cSusp" type="button">Suspendre</button>
+            <button class="ghost small" id="cReact" type="button">Réactiver</button>
+            <button class="ghost small" id="cDelay" type="button">Changer le délai</button>
+            <button class="ghost small" id="cDel" type="button" style="color:var(--bad)">Supprimer</button>
             <button class="ghost small" id="cNone" type="button" style="margin-left:auto">✕ Désélectionner</button>
           </div>
           <div class="scroll"><table id="codes" class="ctbl"></table></div>
@@ -369,7 +443,7 @@ details.note summary{cursor:pointer;font-weight:650}
               <p class="muted" id="ceSub" style="margin:-4px 0 12px;font-size:13px"></p>
               <label for="ceCode">Code</label>
               <div style="display:flex;gap:8px"><input id="ceCode" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1;font-family:Consolas,monospace;font-weight:700;letter-spacing:.08em;text-transform:uppercase">
-                <button type="button" class="ghost small" id="ceGen" title="Nouveau code au hasard">🎲 Nouveau</button></div>
+                <button type="button" class="ghost small" id="ceGen" title="Nouveau code au hasard">Nouveau</button></div>
               <p class="hint" id="ceCodeHint">8 à 12 lettres ou chiffres. Si le code a déjà servi, le client connecté est coupé et doit taper le nouveau.</p>
               <label for="cePricing">Forfait</label>
               <select id="cePricing"></select>
@@ -381,7 +455,7 @@ details.note summary{cursor:pointer;font-weight:650}
               <label for="ceState">État</label>
               <select id="ceState"><option value="on">Actif</option><option value="off">Suspendu</option></select>
               <p class="err" id="ceErr" hidden></p>
-              <div class="cebtns"><button type="button" class="ghost" id="ceCancel">Annuler</button><button type="submit" id="ceSave">💾 Enregistrer</button></div>
+              <div class="cebtns"><button type="button" class="ghost" id="ceCancel">Annuler</button><button type="submit" id="ceSave">Enregistrer</button></div>
             </form>
           </dialog>
           <div class="cfoot"><span class="muted" id="cInfo"></span><button class="ghost small" id="cMore" type="button" hidden>Voir plus</button></div>
@@ -399,7 +473,7 @@ details.note summary{cursor:pointer;font-weight:650}
             <label>Forfait<select id="pPricing" aria-label="Forfait"></select></label>
             <label>Nombre de tickets<input id="pQty" type="number" min="1" max="400" value="40"></label>
             <label>Délai d'utilisation (heures)<input id="pVal" type="number" min="0.25" step="0.25" placeholder="vide = celui du forfait"></label>
-            <div class="formact"><button id="pMake" type="button">🎫 Créer le lot</button>
+            <div class="formact"><button id="pMake" type="button">Créer le lot</button>
               <span class="muted" style="font-size:13px">40 tickets par page A4 · codes réservés au papier, jamais vendus en ligne.</span></div>
           </div>
         </div>
@@ -412,10 +486,10 @@ details.note summary{cursor:pointer;font-weight:650}
 
       <div id="cv-print" hidden>
         <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">
-          <div class="card"><h3>🪧 Affiche des prix</h3>
+          <div class="card"><h3>Affiche des prix</h3>
             <p class="note">Une affiche A4 avec les forfaits, les prix et comment payer, à coller dans le point de vente.</p>
             <a id="aff" href="affiche.html" target="_blank"><button type="button" style="margin-top:12px">Créer l'affiche</button></a></div>
-          <div class="card"><h3>📶 Grand QR code Wi-Fi</h3>
+          <div class="card"><h3>Grand QR code Wi-Fi</h3>
             <p class="note">Les clients scannent pour se connecter au Wi-Fi et arriver directement sur la page d'achat.</p>
             <a id="qrw" href="qr-wifi.html" target="_blank"><button type="button" style="margin-top:12px">Ouvrir le QR code</button></a></div>
         </div>
@@ -432,7 +506,7 @@ details.note summary{cursor:pointer;font-weight:650}
           <label>Identifiant de connexion<input id="kLogin" maxlength="20" placeholder="Vide = son numéro (0707840431)" autocapitalize="none"></label>
           <label>Mot de passe<input id="kPass" maxlength="20" placeholder="Vide = 6 chiffres au hasard (6 caractères min.)" autocapitalize="none"></label>
           <label>Première recharge<select id="kPlan"></select></label>
-          <label>Paiement reçu<select id="kMethod"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu sur mon numéro</option></select></label>
+          <label>Paiement reçu<select id="kMethod"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu sur mon numéro</option></select></label>
           <div class="formact"><button id="kGo">Créer le compte</button>
             <span class="muted" style="font-size:13px">Le compte est créé sur le routeur de cette zone à la prochaine synchro.</span></div>
         </form>
@@ -441,7 +515,7 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="card">
         <div class="cstats" id="kStats" style="grid-template-columns:repeat(6,1fr)"></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 10px">
-          <input id="kq" type="search" placeholder="🔎 Nom, identifiant ou numéro" style="flex:1;min-width:220px">
+          <input id="kq" type="search" placeholder="Nom, identifiant ou numéro" style="flex:1;min-width:220px">
           <span class="muted" id="kInfo" style="font-size:13px"></span>
         </div>
         <div class="scroll"><table id="accTbl" class="acctbl"></table></div>
@@ -459,25 +533,25 @@ details.note summary{cursor:pointer;font-weight:650}
             <div><h3 id="kT" style="margin:0">Compte</h3><p class="muted" id="kSub" style="margin:2px 0 0;font-size:13px"></p></div>
             <button type="button" class="ghost small" id="kClose" aria-label="Fermer">✕</button></div>
           <div class="kgrid" id="kInfoGrid"></div>
-          <div class="ksec"><h4>💳 Recharger</h4>
+          <div class="ksec"><h4>Recharger</h4>
             <div class="krow"><select id="kdPlan" style="flex:1"></select>
-              <select id="kdMeth" style="width:auto"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu</option></select>
+              <select id="kdMeth" style="width:auto"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
               <button type="button" id="kdRech">Recharger</button></div></div>
-          <div class="ksec"><h4>⏩ Prolonger le délai</h4>
+          <div class="ksec"><h4>Prolonger le délai</h4>
             <div class="krow"><button type="button" class="ghost small" data-kext="24">+1 jour</button><button type="button" class="ghost small" data-kext="72">+3 jours</button>
               <button type="button" class="ghost small" data-kext="168">+7 jours</button>
               <input id="kdExtH" type="number" min="0.25" step="0.25" placeholder="heures" style="width:90px"><button type="button" class="small" id="kdExt">Prolonger</button></div>
             <p class="hint" id="kdExtHint"></p></div>
-          <div class="ksec"><h4>⏱ Délai d'utilisation propre à ce compte</h4>
+          <div class="ksec"><h4>Délai d'utilisation propre à ce compte</h4>
             <div class="krow"><input id="kdVal" type="number" min="0.25" step="0.25" placeholder="Vide = celui du forfait" style="flex:1"><span class="muted">heures</span>
               <button type="button" class="small ghost" id="kdValSave">Enregistrer</button></div></div>
-          <div class="ksec"><h4>👤 Client</h4>
+          <div class="ksec"><h4>Client</h4>
             <div class="krow"><input id="kdName" maxlength="60" placeholder="Nom" style="flex:1"><button type="button" class="small ghost" id="kdNameSave">Enregistrer</button></div>
             <div class="krow"><input id="kdPass" maxlength="20" placeholder="Nouveau mot de passe (vide = 6 chiffres au hasard)" autocapitalize="none" style="flex:1">
-              <button type="button" class="small ghost" id="kdPassSave">🔑 Changer</button></div>
-            <div class="krow"><button type="button" class="small ghost" id="kdSend">💬 Envoyer identifiant et mot de passe</button>
+              <button type="button" class="small ghost" id="kdPassSave">Changer</button></div>
+            <div class="krow"><button type="button" class="small ghost" id="kdSend">Envoyer identifiant et mot de passe</button>
               <button type="button" class="small ghost" id="kdDis"></button></div></div>
-          <div class="ksec"><h4>📜 Recharges</h4><div class="scroll"><table id="kdHist"></table></div></div>
+          <div class="ksec"><h4>Recharges</h4><div class="scroll"><table id="kdHist"></table></div></div>
           <p class="err" id="kdErr" hidden></p>
         </div>
       </dialog>
@@ -486,15 +560,15 @@ details.note summary{cursor:pointer;font-weight:650}
     <!-- ===================== REVENDEURS ===================== -->
     <section class="page" id="p-resellers">
       <div class="pagehead"><h2>Revendeurs</h2>
-        <div class="tools"><a href="revendeur.html" target="_blank"><button class="ghost" type="button">📱 Ouvrir l'espace revendeur</button></a></div></div>
+        <div class="tools"><a href="revendeur.html" target="_blank"><button class="ghost" type="button">Ouvrir l'espace revendeur</button></a></div></div>
       <div class="card"><h3>＋ Nouveau revendeur</h3>
         <form id="rsForm" class="form">
           <label>Nom (boutique ou personne)<input id="rsName" maxlength="60" required placeholder="Ex : Boutique Awa, marché"></label>
           <label>Téléphone<input id="rsPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
           <label>Identifiant<input id="rsLogin" maxlength="20" autocapitalize="none" placeholder="Vide = r + son numéro"></label>
           <label>Mot de passe<input id="rsPass" maxlength="40" autocapitalize="none" placeholder="Vide = 6 chiffres au hasard"></label>
-          <label>Niveau<select id="rsLevel"><option value="1">🏬 Grossiste (niveau 1) — crée et gère ses propres détaillants</option>
-            <option value="0" selected>🏪 Revendeur direct — vend lui-même, sans détaillants</option></select></label>
+          <label>Niveau<select id="rsLevel"><option value="1">Grossiste (niveau 1) — crée et gère ses propres détaillants</option>
+            <option value="0" selected>Revendeur direct — vend lui-même, sans détaillants</option></select></label>
           <label>Commission (%)<input id="rsCom" type="number" min="0" max="50" step="0.5" value="10"></label>
           <div class="formact"><button id="rsGo">Créer le revendeur</button></div>
         </form>
@@ -507,13 +581,13 @@ details.note summary{cursor:pointer;font-weight:650}
           sur 1 000 F, le détaillant gagne 100 F et le grossiste 100 F). Un détaillant n'a jamais plus de droits que son grossiste.</p>
       </div>
       <div class="card"><div class="scroll"><table id="rsTbl"></table></div></div>
-      <div class="card" id="rsPerm" hidden><h3 id="rsPermT">🔐 Droits du revendeur</h3>
+      <div class="card" id="rsPerm" hidden><h3 id="rsPermT">Droits du revendeur</h3>
         <div class="form" style="grid-template-columns:1fr">
           <label>Niveau d'accès<select id="pLevel">
-            <option value="vendeur">🎟️ Vendeur simple — vend des codes, rien d'autre</option>
-            <option value="revendeur">🏪 Revendeur — vend, recharge, voit ses ventes et ses codes</option>
-            <option value="partenaire">⭐ Partenaire — tout, y compris créer des comptes et suspendre ses codes</option>
-            <option value="perso">⚙️ Personnalisé</option></select></label>
+            <option value="vendeur">Vendeur simple — vend des codes, rien d'autre</option>
+            <option value="revendeur">Revendeur — vend, recharge, voit ses ventes et ses codes</option>
+            <option value="partenaire">Partenaire — tout, y compris créer des comptes et suspendre ses codes</option>
+            <option value="perso">Personnalisé</option></select></label>
         </div>
         <div id="pBoxes" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-top:10px"></div>
         <h4 style="margin:16px 0 6px">Forfaits qu'il peut vendre</h4>
@@ -533,12 +607,12 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="pagehead"><h2>Ventes</h2>
         <div class="tools">
           <select id="days" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
-          <button class="ghost" type="button" id="csv">⬇ Export Excel (CSV)</button>
+          <button class="ghost" type="button" id="csv">Export Excel (CSV)</button>
         </div></div>
       <div class="card" id="sellCard"><h3>＋ Vendre un code (appel, WhatsApp, espèces)</h3>
         <form id="sellForm" class="form">
           <label>Forfait<select id="sPricing" required></select></label>
-          <label>Paiement reçu<select id="sMethod"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📲 Mobile Money reçu sur mon numéro</option></select></label>
+          <label>Paiement reçu<select id="sMethod"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu sur mon numéro</option></select></label>
           <label>Numéro du client (facultatif)<input id="sPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
           <div class="formact"><button id="sGo">Donner un code</button>
             <span class="muted" style="font-size:13px">La vente est comptée tout de suite dans les statistiques de cette zone.</span></div>
@@ -582,7 +656,7 @@ details.note summary{cursor:pointer;font-weight:650}
             <div><label for="plUp">Débit ↑ par client (Mbit/s)</label><input id="plUp" type="number" min="0.1" step="0.1" required></div>
             <div><label for="plDev">Appareils en même temps</label><input id="plDev" type="number" min="1" max="20" required></div>
             <div><label for="plVal">Délai d'utilisation (heures)</label><input id="plVal" type="number" min="0.25" step="0.25" placeholder="= durée du forfait"></div>
-            <div class="full" style="border-top:1px solid var(--line);margin-top:12px;padding-top:2px"><label style="color:var(--txt);font-size:13.5px">⏩ Prolongation automatique (comptes clients)</label>
+            <div class="full" style="border-top:1px solid var(--line);margin-top:12px;padding-top:2px"><label style="color:var(--txt);font-size:13.5px">Prolongation automatique (comptes clients)</label>
               <p class="hint" style="margin:0 0 6px">Si à la fin de son délai le client a utilisé <b>moins</b> que ce volume, son délai est prolongé (une fois par recharge). Vide = pas de prolongation.</p></div>
             <div><label for="plExtMb">Si moins de (Mo) utilisés</label><input id="plExtMb" type="number" min="1" step="1" placeholder="Ex : 100"></div>
             <div><label for="plExtH">Prolonger de (heures)</label><input id="plExtH" type="number" min="1" max="8760" step="1" placeholder="Ex : 24"></div>
@@ -590,7 +664,7 @@ details.note summary{cursor:pointer;font-weight:650}
           </div>
           <p class="hint" id="plWarn"></p>
           <p class="err" id="plErr" hidden></p>
-          <div class="cebtns"><button type="button" class="ghost" id="plCancel">Annuler</button><button type="submit" id="plSave">💾 Enregistrer</button></div>
+          <div class="cebtns"><button type="button" class="ghost" id="plCancel">Annuler</button><button type="submit" id="plSave">Enregistrer</button></div>
         </form>
       </dialog>
       <div class="card"><h3>＋ Ajouter un forfait</h3>
@@ -628,7 +702,7 @@ details.note summary{cursor:pointer;font-weight:650}
         <form id="dvForm" class="form">
           <label>Nom<input id="dvName" maxlength="40" required placeholder="Ex : Téléphone de Prince, Caméra boutique"></label>
           <label>Adresse MAC<input id="dvMac" required placeholder="AA:BB:CC:11:22:33" autocapitalize="characters"></label>
-          <label>Action<select id="dvKind"><option value="bypass">✅ Internet sans code</option><option value="block">⛔ Bloqué (aucun accès)</option></select></label>
+          <label>Action<select id="dvKind"><option value="bypass">Internet sans code</option><option value="block">Bloqué (aucun accès)</option></select></label>
           <label>Durée<select id="dvDays" data-dur></select></label>
           <div class="formact"><button>Ajouter</button></div>
         </form>
@@ -636,14 +710,14 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="card"><h3>Appareils de la zone</h3><div class="scroll"><table id="dvTbl"></table></div>
         <p class="note">« Internet sans code » : l'appareil n'a jamais le portail et passe directement (le débit total de la zone et celui de sa branche s'appliquent quand même).
           « Bloqué » : l'appareil ne peut plus du tout se connecter, même avec un code ou un compte. Le routeur applique les changements à sa prochaine synchro.<br>
-          📱 Les téléphones récents utilisent une adresse MAC « privée » par réseau : elle reste la même pour notre Wi-Fi, sauf si l'option
+          Les téléphones récents utilisent une adresse MAC « privée » par réseau : elle reste la même pour notre Wi-Fi, sauf si l'option
           « adresse aléatoire à chaque connexion » est activée. Pour un téléphone autorisé, mets <b>« Utiliser l'adresse MAC de l'appareil »</b> dans les détails du réseau Wi-Fi.</p>
       </div>
     </section>
 
     <section class="page" id="p-wavepay">
       <div class="pagehead"><h2>Paiements par lien</h2></div>
-      <div class="card" id="wpOps"><h3>💳 Moyens de paiement (application Mon Wi-Fi et portail)</h3>
+      <div class="card" id="wpOps"><h3>Moyens de paiement (application Mon Wi-Fi et portail)</h3>
         <p class="note" style="margin-top:0">Le client choisit son opérateur au moment de payer. Décoche ceux que tu ne veux pas proposer.
           Avec un <b>lien de paiement</b> (Wave, Orange Money) : le client paie dans son application, envoie la capture, et toi (ou un revendeur autorisé) tu valides ici.
           Sans lien, Orange Money, MTN MoMo et Moov Money passent par CinetPay (le code s'affiche tout seul).</p>
@@ -654,14 +728,14 @@ details.note summary{cursor:pointer;font-weight:650}
           Garde <b>Wave</b> et <b>Orange Money</b> dans « Sites autorisés » : sans forfait, le client doit pouvoir ouvrir son application de paiement.</p>
         <button type="button" id="wpSave">Enregistrer</button> <span id="wpMsg" class="muted"></span>
       </div>
-      <div class="card" id="wpLinks"><h3>🔗 Lien de paiement de chaque forfait</h3>
+      <div class="card" id="wpLinks"><h3>Lien de paiement de chaque forfait</h3>
         <p class="note" style="margin-top:0">Crée un lien par forfait dans <b>Wave Business</b> et dans <b>Orange Money</b> (montant fixé = prix du forfait), puis colle-les ici.
           Un forfait avec un lien Orange Money se paie par ce lien (capture + validation) au lieu de CinetPay. Laisse vide si tu n'en as pas.</p>
         <div id="wpPlans"></div>
         <button type="button" id="wpLinksSave" style="margin-top:12px">Enregistrer les liens</button> <span id="wpLinksMsg" class="muted"></span>
       </div>
       <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-          <h3 style="margin:0;flex:1">💰 Paiements à vérifier (Wave, Orange Money)</h3>
+          <h3 style="margin:0;flex:1">Paiements à vérifier (Wave, Orange Money)</h3>
           <div class="supf"><button type="button" class="small" data-wpf="0">À vérifier</button><button type="button" class="small ghost" data-wpf="1">Historique 30 j</button></div></div>
         <p class="note" style="margin-top:0">Ouvre ton application <b>Wave Business</b> ou <b>Orange Money</b> et vérifie que le paiement (montant, numéro, heure) est bien arrivé <b>avant</b> de valider : la capture seule peut être truquée.</p>
         <div id="wpList"></div></div>
@@ -669,16 +743,16 @@ details.note summary{cursor:pointer;font-weight:650}
 
     <section class="page" id="p-sites">
       <div class="pagehead"><h2>Sites autorisés &amp; interdits <span id="stState" class="chip grey" style="font-size:12px;vertical-align:middle"></span></h2></div>
-      <div class="card"><h3>📱 Applications de paiement</h3>
+      <div class="card"><h3>Applications de paiement</h3>
         <p class="note" style="margin-top:0">Un clic suffit : l'application marche <b>même sans forfait</b> (le client peut payer, consulter son solde, recevoir un transfert).
           Le routeur suit aussi tous les sous-domaines de l'application.</p>
         <div class="stapps" id="stApps"></div>
-        <p class="note">💰 <b>CinetPay</b> (paiement des forfaits sur la page d'achat) est <b>toujours autorisé</b> : sans lui, personne ne pourrait acheter de forfait.
+        <p class="note"><b>CinetPay</b> (paiement des forfaits sur la page d'achat) est <b>toujours autorisé</b> : sans lui, personne ne pourrait acheter de forfait.
           Retirer Wave ici bloque l'application Wave sans forfait (le client peut toujours payer par Orange Money, MTN ou Moov via CinetPay).</p>
       </div>
       <div class="card"><h3>＋ Ajouter un site ou une autre application</h3>
         <form id="stForm" class="form">
-          <label>Liste<select id="stKind"><option value="allow">✅ Liste blanche : passe avec ou sans forfait</option><option value="block">⛔ Liste noire : ne passe jamais, même avec un forfait</option></select></label>
+          <label>Liste<select id="stKind"><option value="allow">Liste blanche : passe avec ou sans forfait</option><option value="block">Liste noire : ne passe jamais, même avec un forfait</option></select></label>
           <label>Nom de l'application (facultatif)<input id="stApp" maxlength="30" placeholder="Ex : Djamo, Ma banque… (vide = simple site)"></label>
           <label>Adresse(s)<input id="stHost" required placeholder="Ex : orange.ci   ou plusieurs : mtn.ci, wave.com" autocapitalize="none" spellcheck="false"></label>
           <label>Note (facultatif)<input id="stNote" maxlength="60" placeholder="Ex : paiement, école, site interdit par la direction"></label>
@@ -688,11 +762,11 @@ details.note summary{cursor:pointer;font-weight:650}
           Pour une application, mets toutes ses adresses connues, séparées par des virgules ; tu pourras en ajouter d'autres plus tard sous le même nom.</p>
       </div>
       <div class="grid2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
-        <div class="card"><h3>✅ Liste blanche <span class="muted" id="stAllowN" style="font-weight:600"></span></h3>
+        <div class="card"><h3>Liste blanche <span class="muted" id="stAllowN" style="font-weight:600"></span></h3>
           <p class="note" style="margin-top:0">Ces sites s'ouvrent même <b>sans forfait</b> (avant de se connecter au portail).
             Un site qui charge des images ou des vidéos ailleurs (ex. youtube.com → googlevideo.com) a besoin de ces autres adresses aussi.</p>
           <div class="scroll"><table id="stAllow"></table></div></div>
-        <div class="card"><h3>⛔ Liste noire <span class="muted" id="stBlockN" style="font-weight:600"></span></h3>
+        <div class="card"><h3>Liste noire <span class="muted" id="stBlockN" style="font-weight:600"></span></h3>
           <p class="note" style="margin-top:0">Ces sites ne s'ouvrent <b>jamais</b>, même pour un client qui a un forfait actif ou un appareil autorisé sans code.
             Le routeur bloque leur nom, leurs adresses et leurs connexions sécurisées.</p>
           <div class="scroll"><table id="stBlock"></table></div></div>
@@ -706,7 +780,7 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="card"><h3>Points d'accès et antennes de la zone</h3>
         <form id="eqForm" class="form">
           <label>Nom<input id="eqName" maxlength="40" required placeholder="Ex : AP 2 — Mosquée"></label>
-          <label>Type<select id="eqKind"><option value="ap">📶 Point d'accès</option><option value="antenna">📡 Antenne</option><option value="other">🔌 Autre (switch…)</option></select></label>
+          <label>Type<select id="eqKind"><option value="ap">Point d'accès</option><option value="antenna">Antenne</option><option value="other">Autre (switch…)</option></select></label>
           <label>Modèle<input id="eqModel" maxlength="40" placeholder="Ex : TP-Link TL-WR840N"></label>
           <label>Adresse IP fixe<input id="eqIp" required placeholder="Ex : 10.10.0.11" inputmode="decimal"></label>
           <label>Appareil vu sur le réseau (facultatif)<select id="eqSeen"></select></label>
@@ -715,7 +789,7 @@ details.note summary{cursor:pointer;font-weight:650}
           <div class="formact"><button>Ajouter l'équipement</button></div>
         </form>
         <div class="scroll" style="margin-top:12px"><table id="eqTbl"></table></div>
-        <p class="note">📌 <b>Point d'accès qui ne permet pas de régler son adresse</b> (TP-Link en mode AP…) : branche-le, choisis-le dans
+        <p class="note"><b>Point d'accès qui ne permet pas de régler son adresse</b> (TP-Link en mode AP…) : branche-le, choisis-le dans
           « Appareil vu sur le réseau » (ou saisis son adresse MAC, écrite sous l'appareil) et une adresse de 10.10.0.11 à 10.10.0.49.
           Le routeur principal lui réserve cette adresse ; débranche puis rebranche le point d'accès pour qu'il la prenne. <span id="lsState"></span></p>
         <p class="note">À chaque synchro, le routeur principal vérifie que chaque équipement répond. S'il ne répond plus pendant 4 minutes
@@ -727,10 +801,10 @@ details.note summary{cursor:pointer;font-weight:650}
         <p class="note">Une <b>branche</b> = un port du routeur principal (ou son propre Wi-Fi) et tout ce qui y est branché : un point d'accès, une chaîne de
           points d'accès en série, ou une antenne. Le plafond est partagé équitablement entre les clients de la branche. Vide = pas de plafond
           (le débit total de la zone et le débit de chaque forfait s'appliquent toujours). Le routeur applique les changements à sa prochaine synchro.<br>
-          ⚠️ Des points d'accès TP-Link / Tenda <b>en série sur le même câble</b> partagent le plafond de leur branche : ils ne peuvent pas être limités un par un
+          Des points d'accès TP-Link / Tenda <b>en série sur le même câble</b> partagent le plafond de leur branche : ils ne peuvent pas être limités un par un
           depuis le routeur principal (il ne sait pas par quel point d'accès passe chaque client).</p>
       </div>
-      <div class="card"><details><summary style="cursor:pointer;font-weight:800;color:var(--c1)">📘 Installer un point d'accès TP-Link / Tenda (même nom de Wi-Fi, en série)</summary>
+      <div class="card"><details><summary style="cursor:pointer;font-weight:800;color:var(--c1)">Installer un point d'accès TP-Link / Tenda (même nom de Wi-Fi, en série)</summary>
         <ol class="note" style="padding-left:20px;font-size:14px;line-height:1.7;color:var(--txt)">
           <li><b>Remise à zéro</b> : maintiens le bouton Reset 10 s. Branche un PC ou un téléphone sur le Wi-Fi d'origine de l'appareil et ouvre son interface (indiquée sous l'appareil, souvent 192.168.0.1 ou tplinkwifi.net).</li>
           <li><b>Mode « Point d'accès »</b> (TP-Link : <i>Avancé › Mode de fonctionnement › Point d'accès</i> ; Tenda : <i>Paramètres › Mode de fonctionnement › AP</i>).
@@ -739,7 +813,7 @@ details.note summary{cursor:pointer;font-weight:650}
             masque <code>255.255.252.0</code>, passerelle et DNS <code>10.10.0.1</code>. Ces adresses passent sans code sur le portail.</li>
           <li><b>Serveur DHCP désactivé</b> : c'est le routeur principal qui donne les adresses aux clients et affiche le portail.</li>
           <li><b>Wi-Fi</b> : nom <b>exactement</b> identique à celui du routeur principal (ex. <code>WAVE WIFI</code>, mêmes majuscules et espaces),
-            <b>sans mot de passe</b> (réseau ouvert : c'est le portail qui protège). <b>⚠️ Si l'appareil a du 5 GHz, mets-lui AUSSI le nom WAVE WIFI</b>
+            <b>sans mot de passe</b> (réseau ouvert : c'est le portail qui protège). <b>Si l'appareil a du 5 GHz, mets-lui AUSSI le nom WAVE WIFI</b>
             (ou désactive le 5 GHz) : un réseau qui garde son nom d'usine (ex. « TP-LINK_4110_5G ») est un autre réseau pour les téléphones,
             ils y changent d'adresse et le client doit retaper son code au lieu de passer d'un point d'accès à l'autre sans coupure.</li>
           <li><b>Canaux 2,4 GHz</b> : alterne <b>1, 6, 11</b> d'un point d'accès au voisin (jamais « auto » ni le même canal côte à côte), largeur <b>20 MHz</b>.
@@ -760,7 +834,7 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="pagehead"><h2>Consommation de données</h2>
         <div class="tools">
           <select id="usStep" aria-label="Regroupement"><option value="">Regroupement auto</option><option value="hour">Par heure</option><option value="day">Par jour</option><option value="week">Par semaine</option><option value="month">Par mois</option></select>
-          <select id="usOrder" aria-label="Classement"><option value="desc">⬇ Plus gros consommateurs d'abord</option><option value="asc">⬆ Plus petits consommateurs d'abord</option></select>
+          <select id="usOrder" aria-label="Classement"><option value="desc">Plus gros consommateurs d'abord</option><option value="asc">Plus petits consommateurs d'abord</option></select>
         </div></div>
       <div class="card">
         <div class="seg" id="usPer"></div>
@@ -778,8 +852,8 @@ details.note summary{cursor:pointer;font-weight:650}
     <!-- ===================== PROMOS GRATUITES ===================== -->
     <section class="page" id="p-promos">
       <div class="pagehead"><h2>Promos gratuites</h2></div>
-      <div class="card"><h3>🎁 Promos en cours et passées</h3>
-        <p class="note" style="margin-top:0">Pendant la période choisie, le portail affiche un bouton <b>« 🎁 J'en profite »</b> : le client reçoit un code gratuit
+      <div class="card"><h3>Promos en cours et passées</h3>
+        <p class="note" style="margin-top:0">Pendant la période choisie, le portail affiche un bouton <b>« J'en profite »</b> : le client reçoit un code gratuit
           (une fois par téléphone, ou une fois par jour) et il est connecté tout seul. Une pub « Clients de l'essai gratuit » s'affiche juste avant, s'il y en a une.
           Le bouton disparaît à la fin de la promo ou quand tous les accès sont distribués. Les codes déjà donnés restent valables jusqu'à leur fin.</p>
         <div class="scroll"><table id="prTbl"></table></div></div>
@@ -787,7 +861,7 @@ details.note summary{cursor:pointer;font-weight:650}
         <form id="prForm" class="form">
           <label style="flex-basis:100%">Type de promo<select id="prMode">
             <option value="shared">Code partagé : un code affiché sur le portail, valable pour beaucoup de personnes</option>
-            <option value="perso">Un code par téléphone : bouton « 🎁 J'en profite »</option></select></label>
+            <option value="perso">Un code par téléphone : bouton « J'en profite »</option></select></label>
           <label>Nom affiché aux clients<input id="prTitle" maxlength="40" required placeholder="Ex : Fête de l'indépendance"></label>
           <label class="pr-sh">Personnes connectées en même temps<input id="prUsers" type="number" min="2" max="1000" step="1" value="100"></label>
           <label class="pr-sh">Code (facultatif)<input id="prCode" maxlength="8" placeholder="vide = code créé tout seul" style="text-transform:uppercase"></label>
@@ -864,11 +938,11 @@ details.note summary{cursor:pointer;font-weight:650}
           <iframe id="ptFrame" title="Aperçu du portail" style="width:100%;height:720px;border:1px solid var(--line);border-radius:22px;background:#fff"></iframe>
         </div>
       </div>
-      <div class="card" id="adCard"><h3>📢 Publicités sur le portail</h3>
+      <div class="card" id="adCard"><h3>Publicités sur le portail</h3>
         <p class="note" style="margin-top:0">Vends des espaces aux commerçants du quartier. <b>Bannière</b> : en haut du portail (elles défilent) et sur la page
           « connecté ». <b>Plein écran</b> : avec « Passer » ou fermeture automatique après quelques secondes (au plus une fois toutes les 10 min par téléphone).
           <b>Moment</b> : avant la connexion (portail), après (page « connecté »), ou les deux. <b>Public</b> : une pub « essai gratuit » s'affiche quand le
-          client touche « 🎁 Essai gratuit », puis sur sa page « connecté ». <span id="adMax"></span> Le routeur télécharge le portail mis à jour en quelques secondes.</p>
+          client touche « Essai gratuit », puis sur sa page « connecté ». <span id="adMax"></span> Le routeur télécharge le portail mis à jour en quelques secondes.</p>
         <div class="scroll"><table id="adTbl"></table></div>
         <h4 id="adFormT" style="margin:18px 0 6px">＋ Nouvelle publicité</h4>
         <form id="adForm" class="form">
@@ -913,25 +987,25 @@ details.note summary{cursor:pointer;font-weight:650}
           <label>Id de la discussion<input id="tgChat" inputmode="numeric" placeholder="Rempli par « Détecter mon Id »"></label>
           <div class="formact">
             <button id="tgSave">Enregistrer</button>
-            <button type="button" class="ghost" id="tgDetect">🔎 Détecter mon Id</button>
-            <button type="button" class="ghost" id="testAlert">📨 Envoyer un test</button>
+            <button type="button" class="ghost" id="tgDetect">Détecter mon Id</button>
+            <button type="button" class="ghost" id="testAlert">Envoyer un test</button>
             <button type="button" class="ghost" id="tgRemove">Retirer</button>
             <span id="tgMsg" class="muted"></span>
           </div>
         </form>
       </div>
-      <div class="card"><h3>📊 Rapport du soir</h3>
+      <div class="card"><h3>Rapport du soir</h3>
         <p class="note" style="margin-top:0">Chaque jour, à l'heure choisie, le bilan de cette zone part sur son Telegram : ventes par canal, forfait le plus vendu,
           pic de connectés, codes disponibles, état du routeur et revendeurs à court de solde.</p>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px">
           <label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="repOn"> Envoyer le rapport chaque jour à</label>
           <select id="repHour"></select>
-          <button type="button" class="ghost small" id="repNow">📨 Envoyer maintenant</button>
+          <button type="button" class="ghost small" id="repNow">Envoyer maintenant</button>
           <span id="repMsg" class="muted"></span>
         </div>
         <pre id="repPrev" hidden style="white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px;margin-top:12px;font-family:inherit;font-size:14px"></pre>
       </div>
-      <div class="card"><h3>🧹 Entretien automatique</h3>
+      <div class="card"><h3>Entretien automatique</h3>
         <p class="note" style="margin-top:0">À chaque synchro, le routeur est entretenu tout seul : les codes expirés depuis plus de 24 h en sont retirés
           (ils restent dans l'historique et les statistiques), les paiements en ligne jamais terminés sont clos après 24 h,
           et les réglages des forfaits ne sont réécrits que s'ils ont changé. Rien à faire de ton côté.</p>
@@ -957,10 +1031,10 @@ details.note summary{cursor:pointer;font-weight:650}
             <option value="ether2">Box 4G sur ether2</option><option value="ether3">Box 4G sur ether3</option>
             <option value="ether4">Box 4G sur ether4</option><option value="ether5">Box 4G sur ether5</option></select>
             <span class="muted" style="font-size:12px;font-weight:400">Si Starlink n'a plus internet, la zone passe toute seule sur la 4G (20 à 30 s), puis revient sur Starlink.
-            ⚠️ Le port choisi sort du réseau des clients : n'y branche plus de point d'accès ni le PC.</span></label>
+            Le port choisi sort du réseau des clients : n'y branche plus de point d'accès ni le PC.</span></label>
           <label>Essai gratuit (par téléphone et par jour)<select id="fTrial"><option value="0">Désactivé</option>
             <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select>
-            <span class="muted" style="font-size:12px;font-weight:400">Un bouton « 🎁 Essai gratuit » apparaît sur le portail : le client surfe sans code, une fois par jour, puis doit acheter.</span></label>
+            <span class="muted" style="font-size:12px;font-weight:400">Un bouton « Essai gratuit » apparaît sur le portail : le client surfe sans code, une fois par jour, puis doit acheter.</span></label>
           <label>Débit de l'essai (Mbit/s)<input id="fTrialRate" type="number" min="0.128" max="100" step="0.5" placeholder="Ex : 1"></label>
           <label>Réaction instantanée (veille rapide)<select id="fWatch"><option value="3">Toutes les 3 secondes</option>
             <option value="5">Toutes les 5 secondes (recommandé)</option><option value="10">Toutes les 10 secondes</option>
@@ -978,23 +1052,23 @@ details.note summary{cursor:pointer;font-weight:650}
       <div class="card" id="routerCard"><h3>Le MikroTik de cette zone</h3><div class="info" id="routerInfo"></div>
         <p class="note">Chaque zone a son propre jeton secret : seul le routeur qui a importé le script de CETTE zone peut y envoyer
           ses données. Si un autre MikroTik utilise ce jeton, une alerte est levée.</p></div>
-      <div class="card" id="cmdCard"><h3>🛠️ Commandes à distance</h3>
+      <div class="card" id="cmdCard"><h3>Commandes à distance</h3>
         <div class="info" id="careInfo" style="margin-bottom:10px"></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
-          <button type="button" class="ghost" id="cmdKickAll">⏏ Déconnecter tout le monde</button>
-          <button type="button" class="ghost" id="cmdBackup">💾 Sauvegarder maintenant</button>
-          <button type="button" class="ghost" id="cmdReboot" style="color:var(--bad)">🔄 Redémarrer le routeur</button>
+          <button type="button" class="ghost" id="cmdKickAll">Déconnecter tout le monde</button>
+          <button type="button" class="ghost" id="cmdBackup">Sauvegarder maintenant</button>
+          <button type="button" class="ghost" id="cmdReboot" style="color:var(--bad)">Redémarrer le routeur</button>
         </div>
         <div id="cmdPerm"></div>
         <div class="scroll" style="margin-top:10px"><table id="cmdTbl"></table></div>
         <p class="note">Les commandes passent par la synchro : avec la réaction instantanée, le routeur les exécute en quelques secondes, même derrière Starlink.
-          Pour déconnecter un seul client, utilise le bouton ⏏ de la page « En direct ». Un client déconnecté garde le temps qui lui reste et devra retaper son code.</p>
+          Pour déconnecter un seul client, utilise le bouton de la page « En direct ». Un client déconnecté garde le temps qui lui reste et devra retaper son code.</p>
       </div>
       <div class="card" id="install"><h3>Installer ou réinstaller le routeur</h3>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
-          <button type="button" class="ghost" id="dlSync">⬇ Script de synchro (.rsc)</button>
-          <button type="button" class="ghost" id="dlPortal">⬇ Portail login.html</button>
-          <button type="button" class="ghost" id="newTok">🔄 Nouveau jeton routeur</button>
+          <button type="button" class="ghost" id="dlSync">Script de synchro (.rsc)</button>
+          <button type="button" class="ghost" id="dlPortal">Portail login.html</button>
+          <button type="button" class="ghost" id="newTok">Nouveau jeton routeur</button>
         </div>
         <ol class="note" style="padding-left:18px">
           <li>Routeur neuf : importe <b>01-config-hotspot.rsc</b> (guide §4).</li>
@@ -1018,17 +1092,30 @@ details.note summary{cursor:pointer;font-weight:650}
 </div>
 
 <script>
+// Icônes au trait (24×24, trait 1,8) : remplacent les emojis des boutons et des listes
+const IC_P = {
+  edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+  eject: 'M12 5l7 9H5zM5 18h14', check: 'M5 12l5 5L20 7', ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
+  key: 'M8 15a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM11 11h10M18 11v3M21 11v2', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
+  mobile: 'M7 2h10v20H7zM11 18h2', tablet: 'M5 3h14v18H5zM11 17h2', laptop: 'M4 5h16v11H4zM2 19h20', tv: 'M3 5h18v12H3zM8 21h8',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', ticket: 'M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 7v10',
+};
+// messages enregistrés avec un emoji en tête (anciens messages de code) : affichés sans
+const noEmo = (t) => String(t || '').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
+const IC = (n) => '<svg class="ico i-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="' + IC_P[n] + '"/></svg>';
 const OPS = { OM_CI:'Orange Money', MTN_CI:'MTN MoMo', MOOV_CI:'Moov Money', WAVE_CI:'Wave',
   OM:'Orange Money', MTN:'MTN MoMo', MOOV:'Moov Money', WAVE:'Wave',
   orange_ci:'Orange Money', mtn_ci:'MTN MoMo', moov_ci:'Moov Money', wave_ci:'Wave',
   mtn_bj:'MTN MoMo', moov_bj:'Moov Money', celtiis_bj:'Celtiis', orange_sn:'Orange Money', wave_sn:'Wave',
   freemoney_sn:'Free Money', orange_ml:'Orange Money', moov_ml:'Moov Money', orange_bf:'Orange Money',
   moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé',
-  PAPIER:'🎫 Ticket papier', ESPECES:'💵 Espèces', MOMO_DIRECT:'📲 Mobile Money direct', REVENDEUR:'🤝 Revendeur' };
-const CHANNELS = { en_ligne:'🌐 En ligne (CinetPay)', papier:'🎫 Tickets papier', direct:'📞 Vente directe (appel, WhatsApp)',
-  compte:'👤 Recharges de comptes', revendeur:'🤝 Revendeurs (espace revendeur)' };
+  PAPIER:'Ticket papier', ESPECES:'Espèces', MOMO_DIRECT:'Mobile Money direct', REVENDEUR:'Revendeur' };
+const CHANNELS = { en_ligne:'En ligne (CinetPay)', papier:'Tickets papier', direct:'Vente directe (appel, WhatsApp)',
+  compte:'Recharges de comptes', revendeur:'Revendeurs (espace revendeur)' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
-const CATS = { smartphone:'📱 Smartphone', ordinateur:'💻 Ordinateur', tv:'📺 TV', famille:'👨‍👩‍👧 Famille' };
+const CATS = { smartphone:'Smartphone', ordinateur:'Ordinateur', tv:'TV', famille:'Famille' };
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [
@@ -1146,7 +1233,7 @@ function zoneLabel(z) { return esc(z.name) + (z.locality ? ' — ' + esc(z.local
 async function loadZones() {
   ZONES = await api('/zones');
   const opts = ZONES.map((z) => { const m = ago(z.last_sync_at), on = m !== null && m <= ONLINE_MIN;
-    return `<option value="${esc(z.id)}">${on ? '🟢' : '🔴'} ${zoneLabel(z)}</option>`; }).join('');
+    return `<option value="${esc(z.id)}">${zoneLabel(z)}${on ? '' : ' (routeur hors ligne)'}</option>`; }).join('');
   $('zone').innerHTML = opts; $('zoneM').innerHTML = opts;
   if (!ZONES.some((z) => z.id === ZID)) ZID = ZONES.some((z) => z.id === ls.get('zone')) ? ls.get('zone') : (ZONES[0]?.id || '');
   $('zone').value = ZID; $('zoneM').value = ZID;
@@ -1239,7 +1326,7 @@ async function loadPage(auto) {
       await loadLots(zid);
     }
     $('upd').textContent = 'mis à jour à ' + new Date().toLocaleTimeString('fr-FR');
-  } catch (e) { if (e.message !== '401' && zid === ZID) $('upd').textContent = '⚠️ ' + e.message; }
+  } catch (e) { if (e.message !== '401' && zid === ZID) $('upd').textContent = '' + e.message; }
 }
 
 // ---------------------------------------------------------------- vue d'ensemble
@@ -1254,7 +1341,7 @@ function renderHome() {
   d.issues.forEach((i) => al.push(['bad', `Client payé sans ticket : ${esc(i.phone)} · ${F(i.amount)} · ${esc(i.label)} · ${dt(i.created_at)}
      <button class="small" data-resolve="${esc(i.id)}">Attribuer un ticket</button>`]));
   if (d.stale_pending) al.push(['warn', `${d.stale_pending} paiement(s) en attente depuis plus de 10 min : vérifie-les dans Ventes.`]);
-  $('alerts').innerHTML = al.map(([t, h]) => `<div class="alert ${t}">${t === 'bad' ? '⚠️ ' : ''}${h}</div>`).join('');
+  $('alerts').innerHTML = al.map(([t, h]) => `<div class="alert ${t}">${t === 'bad' ? '' : ''}${h}</div>`).join('');
   const k = d.kpi, st = L?.status, fresh = st && st.age <= (L.offline_min || 10) * 60;
   $('kpis').innerHTML = [
     ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`, 'sales|recent'],
@@ -1276,7 +1363,7 @@ const dayFr = (t) => { const [y, m, j] = String(t).split('-'); return `${j}/${m}
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const usLab = (t, step) => { const [d, h] = String(t || '').split(' '); const [y, m, j] = d.split('-');
   return step === 'hour' ? `${j}/${m} à ${h} h` : step === 'week' ? `semaine du ${j}/${m}` : step === 'month' ? `${MOIS[+m - 1]} ${y}` : `${j}/${m}`; };
-const US_PER = [['today', 'Aujourd\'hui'], ['yday', 'Hier'], ['7', '7 jours'], ['30', '30 jours'], ['month', 'Ce mois'], ['quarter', 'Ce trimestre'], ['90', '3 mois'], ['year', 'Cette année'], ['custom', '📅 Du … au …']];
+const US_PER = [['today', 'Aujourd\'hui'], ['yday', 'Hier'], ['7', '7 jours'], ['30', '30 jours'], ['month', 'Ce mois'], ['quarter', 'Ce trimestre'], ['90', '3 mois'], ['year', 'Cette année'], ['custom', 'Du … au …']];
 const US = { per: 'today', step: '', order: 'desc', login: '' };
 let USD = null;
 function usRange() {
@@ -1320,8 +1407,8 @@ async function loadUsage() {
   const top = Math.max(1, ...d.top.map((c) => c.total));
   $('usTbl').innerHTML = `<tr><th class="n">#</th><th>Client</th><th>Forfait / compte</th><th>Consommation</th><th class="n">↓ Téléchargé</th><th class="n">↑ Envoyé</th><th class="n">Total</th><th class="n">Part</th><th>Appareil</th><th></th></tr>` +
     (d.top.length ? d.top.map((c, i) => `<tr><td class="n">${i + 1}</td>
-      <td>${c.kind === 'essai' ? '🎁 Essai gratuit' : `<span class="code" style="font-size:14px">${esc(c.login)}</span>`} ${c.limit ? `<span class="chip warn" title="↓ ${c.limit.down_k / 1000} · ↑ ${c.limit.up_k / 1000} Mbit/s">bridé</span>` : ''}</td>
-      <td>${c.kind === 'compte' ? '👤 ' + esc(c.label || 'Compte') : c.kind === 'essai' ? '<span class="muted">' + esc(c.mac || '') + '</span>' : esc(c.label || '—')}</td>
+      <td>${c.kind === 'essai' ? 'Essai gratuit' : `<span class="code" style="font-size:14px">${esc(c.login)}</span>`} ${c.limit ? `<span class="chip warn" title="↓ ${c.limit.down_k / 1000} · ↑ ${c.limit.up_k / 1000} Mbit/s">bridé</span>` : ''}</td>
+      <td>${c.kind === 'compte' ? '' + esc(c.label || 'Compte') : c.kind === 'essai' ? '<span class="muted">' + esc(c.mac || '') + '</span>' : esc(c.label || '—')}</td>
       <td style="min-width:120px"><div class="bar" style="margin:0"><div class="trk" style="height:12px"><div class="fill" style="width:${Math.max(2, c.total / top * 100)}%"></div></div></div></td>
       <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n"><b>${bytes(c.total)}</b></td>
       <td class="n">${tot ? (c.total / tot * 100).toFixed(1).replace('.', ',') : 0} %</td><td class="muted" style="font-size:12px">${esc(c.mac || '')}</td>
@@ -1371,8 +1458,8 @@ async function loadPromos() {
       <td class="muted" style="font-size:12px">${o.starts_at ? 'du ' + dt(o.starts_at) : 'dès maintenant'}<br>${o.ends_at ? 'au ' + dt(o.ends_at) : 'sans fin'}</td>
       <td class="n">${o.shared ? '—' : o.claims + (o.max_claims ? ' / ' + o.max_claims : '')}</td><td class="n">${o.shared ? '—' : o.claims_today}</td><td class="n">${o.shared ? (o.used ? 'oui' : 'pas encore') : o.used}</td>
       <td>${o.full ? '<span class="chip grey">tout distribué</span>' : o.live ? '<span class="chip ok">● en cours</span>' : o.active ? '<span class="chip grey">programmée / terminée</span>' : '<span class="chip grey">arrêtée</span>'}</td>
-      <td style="white-space:nowrap"><button class="small ghost" type="button" data-prtog="${o.id}">${o.active ? '⏸ Arrêter' : '▶ Relancer'}</button>
-        <button class="small ghost" type="button" data-predit="${o.id}">✏️</button><button class="small ghost" type="button" data-prdel="${o.id}" style="color:var(--bad)">🗑</button></td></tr>`).join('')
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-prtog="${o.id}">${o.active ? 'Arrêter' : 'Relancer'}</button>
+        <button class="small ghost" type="button" data-predit="${o.id}">${IC('edit')}</button><button class="small ghost" type="button" data-prdel="${o.id}" style="color:var(--bad)">${IC('trash')}</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucune promo pour l\'instant.</td></tr>';
 }
 function prMode() {
@@ -1415,7 +1502,7 @@ $('prTbl').addEventListener('click', async (e) => {
       $('prVal').value = o.validity_s / 3600; $('prRate').value = o.rate_down_k / 1000; $('prData').value = o.data_mb || '';
       // code partagé : tout reste modifiable ; code par téléphone : les codes déjà donnés portent durée, délai, débit et volume
       if (!o.shared) ['prDur', 'prUnit', 'prVal', 'prRate', 'prData'].forEach((x) => { $(x).disabled = true; });
-      $('prFixed').hidden = !!o.shared; $('prFormT').textContent = '✏️ Modifier « ' + o.title + ' »'; $('prSave').textContent = 'Enregistrer'; $('prCancel').hidden = false;
+      $('prFixed').hidden = !!o.shared; $('prFormT').textContent = 'Modifier « ' + o.title + ' »'; $('prSave').textContent = 'Enregistrer'; $('prCancel').hidden = false;
       $('prForm').scrollIntoView({ behavior: 'smooth' }); return;
     }
     await loadPromos();
@@ -1505,7 +1592,7 @@ function renderLive() {
     ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
     ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
     ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
-    ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? '⚠️ très chargé' : 'charge actuelle'],
+    ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? 'très chargé' : 'charge actuelle'],
     ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
   ].map(([t, v, x, g]) => `<div class="mini"${g ? ` data-go="${g}" tabindex="0" title="Voir le détail"` : ''}><div class="s">${t}${g ? ' ›' : ''}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
   $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
@@ -1514,11 +1601,11 @@ function renderLive() {
   renderSessions();
 }
 // Appareil : type + marque d'après le nom qu'il donne au réseau (« Galaxy-A14 », « DESKTOP-… »)
-const DEV_ICO = { phone: '📱', tablet: '📟', pc: '💻', tv: '📺' };
+const DEV_ICO = { phone: IC('mobile'), tablet: IC('tablet'), pc: IC('laptop'), tv: IC('tv') };
 function devCell(c) {
   const priv = c.priv ?? /^.[26AE]/i.test(c.mac || '');   // adresse MAC aléatoire = téléphone récent
   const name = [c.db, c.host].filter(Boolean).join(' · ') || (priv ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
-  return `<span style="font-size:18px;vertical-align:middle">${DEV_ICO[c.dt || (priv ? 'phone' : '')] || '❔'}</span> <b>${esc(name)}</b><div class="muted" style="font-size:12px">${esc(c.mac)}</div>`;
+  return `<span style="font-size:18px;vertical-align:middle">${DEV_ICO[c.dt || (priv ? 'phone' : '')] || IC('help')}</span> <b>${esc(name)}</b><div class="muted" style="font-size:12px">${esc(c.mac)}</div>`;
 }
 let LIVE_ROWS = [], LIVE_FRESH = false;
 // Recherche : tous les mots doivent se retrouver (code, forfait, marque, nom, MAC avec ou sans « : », IP)
@@ -1529,12 +1616,12 @@ function renderSessions() {
   $('lqn').textContent = LIVE_ROWS.length ? (q.length ? `· ${list.length} sur ${LIVE_ROWS.length}` : `· ${LIVE_ROWS.length}`) : '';
   const fresh = LIVE_FRESH;
   $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
-    list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">🎁 Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}</td>
+    list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}</td>
       <td>${devCell(c)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
       <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left ? dhm(c.left) : '—'}</td>
-      <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client">⏏</button>
-        <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil">✅</button>
-        <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil">⛔</button></td></tr>`).join('')
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client" aria-label="Déconnecter ce client">${IC('eject')}</button>
+        <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil" aria-label="Internet sans code pour cet appareil">${IC('check')}</button>
+        <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil" aria-label="Bloquer cet appareil">${IC('ban')}</button></td></tr>`).join('')
     : `<tr><td class="empty">${LIVE_ROWS.length ? 'Aucun client ne correspond à la recherche.' : fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
 }
 $('lq').addEventListener('input', renderSessions);
@@ -1564,11 +1651,11 @@ async function loadCodes(more) {
   $('cTabs').innerHTML = CF.map(([k, l]) => `<button type="button" class="${k === cFilter ? 'on' : ''}" data-cf="${k}" style="--k:${KC[k]}" aria-pressed="${k === cFilter}">
     <b>${(k === 'all' ? c.total : c[k]) || 0}</b><span>${k === 'all' ? 'Tous les codes' : l}</span></button>`).join('');
   $('cvN1').textContent = '· ' + (c.total || 0);
-  const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? '⏳ suspension en cours' : 'Suspendu'}</span>`
-    : r.flag_pending ? '<span class="chip pending">⏳ réactivation en cours</span>'
+  const state = (r) => r.disabled ? `<span class="chip bad">${r.flag_pending ? 'suspension en cours' : 'Suspendu'}</span>`
+    : r.flag_pending ? '<span class="chip pending">réactivation en cours</span>'
     : r.removed_at ? `<span class="chip grey" title="Retiré du routeur le ${dt(r.removed_at)} (gardé dans l'historique)">Expiré · retiré du routeur</span>`
-    : r.expired ? `<span class="chip bad">${r.flag_pending ? '⏳ expiration en cours' : 'Expiré'}</span>`
-    : r.online ? '<span class="chip ok">🟢 Connecté</span>'
+    : r.expired ? `<span class="chip bad">${r.flag_pending ? 'expiration en cours' : 'Expiré'}</span>`
+    : r.online ? '<span class="chip ok">Connecté</span>'
     : r.first_used_at ? '<span class="chip grey">Utilisé</span>'
     : r.status === 'sold' ? '<span class="chip success">Vendu</span>'
     : r.status === 'free' ? `<span class="chip ok">${r.channel === 'paper' ? 'Prêt (papier)' : 'Disponible'}</span>`
@@ -1576,9 +1663,9 @@ async function loadCodes(more) {
   const keep = new Set(checked());
   $('codes').innerHTML = cRows.length ? `<tr><th><input type="checkbox" id="cAll" aria-label="Tout sélectionner"></th><th>Code · forfait</th><th>État · délai</th><th>Origine · client</th><th>Dates</th><th></th></tr>` +
     cRows.map((r) => `<tr class="${keep.has(+r.id) ? 'sel' : ''}"><td><input type="checkbox" data-cid="${r.id}" ${keep.has(+r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.code)}"></td>
-      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}${r.edit_pending ? ' · <span title="Modification envoyée au routeur">⏳ modif. en cours</span>' : ''}</div>${r.note ? `<div class="cnote">📝 ${esc(r.note)}</div>` : ''}</td>
-      <td>${state(r)}<div class="sub" title="Compté à partir de la 1re connexion">⏱ ${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''} · ${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1ʳᵉ connexion'}</div></td>
-      <td>${r.channel === 'paper' ? '🎫 Papier' : r.promo_id ? '🎁 Promo' : '🛒 Vente en ligne'}<div class="sub">${r.channel === 'paper' ? 'lot ' + esc(r.lot || '—') : r.phone ? '📞 ' + esc(r.phone) : '—'}</div></td>
+      <td><span class="code">${esc(r.code)}</span><div class="sub">${esc(r.label)} · ${F(r.price)}${r.edit_pending ? ' · <span title="Modification envoyée au routeur">modif. en cours</span>' : ''}</div>${r.note ? `<div class="cnote">${esc(r.note)}</div>` : ''}</td>
+      <td>${state(r)}<div class="sub" title="Compté à partir de la 1re connexion">${delai(r.validity_s)}${r.own_validity_s ? ' ✎' : ''} · ${r.expires_at ? (r.expired ? 'a expiré ' : 'expire ') + dt(r.expires_at) : 'démarre à la 1ʳᵉ connexion'}</div></td>
+      <td>${r.channel === 'paper' ? 'Papier' : r.promo_id ? 'Promo' : 'Vente en ligne'}<div class="sub">${r.channel === 'paper' ? 'lot ' + esc(r.lot || '—') : r.phone ? '' + esc(r.phone) : '—'}</div></td>
       <td><span class="muted" style="font-size:13px">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</span>
         <div class="sub">${r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté'}</div></td>
       <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-cedit="${r.id}" title="Modifier ce code">✎ Modifier</button> <button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button></td></tr>`).join('')
@@ -1627,8 +1714,8 @@ $('cDel').onclick = async () => {
   const ids = checked(); if (!ids.length) return alert('Coche d\'abord un ou plusieurs codes.');
   const rows = ids.map((id) => cRows.find((x) => String(x.id) === String(id)) || {});
   const live = rows.filter((r) => r.online).length, sold = rows.filter((r) => r.status === 'sold' && !r.expired).length;
-  if (!confirm(`Supprimer ${ids.length} code(s) ?` + (sold ? `\n⚠️ ${sold} code(s) vendu(s) encore valable(s) : le client perd son accès.` : '') +
-    (live ? `\n⚠️ ${live} client(s) connecté(s) seront coupés.` : '') + '\nLes ventes restent dans l\'historique. Cette suppression est définitive.')) return;
+  if (!confirm(`Supprimer ${ids.length} code(s) ?` + (sold ? `\n${sold} code(s) vendu(s) encore valable(s) : le client perd son accès.` : '') +
+    (live ? `\n${live} client(s) connecté(s) seront coupés.` : '') + '\nLes ventes restent dans l\'historique. Cette suppression est définitive.')) return;
   try { const r = await api('/tickets/delete', { method:'POST', body: JSON.stringify({ zone: ZID, ids }) });
     await loadCodes(); $('cInfo').textContent = `${r.deleted} code(s) supprimé(s) — effacés du routeur en quelques secondes.`; }
   catch (err) { oops(err); }
@@ -1650,8 +1737,8 @@ function codeEdit(id) {
   const r = cRows.find((x) => String(x.id) === String(id)); if (!r) return;
   CE = r;
   $('ceT').textContent = '✎ Modifier le code ' + r.code;
-  $('ceSub').textContent = (r.channel === 'paper' ? '🎫 Ticket papier' + (r.lot ? ' · lot ' + r.lot : '') : r.promo_id ? '🎁 Promo' : '🛒 Vente en ligne') +
-    (r.phone ? ' · 📞 ' + r.phone : '') + ' · ' + (r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté');
+  $('ceSub').textContent = (r.channel === 'paper' ? 'Ticket papier' + (r.lot ? ' · lot ' + r.lot : '') : r.promo_id ? 'Promo' : 'Vente en ligne') +
+    (r.phone ? ' · ' + r.phone : '') + ' · ' + (r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté');
   $('ceCode').value = r.code; $('ceCode').disabled = $('ceGen').disabled = !!r.promo_id;
   $('ceCodeHint').textContent = r.promo_id ? 'Code d\'une promo : il se change dans « Promos gratuites ».'
     : '8 à 12 lettres ou chiffres. ' + (r.first_used_at ? 'Le client connecté avec l\'ancien code est coupé et doit taper le nouveau.' : 'L\'ancien code ne marchera plus.');
@@ -1701,7 +1788,7 @@ $('ceForm').onsubmit = async (e) => {
     if (stateChange) { await api('/tickets/disable', { method: 'POST', body: JSON.stringify({ zone: ZID, ids: [r.id], disabled: !wantOn }) }); msg.push(wantOn ? 'réactivé' : 'suspendu'); }
     $('ceDlg').close();
     await loadCodes();
-    $('cInfo').textContent = '✅ Enregistré : ' + msg.join(', ') + ((body.code || body.pricing_id || stateChange) ? ' — appliqué par le routeur en quelques secondes.' : '.');
+    $('cInfo').textContent = 'Enregistré : ' + msg.join(', ') + ((body.code || body.pricing_id || stateChange) ? ' — appliqué par le routeur en quelques secondes.' : '.');
   } catch (err) { $('ceErr').textContent = err.message || 'Enregistrement impossible'; $('ceErr').hidden = false; $('ceSave').disabled = false; }
 };
 $('cPrint').onclick = () => {
@@ -1725,7 +1812,7 @@ async function loadLots(zid) {
     lots.map((l) => `<tr><td>${dt(l.created_at)}</td><td class="muted">${esc(l.lot)}</td><td>${esc(l.label)}</td>
       <td class="n">${l.qty}</td><td class="n">${F(l.qty * l.price)}</td>
       <td>${l.on_router === l.qty ? '<span class="chip success">prêt</span>' : `<span class="chip pending">${l.on_router}/${l.qty}</span>`}</td>
-      <td><a href="tickets-papier.html?lot=${encodeURIComponent(l.lot)}" target="_blank"><button class="small" type="button">🖨 Imprimer</button></a>
+      <td><a href="tickets-papier.html?lot=${encodeURIComponent(l.lot)}" target="_blank"><button class="small" type="button">Imprimer</button></a>
         <button class="small ghost" type="button" data-lot="${esc(l.lot)}">Voir les codes</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun lot papier pour cette zone.</td></tr>';
 }
@@ -1774,19 +1861,19 @@ async function loadAccounts() {
       <td style="min-width:120px"><b>${a.expired ? '0 min' : dhm(a.remaining_s)}</b> <span class="sub">restant</span>
         <div class="kbar"><div style="width:${pct}%"></div></div><div class="sub">${dhm(a.used_s)} utilisé · ${F(a.spent)} payé</div></td>
       <td style="min-width:110px"><b>${a.started_at ? bytes(a.data_b) : '—'}</b>${a.ext_min_mb ? `<div class="kbar"><div style="width:${dataPct}%;background:#8E5BD0"></div></div>
-        <div class="sub" title="Prolongation de ${a.ext_h} h si moins de ${a.ext_min_mb} Mo utilisés à la fin du délai">seuil ⏩ ${a.ext_min_mb >= 1024 ? +(a.ext_min_mb / 1024).toFixed(1) + ' Go' : a.ext_min_mb + ' Mo'}</div>` : '<div class="sub">depuis le début du délai</div>'}</td>
+        <div class="sub" title="Prolongation de ${a.ext_h} h si moins de ${a.ext_min_mb} Mo utilisés à la fin du délai">seuil ${a.ext_min_mb >= 1024 ? +(a.ext_min_mb / 1024).toFixed(1) + ' Go' : a.ext_min_mb + ' Mo'}</div>` : '<div class="sub">depuis le début du délai</div>'}</td>
       <td>${a.validity_s ? delai(a.validity_s) : '—'}${a.validity_override_s ? ' ✎' : ''}
         <div class="sub">${a.expires_at ? (a.expired ? 'a expiré ' : 'expire ') + dt(a.expires_at) : a.validity_s ? 'démarre à la connexion' : ''}</div>
-        ${a.ext_s > 0 ? `<span class="chip" style="background:#F1E9FB;color:#6B3FA8" title="${a.ext_at ? `Automatique le ${dt(a.ext_at)} : ${a.ext_mb ?? 0} Mo utilisés` : 'Ajouté par toi'}">⏩ +${dhm(a.ext_s)}</span>` : ''}</td>
-      <td>${kState(a)}${a.sync_pending ? ' <span class="chip pending" title="Pas encore appliqué par le routeur">⏳</span>' : ''}<div class="sub">${a.last_seen_at ? 'vu ' + dt(a.last_seen_at) : 'jamais connecté'}</div></td>
-      <td class="n"><button class="small" type="button" data-kopen="${a.id}">⚙ Gérer</button></td></tr>`;
+        ${a.ext_s > 0 ? `<span class="chip" style="background:#F1E9FB;color:#6B3FA8" title="${a.ext_at ? `Automatique le ${dt(a.ext_at)} : ${a.ext_mb ?? 0} Mo utilisés` : 'Ajouté par toi'}">+${dhm(a.ext_s)}</span>` : ''}</td>
+      <td>${kState(a)}${a.sync_pending ? ' <span class="chip pending" title="Pas encore appliqué par le routeur">' + IC('clock') + '</span>' : ''}<div class="sub">${a.last_seen_at ? 'vu ' + dt(a.last_seen_at) : 'jamais connecté'}</div></td>
+      <td class="n"><button class="small" type="button" data-kopen="${a.id}">Gérer</button></td></tr>`;
     }).join('')
     : '<tr><td class="empty">Aucun compte client dans cette zone.</td></tr>';
   if (KD && $('kDlg').open) { const a = ACC.find((x) => String(x.id) === String(KD.id)); if (a) kFill(a, true); }
 }
 const kState = (a) => a.disabled ? '<span class="chip bad">Suspendu</span>'
   : a.expired ? '<span class="chip bad">Délai dépassé</span>'
-  : a.online ? '<span class="chip ok">🟢 Connecté</span>'
+  : a.online ? '<span class="chip ok">Connecté</span>'
   : a.remaining_s <= 0 ? '<span class="chip warn">Sans crédit</span>' : '<span class="chip grey">Actif</span>';
 $('kq').oninput = () => { clearTimeout(kTimer); kTimer = setTimeout(() => loadAccounts().catch(() => {}), 350); };
 $('accForm').onsubmit = async (e) => {
@@ -1799,11 +1886,11 @@ $('accForm').onsubmit = async (e) => {
     const msg = kMsgText(z, r.login, r.password);
     const intl = kIntl(z, $('kPhone').value);
     $('accRes').hidden = false;
-    $('accRes').innerHTML = `<div class="muted" style="font-size:13px">Compte créé${r.plan ? ' et rechargé : ' + esc(r.plan) : ' (sans crédit : recharge-le avec ⚙ Gérer)'}</div>
+    $('accRes').innerHTML = `<div class="muted" style="font-size:13px">Compte créé${r.plan ? ' et rechargé : ' + esc(r.plan) : ' (sans crédit : recharge-le avec Gérer)'}</div>
       <div style="margin:8px 0;font-size:18px">Identifiant <span class="code">${esc(r.login)}</span> · Mot de passe <span class="code">${esc(r.password)}</span></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="kCopy">📋 Copier le message</button>
-      ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>` : ''}</div>`;
-    $('kCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('kCopy').textContent = '✅ Copié'; });
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="kCopy">Copier le message</button>
+      ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">Envoyer par WhatsApp</button></a>` : ''}</div>`;
+    $('kCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('kCopy').textContent = 'Copié'; });
     ['kName','kPhone','kLogin','kPass'].forEach((x) => { $(x).value = ''; });
     loadAccounts();
   } catch (err) { oops(err); }
@@ -1818,7 +1905,7 @@ let KD = null;
 function kFill(a, keepInputs) {
   KD = a;
   $('kT').textContent = (a.name || a.login);
-  $('kSub').innerHTML = `${esc(a.login)} · mdp <span class="code" style="font-size:12px">${esc(a.password)}</span>${a.phone ? ' · 📞 ' + esc(a.phone) : ''} · ${kState(a)}`;
+  $('kSub').innerHTML = `${esc(a.login)} · mdp <span class="code" style="font-size:12px">${esc(a.password)}</span>${a.phone ? ' · ' + esc(a.phone) : ''} · ${kState(a)}`;
   const box = (l, v, s) => `<div><span>${l}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`;
   $('kInfoGrid').innerHTML = box('Crédit restant', a.expired ? '0 min' : dhm(a.remaining_s), dhm(a.used_s) + ' utilisé') +
     box('Données', a.started_at ? bytes(a.data_b) : '—', a.ext_min_mb ? `seuil ${a.ext_min_mb} Mo → +${a.ext_h} h` : 'depuis le début du délai') +
@@ -1826,7 +1913,7 @@ function kFill(a, keepInputs) {
     box('Forfait', esc(a.plan || '—'), F(a.spent) + ' payé au total');
   $('kdExtHint').textContent = a.ext_s > 0 ? `Déjà prolongé de ${dhm(a.ext_s)}${a.ext_at ? ` (automatique le ${dt(a.ext_at)} : ${a.ext_mb ?? 0} Mo utilisés)` : ''}.`
     : a.ext_min_mb ? `Automatique : +${a.ext_h} h si moins de ${a.ext_min_mb} Mo utilisés à la fin du délai (une fois par recharge).` : 'Pas de prolongation automatique sur ce forfait (Forfaits → ✎ Modifier).';
-  $('kdDis').textContent = a.disabled ? '▶ Réactiver le compte' : '⏸ Suspendre le compte';
+  $('kdDis').textContent = a.disabled ? 'Réactiver le compte' : 'Suspendre le compte';
   if (!keepInputs) {
     $('kdPlan').innerHTML = planOpts(false); $('kdExtH').value = ''; $('kdPass').value = '';
     $('kdVal').value = a.validity_override_s ? +(a.validity_override_s / 3600).toFixed(2) : '';
@@ -1849,7 +1936,7 @@ $('kDlg').addEventListener('close', () => { KD = null; });
 async function kDo(btn, fn, done) {
   const a = KD; if (!a) return;
   btn.disabled = true; $('kdErr').hidden = true;
-  try { const r = await fn(a); await loadAccounts(); $('kMsg').textContent = '✅ ' + done(a, r); kFill(ACC.find((x) => String(x.id) === String(a.id)) || a); }
+  try { const r = await fn(a); await loadAccounts(); $('kMsg').textContent = '' + done(a, r); kFill(ACC.find((x) => String(x.id) === String(a.id)) || a); }
   catch (err) { $('kdErr').textContent = err.message || 'Action impossible'; $('kdErr').hidden = false; }
   btn.disabled = false;
 }
@@ -1878,7 +1965,7 @@ $('kdDis').onclick = (e) => {
 $('kdSend').onclick = () => {
   const z = ZONES.find((x) => x.id === ZID), a = KD, msg = kMsgText(z, a.login, a.password), intl = kIntl(z, a.phone);
   if (intl) window.open(`https://wa.me/${intl}?text=${encodeURIComponent(msg)}`, '_blank');
-  else navigator.clipboard?.writeText(msg).then(() => { $('kMsg').textContent = '📋 Message copié (pas de numéro pour WhatsApp).'; });
+  else navigator.clipboard?.writeText(msg).then(() => { $('kMsg').textContent = 'Message copié (pas de numéro pour WhatsApp).'; });
 };
 
 // ---------------------------------------------------------------- accès libres / appareils bloqués
@@ -1899,17 +1986,17 @@ async function loadDevices() {
   if (zid !== ZID) return;
   DV = d;
   $('dvState').className = 'chip ' + (d.applied ? 'ok' : 'pending');
-  $('dvState').textContent = d.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
+  $('dvState').textContent = d.applied ? 'appliqué sur le routeur' : 'en attente de la synchro';
   $('dvWait').innerHTML = d.waiting.length ? `<tr><th>Appareil</th><th>Adresse MAC</th><th>Adresse IP</th><th></th></tr>` +
     d.waiting.map((h, i) => `<tr><td><b>${esc(h.name || 'Appareil sans nom')}</b></td><td><span class="code" style="font-size:13px">${esc(h.mac)}</span></td>
-      <td class="muted">${esc(h.ip)}</td><td style="white-space:nowrap"><button class="small" type="button" data-dvadd="${i}" data-k="bypass">✅ Autoriser sans code</button>
-      <button class="small ghost" type="button" data-dvadd="${i}" data-k="block">⛔ Bloquer</button></td></tr>`).join('')
+      <td class="muted">${esc(h.ip)}</td><td style="white-space:nowrap"><button class="small" type="button" data-dvadd="${i}" data-k="bypass">Autoriser sans code</button>
+      <button class="small ghost" type="button" data-dvadd="${i}" data-k="block">Bloquer</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun appareil en attente du portail en ce moment (ou routeur hors ligne).</td></tr>';
   $('dvTbl').innerHTML = d.list.length ? `<tr><th>Nom</th><th>Adresse MAC</th><th>Action</th><th>Jusqu'au</th><th></th></tr>` +
     d.list.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td><span class="code" style="font-size:13px">${esc(x.mac)}</span></td>
-      <td>${x.kind === 'block' ? '<span class="chip bad">⛔ Bloqué</span>' : '<span class="chip ok">✅ Internet sans code</span>'}</td>
+      <td>${x.kind === 'block' ? '<span class="chip bad">Bloqué</span>' : '<span class="chip ok">Internet sans code</span>'}</td>
       <td>${x.expires_at ? `${dt(x.expires_at)}<div class="muted" style="font-size:12px">${x.expired ? 'accès terminé' : leftTxt(x.expires_at)}</div>` : '<span class="muted">toujours</span>'}</td>
-      <td style="white-space:nowrap"><button class="small ghost" type="button" data-dvdur="${x.id}" title="Changer la durée">⏱ Durée</button>
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-dvdur="${x.id}" title="Changer la durée">Durée</button>
         <button class="small ghost" type="button" data-dvdel="${x.id}">Retirer</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun appareil autorisé ou bloqué dans cette zone.</td></tr>';
 }
@@ -1922,7 +2009,7 @@ $('sessions').addEventListener('click', async (e) => {
   if (k) {
     if (!confirm(`Déconnecter ${k.dataset.n} (${k.dataset.kick}) ?\nIl garde son temps restant et devra retaper son code. Effet à la prochaine synchro.`)) return;
     try { await api('/commands', { method:'POST', body: JSON.stringify({ zoneId: ZID, kind: 'kick', mac: k.dataset.kick, label: k.dataset.n }) });
-      k.disabled = true; k.textContent = '⏳'; } catch (err) { oops(err); }
+      k.disabled = true; k.textContent = '…'; } catch (err) { oops(err); }
     return;
   }
   const b = e.target.closest('[data-livedev]'); if (!b) return;
@@ -1978,14 +2065,14 @@ async function loadSupWho() {
   const me = z.support_admin !== false;
   const kind = (r) => r.parent_id ? 'Détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? 'Grossiste' : 'Revendeur';
   const on = rows.filter((r) => r.perms?.messages && r.active);
-  $('supWho').innerHTML = `<h3 style="margin:0 0 6px">👥 Qui reçoit les messages des clients</h3>
+  $('supWho').innerHTML = `<h3 style="margin:0 0 6px">Qui reçoit les messages des clients</h3>
     <p class="note" style="margin:0 0 10px">Coche les personnes qui voient les messages et peuvent répondre. Les revendeurs cochés les retrouvent dans l'application <b>WiFi Pro</b>, onglet <b>Messages</b>. Le premier qui répond s'en occupe ; les autres voient sa réponse.</p>
     <div style="display:flex;flex-direction:column;gap:6px">
-      <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-supwho="admin" ${me ? 'checked' : ''} style="width:auto"> 👑 Moi, le gérant <span class="muted" style="font-weight:500">· alerte Telegram à chaque nouveau message (tu gardes toujours l'accès ici)</span></label>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-supwho="admin" ${me ? 'checked' : ''} style="width:auto"> Moi, le gérant <span class="muted" style="font-weight:500">· alerte Telegram à chaque nouveau message (tu gardes toujours l'accès ici)</span></label>
       ${rows.map((r) => `<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-supwho="${r.id}" ${r.perms?.messages ? 'checked' : ''} style="width:auto"> ${esc(r.name)} <span class="muted" style="font-weight:500">· ${kind(r)}${r.active ? '' : ' · suspendu'}</span></label>`).join('')
         || '<p class="muted" style="margin:4px 0">Aucun revendeur dans cette zone : crée-les dans « Revendeurs » pour leur confier les messages.</p>'}
     </div>
-    ${!me && !on.length ? '<p class="note" style="color:var(--bad);margin:10px 0 0">⚠️ Personne n\'est prévenu des nouveaux messages : coche au moins une personne.</p>' : ''}`;
+    ${!me && !on.length ? '<p class="note" style="color:var(--bad);margin:10px 0 0">Personne n\'est prévenu des nouveaux messages : coche au moins une personne.</p>' : ''}`;
   SUP.whoZ = zid;
 }
 document.getElementById('supWho').addEventListener('change', async (e) => {
@@ -2008,7 +2095,7 @@ async function loadSupport(pre) {
   const l = d.list.filter((t) => SUP.f === 'closed' ? t.closed : !t.closed);
   $('supList').innerHTML = l.length ? l.map((t) => `<button type="button" class="supi ${String(t.id) === String(SUP.cur) ? 'on' : ''}" data-supo="${t.id}">
       <span class="supn"><b>${esc(t.name)}</b>${t.unread ? `<span class="badge">${t.unread}</span>` : ''}<small>${esc(dt(t.last_at))}</small></span>
-      <span class="supl">${t.last_admin ? '↩ ' + (t.last_author && t.last_author !== 'Gérant' ? esc(t.last_author) + ' : ' : '') : ''}${esc(String(t.last_body || '').slice(0, 80))}</span></button>`).join('')
+      <span class="supl">${t.last_admin ? (t.last_author && t.last_author !== 'Gérant' ? esc(t.last_author) + ' : ' : '') : ''}${esc(noEmo(t.last_body).slice(0, 80))}</span></button>`).join('')
     : `<p class="empty">${SUP.f === 'closed' ? 'Aucune conversation terminée.' : 'Aucun message pour le moment.'}</p>`;
   if (!pre && SUP.cur) await openSupport(SUP.cur, true);
   if (!pre) supWatch();
@@ -2046,19 +2133,19 @@ SUP.sel = { pid: null, method: 'ESPECES' };
 let SUP_PLANS = { zone: null, list: [] };
 function supPlusHtml() {
   if (SUP.plus === 'menu') return `<div class="supmenu">
-      <button type="button" class="ghost" data-supgo="sell"><span>🎟️</span>Vendre un forfait</button>
-      <button type="button" class="ghost" data-supgo="code"><span>🔑</span>Envoyer un code déjà vendu</button>
+      <button type="button" class="ghost" data-supgo="sell">${IC('ticket')}Vendre un forfait</button>
+      <button type="button" class="ghost" data-supgo="code">${IC('key')}Envoyer un code déjà vendu</button>
       <button type="button" class="ghost" data-supgo=""><span>✕</span>Fermer</button></div>`;
   if (SUP.plus === 'sell') {
     const plans = SUP_PLANS.list.filter((p) => p.active);
-    return `<div class="supsell"><b>🎟️ Vendre un forfait à ce client</b>
+    return `<div class="supsell"><b>Vendre un forfait à ce client</b>
       <p class="muted" style="margin:4px 0 0;font-size:13px">La vente est enregistrée et le code arrive dans sa conversation Mon Wi-Fi (il s'enregistre tout seul dans son application).</p>
       <div class="plans">${plans.map((p) => `<button type="button" class="ghost ${String(SUP.sel.pid) === String(p.id) ? 'on' : ''}" data-suppl="${p.id}"><b>${esc(p.label)}</b><br><span class="muted">${F(p.price)}</span></button>`).join('') || '<p class="empty">Aucun forfait en vente.</p>'}</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label style="margin:0">Payé en</label>
         <select id="supMeth" style="width:auto"><option value="ESPECES" ${SUP.sel.method === 'ESPECES' ? 'selected' : ''}>Espèces</option><option value="MOMO_DIRECT" ${SUP.sel.method === 'MOMO_DIRECT' ? 'selected' : ''}>Mobile Money reçu</option></select>
         <span style="flex:1"></span><button type="button" class="ghost small" data-supgo="menu">Retour</button><button type="button" data-supsell ${SUP.sel.pid ? '' : 'disabled'}>Vendre et envoyer le code</button></div></div>`;
   }
-  if (SUP.plus === 'code') return `<div class="supsell"><b>🔑 Envoyer un code déjà vendu</b>
+  if (SUP.plus === 'code') return `<div class="supsell"><b>Envoyer un code déjà vendu</b>
       <div style="display:flex;gap:8px;margin-top:8px"><input id="supCode" placeholder="Code du ticket" autocomplete="off" spellcheck="false" style="text-transform:uppercase;flex:1">
       <button type="button" class="ghost small" data-supgo="menu">Retour</button><button type="button" data-supcode>Envoyer</button></div></div>`;
   return '';
@@ -2080,9 +2167,9 @@ async function openSupport(id, auto, pre) {
   SUP.cur = id; SUP.sig = sig;
   const t = d.thread, wa = t.phone ? `https://wa.me/${t.phone}` : '';
   $('supConv').innerHTML = `<div class="suph"><div><b>${esc(t.name)}</b><small>${t.phone ? esc(supTel(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''}${t.mac ? ' · ' + esc(t.mac) : ''}</small></div>
-      <div class="supact">${t.phone ? `<a class="small ghost btnlike" href="tel:${esc(supTel(t.phone))}">📞</a><a class="small ghost btnlike" href="${esc(wa)}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
-      <button type="button" class="small ghost" data-supclose="${t.closed ? 0 : 1}">${t.closed ? '↺ Rouvrir' : '✓ Terminer'}</button><button type="button" class="small ghost" data-supdel title="Supprimer">🗑</button></div></div>
-    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${esc(m.body)}<time>${esc(dt(m.created_at))}${m.from_admin ? (d.thread.seen ? ' <span title="Lu par le client" style="color:#9EE7FF">✓✓</span>' : ' <span title="Envoyé">✓✓</span>') : ''}</time></div>`).join('')}${d.typing ? '<div class="supm c" style="font-style:italic;opacity:.75">✍️ le client écrit…</div>' : ''}</div>
+      <div class="supact">${t.phone ? `<a class="small ghost btnlike" href="tel:${esc(supTel(t.phone))}" aria-label="Appeler">${IC('phone')}</a><a class="small ghost btnlike" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+      <button type="button" class="small ghost" data-supclose="${t.closed ? 0 : 1}">${t.closed ? '↺ Rouvrir' : '✓ Terminer'}</button><button type="button" class="small ghost" data-supdel title="Supprimer">${IC('trash')}</button></div></div>
+    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${esc(noEmo(m.body))}<time>${esc(dt(m.created_at))}${m.from_admin ? (d.thread.seen ? ' <span title="Lu par le client" style="color:#9EE7FF">✓✓</span>' : ' <span title="Envoyé">✓✓</span>') : ''}</time></div>`).join('')}${d.typing ? '<div class="supm c" style="font-style:italic;opacity:.75">le client écrit…</div>' : ''}</div>
     ${supPlusHtml()}
     <form id="supForm" class="supform"><button type="button" class="supplus ghost" data-supplus title="Vendre un forfait, envoyer un code">+</button><textarea id="supTxt" rows="2" maxlength="1000" placeholder="Ta réponse… (le client la voit sur sa page)"></textarea><button>Envoyer</button></form>`;
   $('supTxt').value = keep;
@@ -2141,7 +2228,7 @@ $('p-support').addEventListener('input', (e) => {
 $('p-support').addEventListener('keydown', (e) => { if (e.target.id === 'supTxt' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('supForm').requestSubmit(); });
 
 // ---------------------------------------------------------------- paiements Wave (lien Wave Business + capture)
-const WP_OPS = [['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money'], ['wave', '🔵 Wave']];
+const WP_OPS = [['orange', 'Orange Money'], ['mtn', 'MTN MoMo'], ['moov', 'Moov Money'], ['wave', 'Wave']];
 let WPF = '0';
 async function loadWave(auto) {
   const zid = ZID, z = ZONES.find((x) => x.id === zid) || {};
@@ -2166,7 +2253,7 @@ async function loadWave(auto) {
   const ST = { pending: '<span class="chip">à vérifier</span>', success: '<span class="chip ok">validé</span>', failed: '<span class="chip bad">refusé</span>', paid_no_stock: '<span class="chip warn">validé · sans stock</span>' };
   $('wpList').innerHTML = d.list.length ? d.list.map((p) => `<div class="wpi" style="display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)">
       ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-wpimg style="width:92px;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;flex:none">` : ''}
-      <div style="flex:1;min-width:0"><b>${({ OM: '🟠 Orange Money', MTN: '🟡 MTN MoMo', MOOV: '🔵 Moov Money' })[p.method] || '🔵 Wave'} · ${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
+      <div style="flex:1;min-width:0"><b>${({ OM: 'Orange Money', MTN: 'MTN MoMo', MOOV: 'Moov Money' })[p.method] || 'Wave'} · ${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
         <span class="muted">+${esc(p.phone)} · ${p.proof_at ? 'capture reçue ' + esc(dt(p.proof_at)) : 'sans capture · demandé ' + esc(dt(p.created_at)) + ' : vérifie ce numéro dans ton application'}${p.recharge ? ' · recharge de compte' : ''}</span>
         ${p.code ? `<br>Code donné : <span class="code" style="font-size:13px">${esc(p.code)}</span>` : ''}
         ${p.reviewed_by && p.status !== 'pending' ? `<br><span class="muted">par ${esc(p.reviewed_by)}${p.review_note ? ' · « ' + esc(p.review_note) + ' »' : ''}</span>` : ''}
@@ -2219,13 +2306,13 @@ async function loadSites() {
   if (zid !== ZID) return;
   ST = d;
   $('stState').className = 'chip ' + (d.applied ? 'ok' : 'pending');
-  $('stState').textContent = d.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
+  $('stState').textContent = d.applied ? 'appliqué sur le routeur' : 'en attente de la synchro';
   for (const k of ['allow', 'block']) {
     const l = d.list.filter((x) => x.kind === k), el = $(k === 'allow' ? 'stAllow' : 'stBlock');
     const apps = {}, sites = [];
     l.forEach((x) => { if (x.app) (apps[x.app] = apps[x.app] || []).push(x); else sites.push(x); });
     $(k === 'allow' ? 'stAllowN' : 'stBlockN').textContent = l.length ? '· ' + (Object.keys(apps).length ? Object.keys(apps).length + ' appli · ' : '') + sites.length + ' site(s)' : '';
-    const appRows = Object.entries(apps).map(([n, xs]) => `<tr><td><b>📱 ${esc(n)}</b><div class="stchips">${xs.map((x) => `<span class="code">${esc(x.host)}<button type="button" data-stdel="${x.id}" title="Retirer cette adresse">×</button></span>`).join('')}</div></td>
+    const appRows = Object.entries(apps).map(([n, xs]) => `<tr><td><b>${esc(n)}</b><div class="stchips">${xs.map((x) => `<span class="code">${esc(x.host)}<button type="button" data-stdel="${x.id}" title="Retirer cette adresse">×</button></span>`).join('')}</div></td>
       <td style="text-align:right;white-space:nowrap"><button class="small ghost" type="button" data-stmore="${esc(n)}" data-k="${k}" title="Ajouter une adresse à cette application">＋</button>
       <button class="small ghost" type="button" data-stapp="${esc(n)}">Retirer</button></td></tr>`);
     const siteRows = sites.map((x) => `<tr><td><b class="code" style="font-size:14px">${esc(x.host)}</b>${x.note ? `<div class="muted" style="font-size:12px">${esc(x.note)}</div>` : ''}</td>
@@ -2235,18 +2322,18 @@ async function loadSites() {
   }
   // applications prêtes à l'emploi : déjà autorisées ou à ajouter d'un clic
   const have = new Set(d.list.filter((x) => x.kind === 'allow' && x.app).map((x) => x.app));
-  $('stApps').innerHTML = PAY_APPS.map((a, i) => `<div class="stapp ${have.has(a.n) ? 'on' : ''}"><span class="stico" style="background:${a.c}">${a.i}</span>
+  $('stApps').innerHTML = PAY_APPS.map((a, i) => `<div class="stapp ${have.has(a.n) ? 'on' : ''}"><span class="stico" style="background:${a.c};color:${a.n === 'MTN MoMo' ? '#1A1A1A' : '#fff'}">${a.i}</span>
     <div><b>${esc(a.n)}</b><small>${esc(a.h.join(', '))}</small></div>
-    ${have.has(a.n) ? '<span class="chip ok">✅ autorisée</span>' : `<button type="button" class="small" data-stpre="${i}">＋ Autoriser</button>`}</div>`).join('');
+    ${have.has(a.n) ? '<span class="chip ok">autorisée</span>' : `<button type="button" class="small" data-stpre="${i}">＋ Autoriser</button>`}</div>`).join('');
 }
 // Adresses connues des applications de paiement (Côte d'Ivoire). Chaque domaine couvre ses sous-domaines (api., pay., cdn.…).
 // Si une application ne s'ouvre pas sans forfait, ajoute l'adresse manquante avec ＋ sur sa ligne.
 const PAY_APPS = [
-  { n: 'Wave', i: '🐧', c: '#1DC8F2', h: ['wave.com', 'pay.wave.com', 'sendwave.com'] },
-  { n: 'Orange Money', i: '🟠', c: '#FF7900', h: ['orange.ci', 'orange.com', 'orange-money.com', 'orange-sonatel.com'] },
-  { n: 'MTN MoMo', i: '🟡', c: '#FFCB05', h: ['mtn.ci', 'mtn.com', 'momo.africa', 'mtn.co.za'] },
-  { n: 'Moov Money', i: '🔵', c: '#0067B1', h: ['moov-africa.ci', 'moov.ci', 'moov-africa.com'] },
-  { n: 'Djamo', i: '💳', c: '#6C3BF4', h: ['djamo.com', 'djamo.io', 'djamo.ci'] },
+  { n: 'Wave', i: 'W', c: '#1DC8F2', h: ['wave.com', 'pay.wave.com', 'sendwave.com'] },
+  { n: 'Orange Money', i: 'OM', c: '#FF7900', h: ['orange.ci', 'orange.com', 'orange-money.com', 'orange-sonatel.com'] },
+  { n: 'MTN MoMo', i: 'MTN', c: '#FFCB05', h: ['mtn.ci', 'mtn.com', 'momo.africa', 'mtn.co.za'] },
+  { n: 'Moov Money', i: 'MV', c: '#0067B1', h: ['moov-africa.ci', 'moov.ci', 'moov-africa.com'] },
+  { n: 'Djamo', i: 'D', c: '#6C3BF4', h: ['djamo.com', 'djamo.io', 'djamo.ci'] },
 ];
 $('stForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -2283,7 +2370,7 @@ $('p-sites').addEventListener('click', async (e) => {
 
 // ---------------------------------------------------------------- équipements & branches
 const BR = [['ether2','Port ether2'],['ether3','Port ether3'],['ether4','Port ether4'],['ether5','Port ether5'],['wifi','Wi-Fi du routeur principal']];
-const KINDS = { ap:'📶 Point d\'accès', antenna:'📡 Antenne', other:'🔌 Autre' };
+const KINDS = { ap:'Point d\'accès', antenna:'Antenne', other:'Autre' };
 let EQ = [];
 async function loadNetwork(auto) {
   const zid = ZID;
@@ -2294,18 +2381,18 @@ async function loadNetwork(auto) {
     $('eqSeen').innerHTML = '<option value="">— choisir (point d\'accès branché) —</option>' +
       eqr.seen.map((l) => `<option value="${esc(l.mac)}">${esc(l.name || 'sans nom')} · ${esc(l.mac)} · ${esc(l.ip)}</option>`).join('');
   }
-  $('lsState').innerHTML = eq.some((e) => e.mac) ? (eqr.leases_applied ? '<span class="chip ok">✅ adresses réservées sur le routeur</span>' : '<span class="chip pending">⏳ en attente de la synchro</span>') : '';
+  $('lsState').innerHTML = eq.some((e) => e.mac) ? (eqr.leases_applied ? '<span class="chip ok">adresses réservées sur le routeur</span>' : '<span class="chip pending">en attente de la synchro</span>') : '';
   if (!$('eqBranch').options.length) $('eqBranch').innerHTML = '<option value="">—</option>' + BR.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   $('eqTbl').innerHTML = eq.length ? `<tr><th>État</th><th>Nom</th><th>Type</th><th>Modèle</th><th>Adresse IP</th><th>Branché sur</th><th>Dernière réponse</th><th></th></tr>` +
-    eq.map((e) => `<tr><td>${e.up == null ? '<span class="chip grey">pas encore vérifié</span>' : e.up ? '<span class="chip ok">🟢 répond</span>' : `<span class="chip bad">🔴 muet${e.down_since ? ' depuis ' + dt(e.down_since) : ''}</span>`}</td>
-      <td><b>${esc(e.name)}</b>${e.auto ? `<div class="muted" style="font-size:11px">🔎 trouvé tout seul sur le réseau</div>` : ''}</td><td>${KINDS[e.kind] || esc(e.kind)}</td><td class="muted">${esc(e.model || '—')}</td>
-      <td><span class="code" style="font-size:14px">${esc(e.ip)}</span>${e.mac ? `<div class="muted" style="font-size:11px">📌 ${esc(e.mac)}</div>` : ''}</td><td>${esc((BR.find(([k]) => k === e.branch) || [, '—'])[1])}</td>
+    eq.map((e) => `<tr><td>${e.up == null ? '<span class="chip grey">pas encore vérifié</span>' : e.up ? '<span class="chip ok">répond</span>' : `<span class="chip bad">muet${e.down_since ? ' depuis ' + dt(e.down_since) : ''}</span>`}</td>
+      <td><b>${esc(e.name)}</b>${e.auto ? `<div class="muted" style="font-size:11px">trouvé tout seul sur le réseau</div>` : ''}</td><td>${KINDS[e.kind] || esc(e.kind)}</td><td class="muted">${esc(e.model || '—')}</td>
+      <td><span class="code" style="font-size:14px">${esc(e.ip)}</span>${e.mac ? `<div class="muted" style="font-size:11px">${esc(e.mac)}</div>` : ''}</td><td>${esc((BR.find(([k]) => k === e.branch) || [, '—'])[1])}</td>
       <td class="muted">${dt(e.last_ok_at)}</td>
-      <td style="white-space:nowrap"><button type="button" class="small ghost" data-eqren="${e.id}" title="Renommer">✏️</button> <button type="button" class="small ghost" data-eqmac="${e.id}" title="Réserver son adresse IP par son adresse MAC">📌 MAC</button>
+      <td style="white-space:nowrap"><button type="button" class="small ghost" data-eqren="${e.id}" title="Renommer">${IC('edit')}</button> <button type="button" class="small ghost" data-eqmac="${e.id}" title="Réserver son adresse IP par son adresse MAC">MAC</button>
         <button type="button" class="small ghost" data-eqdel="${e.id}">Retirer</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun équipement déclaré pour cette zone.</td></tr>';
   $('brState').className = 'chip ' + (br.applied ? 'ok' : 'pending');
-  $('brState').textContent = br.applied ? '✅ appliqué sur le routeur' : '⏳ en attente de la synchro';
+  $('brState').textContent = br.applied ? 'appliqué sur le routeur' : 'en attente de la synchro';
   if (auto && $('brTbl').contains(document.activeElement)) return;
   const b = br.branches || {}, mb = (k) => k ? +(k / 1000).toFixed(2) : '';
   $('brTbl').innerHTML = `<tr><th>Branche</th><th>Description</th><th class="n">Équipements</th><th class="n">Plafond ↓ (Mbit/s)</th><th class="n">Plafond ↑ (Mbit/s)</th></tr>` +
@@ -2365,8 +2452,8 @@ $('brSave').onclick = async () => {
     body[k][i.dataset.f === 'label' ? 'label' : i.dataset.f === 'down' ? 'down_m' : 'up_m'] = i.value;
   });
   try { await api(`/zones/${ZID}/branches`, { method:'PUT', body: JSON.stringify(body) });
-    $('brMsg').textContent = '✅ Enregistré : le routeur l\'applique à sa prochaine synchro.'; loadNetwork(); }
-  catch (err) { if (err.message !== '401') $('brMsg').textContent = '⚠️ ' + err.message; }
+    $('brMsg').textContent = 'Enregistré : le routeur l\'applique à sa prochaine synchro.'; loadNetwork(); }
+  catch (err) { if (err.message !== '401') $('brMsg').textContent = '' + err.message; }
 };
 
 // ---------------------------------------------------------------- éditeur du portail
@@ -2376,7 +2463,7 @@ const ptDraft = () => ({ color: $('ptColor').value, accent: $('ptAccent').value,
 function ptState(d) {
   const s = $('ptState');
   s.className = 'chip ' + (d.deployed ? 'ok' : 'pending');
-  s.textContent = d.deployed ? `✅ Installé sur le routeur${d.deployed_at ? ' le ' + dt(d.deployed_at) : ''}` : '⏳ En attente de la prochaine synchro du routeur';
+  s.textContent = d.deployed ? `Installé sur le routeur${d.deployed_at ? ' le ' + dt(d.deployed_at) : ''}` : 'En attente de la prochaine synchro du routeur';
 }
 async function loadPortal(auto) {
   const zid = ZID;
@@ -2405,7 +2492,7 @@ $('ptForm').addEventListener('input', () => { clearTimeout(ptTimer); ptTimer = s
 $('ptBest').onchange = preview;
 // ---------- publicités
 let ADS = [], AD_IMG = '', AD_EDIT = null, AD_VID = null;
-const LINKS = { none: '—', tel: '📞 Appel', whatsapp: '💬 WhatsApp', url: '🔗 Site' };
+const LINKS = { none: '—', tel: 'Appel', whatsapp: 'WhatsApp', url: 'Site' };
 const toLocal = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
 async function loadAds() {
   const zid = ZID, d = await api('/ads?zone=' + encodeURIComponent(zid));
@@ -2414,15 +2501,15 @@ async function loadAds() {
   $('adMax').textContent = `Jusqu'à ${d.max_live} publicités actives en même temps (le portail doit rester léger).`;
   $('adTbl').innerHTML = ADS.length ? `<tr><th>Publicité</th><th>Emplacement</th><th>Période</th><th class="n">Vues auj.</th><th class="n">Vues 30 j</th><th class="n">Clics 30 j</th><th class="n">Taux</th><th>État</th><th></th></tr>` +
     ADS.map((a) => `<tr><td style="display:flex;gap:10px;align-items:center"><img src="${a.image}" alt="" style="width:64px;height:40px;object-fit:cover;border-radius:6px">
-        <div><b>${a.video_v ? '🎬 ' : ''}${esc(a.title)}</b><div class="muted" style="font-size:12px">${esc(a.advertiser || '')} ${LINKS[a.link_kind] !== '—' ? '· ' + LINKS[a.link_kind] : ''}</div></div></td>
+        <div><b>${a.video_v ? '' : ''}${esc(a.title)}</b><div class="muted" style="font-size:12px">${esc(a.advertiser || '')} ${LINKS[a.link_kind] !== '—' ? '· ' + LINKS[a.link_kind] : ''}</div></div></td>
       <td>${a.placement === 'interstitial' ? 'Plein écran (' + a.seconds + ' s' + (a.auto_close ? ', ferme seul' : '') + ')' : 'Bannière'}
         <div class="muted" style="font-size:12px">${{ before: 'avant connexion', after: 'après connexion', both: 'avant + après' }[a.moment] || ''} · ${{ all: 'tout le monde', trial: 'essai gratuit', paid: 'clients payants' }[a.audience] || ''}</div></td>
       <td class="muted" style="font-size:12px">${a.starts_at ? 'du ' + dt(a.starts_at) : 'dès maintenant'}<br>${a.ends_at ? 'au ' + dt(a.ends_at) : 'sans fin'}</td>
       <td class="n">${a.views_today}</td><td class="n">${a.views_30}</td><td class="n">${a.clicks_30}</td>
       <td class="n">${a.views_30 ? (a.clicks_30 / a.views_30 * 100).toFixed(1).replace('.', ',') + ' %' : '—'}</td>
       <td>${a.live ? '<span style="color:var(--ok);font-weight:700">● en ligne</span>' : a.active ? '<span class="muted">programmée / terminée</span>' : '<span class="muted">en pause</span>'}</td>
-      <td style="white-space:nowrap"><button class="small ghost" type="button" data-adtog="${a.id}">${a.active ? '⏸ Pause' : '▶ Activer'}</button>
-        <button class="small ghost" type="button" data-adedit="${a.id}">✏️</button><button class="small ghost" type="button" data-addel="${a.id}" style="color:var(--bad)">🗑</button></td></tr>`).join('')
+      <td style="white-space:nowrap"><button class="small ghost" type="button" data-adtog="${a.id}">${a.active ? 'Pause' : 'Activer'}</button>
+        <button class="small ghost" type="button" data-adedit="${a.id}">${IC('edit')}</button><button class="small ghost" type="button" data-addel="${a.id}" style="color:var(--bad)">${IC('trash')}</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucune publicité pour l\'instant.</td></tr>';
 }
 $('adKind').onchange = () => { $('adLinkL').hidden = $('adKind').value === 'none'; };
@@ -2471,7 +2558,7 @@ $('adVid').onchange = async () => {
   const file = $('adVid').files[0]; AD_VID = null; if (!file) return;
   if (file.size > AD_VID_MAX) { $('adVid').value = ''; return alert('Vidéo trop lourde (' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo) : 10 Mo maximum. Raccourcis-la ou réduis sa qualité (ex. 720p, 15 à 30 secondes).'); }
   AD_VID = file;
-  $('adVidInfo').textContent = '🎬 ' + file.name + ' · ' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+  $('adVidInfo').textContent = '' + file.name + ' · ' + (file.size / 1048576).toFixed(1).replace('.', ',') + ' Mo';
   if (!AD_IMG && !AD_EDIT) { const d = await videoFrame(file); if (d && !AD_IMG) { AD_IMG = d; $('adPrev').src = d; $('adPrev').hidden = false; } }
 };
 async function adSendVideo(id) {
@@ -2513,8 +2600,8 @@ $('adTbl').addEventListener('click', async (e) => {
       $('adSec').value = a.seconds; $('adW').value = a.weight; $('adWhen').value = a.moment || 'before'; $('adWho2').value = a.audience || 'all'; $('adAuto').checked = !!a.auto_close; $('adFrom').value = toLocal(a.starts_at); $('adTo').value = toLocal(a.ends_at);
       $('adPrev').src = a.image; $('adPrev').hidden = false;
       AD_VID = null; $('adVid').value = ''; $('adVidDel').checked = false; $('adVidCur').hidden = !a.video_v;
-      $('adVidInfo').textContent = a.video_v ? '🎬 Vidéo en ligne (' + ((a.video_size || 0) / 1048576).toFixed(1).replace('.', ',') + ' Mo) : choisis-en une autre pour la remplacer.' : 'Aucune vidéo.';
-      $('adFormT').textContent = '✏️ Modifier « ' + a.title + ' »'; $('adSave').textContent = 'Enregistrer'; $('adCancel').hidden = false;
+      $('adVidInfo').textContent = a.video_v ? 'Vidéo en ligne (' + ((a.video_size || 0) / 1048576).toFixed(1).replace('.', ',') + ' Mo) : choisis-en une autre pour la remplacer.' : 'Aucune vidéo.';
+      $('adFormT').textContent = 'Modifier « ' + a.title + ' »'; $('adSave').textContent = 'Enregistrer'; $('adCancel').hidden = false;
       $('adForm').scrollIntoView({ behavior: 'smooth' }); return;
     }
     await loadAds(); loadPortal(true);
@@ -2545,15 +2632,15 @@ $('ptReset').onclick = () => { $('ptColor').value = '#0E5A49'; $('ptAccent').val
 $('ptForm').onsubmit = async (e) => {
   e.preventDefault(); $('ptSave').disabled = true; $('ptMsg').textContent = '';
   try { await api(`/zones/${ZID}/portal`, { method:'PUT', body: JSON.stringify(ptDraft()) });
-    $('ptMsg').textContent = '✅ Enregistré. Le routeur l\'installe à sa prochaine synchro.';
+    $('ptMsg').textContent = 'Enregistré. Le routeur l\'installe à sa prochaine synchro.';
     ptState(await api(`/zones/${ZID}/portal`)); }
-  catch (err) { if (err.message !== '401') $('ptMsg').textContent = '⚠️ ' + err.message; }
+  catch (err) { if (err.message !== '401') $('ptMsg').textContent = '' + err.message; }
   $('ptSave').disabled = false;
 };
 
 // ---------------------------------------------------------------- revendeurs
 let RS = [];
-const MOVE = { credit:'💰 Crédit', retrait:'↩️ Retrait', vente:'🎟️ Vente', recharge:'👤 Recharge compte' };
+const MOVE = { credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte' };
 async function loadResellers() {
   const zid = ZID;
   const rows = await api('/resellers?zone=' + encodeURIComponent(zid));
@@ -2561,7 +2648,7 @@ async function loadResellers() {
   RS = rows;
   $('rsTbl').innerHTML = rows.length ? `<tr><th>Revendeur</th><th>Identifiant</th><th class="n">Solde</th><th class="n">Commission</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th><th class="n">Sa commission (30 j)</th><th>Dernière activité</th><th>Créditer</th><th></th></tr>` +
     rows.map((r) => `<tr${r.parent_id ? ' style="background:var(--bg)"' : ''}><td>${r.parent_id ? '<span class="muted">↳ </span>' : ''}<b>${esc(r.name)}</b>
-      <div style="font-size:12px;font-weight:700">${r.parent_id ? '🧑 Détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `🏬 Grossiste · ${r.subs_count} détaillant(s)${r.month_share ? ' · sa part 30 j : ' + F(r.month_share) : ''}` : ''}</div>
+      <div style="font-size:12px;font-weight:700">${r.parent_id ? 'Détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `Grossiste · ${r.subs_count} détaillant(s)${r.month_share ? ' · sa part 30 j : ' + F(r.month_share) : ''}` : ''}</div>
       <div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
       <td><span class="code" style="font-size:14px">${esc(r.login)}</span><div class="muted" style="font-size:12px">${levelName(r.perms)}</div></td>
       <td class="n"><b style="color:var(--${r.balance < 1000 ? 'bad' : 'txt'})">${F(r.balance)}</b></td>
@@ -2570,9 +2657,9 @@ async function loadResellers() {
       <td class="n">${F(r.month_commission)}</td><td class="muted">${dt(r.last_seen_at)}</td>
       <td style="white-space:nowrap"><input type="number" step="500" placeholder="Montant" data-ramt="${r.id}" style="width:100px"> <button class="small" type="button" data-rcredit="${r.id}">＋</button></td>
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-ract="${r.id}" data-v="${r.active ? 0 : 1}">${r.active ? 'Suspendre' : 'Réactiver'}</button>
-        <button class="small ghost" type="button" data-rpw="${r.id}" title="Nouveau mot de passe">🔑</button>
-        <button class="small ghost" type="button" data-rhist="${r.id}" title="Mouvements du solde">📜</button>
-        <button class="small ghost" type="button" data-rperm="${r.id}" title="Droits et restrictions">🔐 Droits</button></td></tr>`).join('')
+        <button class="small ghost" type="button" data-rpw="${r.id}" title="Nouveau mot de passe" aria-label="Nouveau mot de passe">${IC('key')}</button>
+        <button class="small ghost" type="button" data-rhist="${r.id}" title="Mouvements du solde" aria-label="Mouvements du solde">${IC('list')}</button>
+        <button class="small ghost" type="button" data-rperm="${r.id}" title="Droits et restrictions">Droits</button></td></tr>`).join('')
     : '<tr><td class="empty">Aucun revendeur dans cette zone.</td></tr>';
 }
 $('rsForm').onsubmit = async (e) => {
@@ -2587,10 +2674,10 @@ $('rsForm').onsubmit = async (e) => {
     $('rsRes').hidden = false;
     $('rsRes').innerHTML = `<div class="muted" style="font-size:13px">Revendeur créé. Donne-lui ces informations (le mot de passe ne sera plus affiché) :</div>
       <div style="margin:8px 0;font-size:17px">Identifiant <span class="code">${esc(r.login)}</span> · Mot de passe <span class="code">${esc(r.password)}</span></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="rsCopy">📋 Copier</button>
-      ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>` : ''}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="small" id="rsCopy">Copier</button>
+      ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">Envoyer par WhatsApp</button></a>` : ''}</div>
       <div class="note">Crédite ensuite son solde dans le tableau ci-dessous quand il te paie.</div>`;
-    $('rsCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('rsCopy').textContent = '✅ Copié'; });
+    $('rsCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('rsCopy').textContent = 'Copié'; });
     ['rsName','rsPhone','rsLogin','rsPass'].forEach((x) => { $(x).value = ''; });
     loadResellers();
   } catch (err) { oops(err); }
@@ -2637,9 +2724,9 @@ $('rsTbl').addEventListener('click', async (e) => {
 });
 
 // ---------- droits des revendeurs
-const PERM_LABELS = { subs: '🏬 Créer et gérer ses détaillants (grossiste)', sell: '🎟️ Vendre des codes', recharge: '👤 Recharger des comptes clients', create_accounts: '➕ Créer des comptes clients',
-  stats: '📊 Voir ses statistiques', codes: '🎫 Voir ses codes vendus et leur état', suspend: '⛔ Suspendre / réactiver ses codes',
-  phones: '📞 Voir les numéros des clients', messages: '💬 Recevoir les messages des clients et y répondre', payments: '💰 Vérifier et valider les paiements Wave' };
+const PERM_LABELS = { subs: 'Créer et gérer ses détaillants (grossiste)', sell: 'Vendre des codes', recharge: 'Recharger des comptes clients', create_accounts: 'Créer des comptes clients',
+  stats: 'Voir ses statistiques', codes: 'Voir ses codes vendus et leur état', suspend: 'Suspendre / réactiver ses codes',
+  phones: 'Voir les numéros des clients', messages: 'Recevoir les messages des clients et y répondre', payments: 'Vérifier et valider les paiements Wave' };
 const LEVELS = {
   vendeur: { sell: true, recharge: false, create_accounts: false, stats: false, codes: false, suspend: false, phones: false },
   revendeur: { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true },
@@ -2648,8 +2735,8 @@ const LEVELS = {
 function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs' && x !== 'messages' && x !== 'payments').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
 function levelName(p) {
   if (!p) return '';
-  if (p.subs) return '🏬 Grossiste' + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '');
-  const n = { vendeur: '🎟️ Vendeur simple', revendeur: '🏪 Revendeur', partenaire: '⭐ Partenaire', perso: '⚙️ Personnalisé' }[levelOf(p)];
+  if (p.subs) return 'Grossiste' + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '');
+  const n = { vendeur: 'Vendeur simple', revendeur: 'Revendeur', partenaire: 'Partenaire', perso: 'Personnalisé' }[levelOf(p)];
   return n + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '') + (p.pricings ? ' · ' + p.pricings.length + ' forfait(s)' : '');
 }
 let PERM_RS = null;
@@ -2661,7 +2748,7 @@ async function openPerms(r) {
   PERM_RS = r;
   const st = await api('/stats?zone=' + encodeURIComponent(ZID) + '&days=30');   // forfaits de CETTE zone
   const p = r.perms || {};
-  $('rsPermT').textContent = '🔐 Droits de ' + r.name;
+  $('rsPermT').textContent = 'Droits de ' + r.name;
   $('pLevel').value = levelOf(p); drawBoxes(p);
   $('pPricings').innerHTML = (st.stock || []).filter((x) => x.active).map((x) =>
     `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pp="${x.id}" ${!p.pricings || p.pricings.includes(x.id) ? 'checked' : ''} style="width:auto"> ${esc(x.label)} <span class="muted">(${F(x.price)})</span></label>`).join('');
@@ -2719,11 +2806,11 @@ $('sellForm').onsubmit = async (e) => {
     $('sellRes').innerHTML = `<div class="muted" style="font-size:13px">Code à donner au client — ${esc(r.label)} · ${F(r.price)}</div>
       <div class="code" style="font-size:34px;margin:6px 0 10px">${esc(r.code)}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="small" id="sCopy">📋 Copier le message</button>
-        ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">💬 Envoyer par WhatsApp</button></a>
-        <a href="sms:+${intl}?body=${encodeURIComponent(msg)}"><button type="button" class="small ghost">✉️ SMS</button></a>` : ''}
+        <button type="button" class="small" id="sCopy">Copier le message</button>
+        ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="small" style="background:#25D366">Envoyer par WhatsApp</button></a>
+        <a href="sms:+${intl}?body=${encodeURIComponent(msg)}"><button type="button" class="small ghost">SMS</button></a>` : ''}
       </div>`;
-    $('sCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('sCopy').textContent = '✅ Copié'; });
+    $('sCopy').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('sCopy').textContent = 'Copié'; });
     $('sPhone').value = '';
     loadPage();
   } catch (err) { oops(err); }
@@ -2782,15 +2869,15 @@ function renderPlans() {
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
       const own = s.validity_s && s.validity_s !== upS(s.uptime);
       return `<tr class="${s.active ? '' : 'off'}"><td><div class="pname">${esc((CATS[s.category] || '').split(' ')[0])} ${esc(s.label)}</div>
-          <div class="pspec"><span>⏱ ${esc(dur(s.uptime))}</span><span>📦 ${vol(s.data_mb)}</span><span>↓ ${mbit(s.rate_down_k)} / ↑ ${mbit(s.rate_up_k)} Mb/s</span>
-          <span>📱 ${s.shared_users || 1} appareil${(s.shared_users || 1) > 1 ? 's' : ''}</span>${own ? `<span title="Compté à partir de la 1re connexion">⌛ délai ${delai(s.validity_s)}</span>` : ''}${s.ext_h && s.ext_min_mb ? `<span title="Comptes clients : prolongation automatique">⏩ +${s.ext_h} h si &lt; ${s.ext_min_mb} Mo</span>` : ''}</div></td>
+          <div class="pspec"><span>${esc(dur(s.uptime))}</span><span>${vol(s.data_mb)}</span><span>↓ ${mbit(s.rate_down_k)} / ↑ ${mbit(s.rate_up_k)} Mb/s</span>
+          <span>${s.shared_users || 1} appareil${(s.shared_users || 1) > 1 ? 's' : ''}</span>${own ? `<span title="Compté à partir de la 1re connexion">délai ${delai(s.validity_s)}</span>` : ''}${s.ext_h && s.ext_min_mb ? `<span title="Comptes clients : prolongation automatique">+${s.ext_h} h si &lt; ${s.ext_min_mb} Mo</span>` : ''}</div></td>
         <td class="n"><b style="font-size:15px">${F(s.price)}</b></td>
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
         <td class="n">${s.waiting}</td><td class="n">${s.sold}</td><td class="n">${s.paper}</td>
         <td><label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" data-active="${s.id}" ${s.active ? 'checked' : ''} style="width:auto;margin:0"> ${s.active ? 'oui' : 'non'}</label></td>
         <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-pmove="${s.id}" data-dir="-1" title="Monter (affiché plus haut sur le portail et Mon Wi-Fi)" ${i ? '' : 'disabled'}>▲</button><button type="button" class="small ghost" data-pmove="${s.id}" data-dir="1" title="Descendre" ${i < d.stock.length - 1 ? '' : 'disabled'}>▼</button>
           <button type="button" class="small" data-pedit="${s.id}">✎ Modifier</button>
-          <button type="button" class="small ghost" data-pdel="${s.id}" title="Supprimer ce forfait" style="color:var(--bad)">🗑</button></td></tr>`;
+          <button type="button" class="small ghost" data-pdel="${s.id}" title="Supprimer ce forfait" style="color:var(--bad)">${IC('trash')}</button></td></tr>`;
     }).join('') : '<tr><td class="empty">Aucun forfait : crée le premier ci-dessous.</td></tr>';
 }
 // durée d'un forfait (« 3h », « 7d ») en secondes
@@ -2823,7 +2910,7 @@ function planWarn() {
   const durCh = upS(up) !== upS(s.uptime), dataCh = data !== String(s.data_mb || '');
   const unused = s.free + s.waiting;
   $('plWarn').textContent = durCh || dataCh
-    ? `⚠️ ${durCh ? 'Nouvelle durée' : ''}${durCh && dataCh ? ' et nouveau volume' : dataCh ? 'Nouveau volume' : ''} : appliqué(e) aux codes jamais utilisés (${unused} en stock + papier et vendus pas encore connectés). Un code déjà utilisé garde ce que le client a acheté.`
+    ? `${durCh ? 'Nouvelle durée' : ''}${durCh && dataCh ? ' et nouveau volume' : dataCh ? 'Nouveau volume' : ''} : appliqué(e) aux codes jamais utilisés (${unused} en stock + papier et vendus pas encore connectés). Un code déjà utilisé garde ce que le client a acheté.`
     : 'Prix, nom et type : tout de suite. Débit et appareils : appliqués par le routeur en quelques secondes, aux prochaines connexions.';
 }
 ['plDur', 'plUnit', 'plData'].forEach((k) => $(k).addEventListener('input', planWarn));
@@ -2845,7 +2932,7 @@ $('plForm').onsubmit = async (e) => {
     PL = null; $('plDlg').close();
     await loadPage();
     $('plMsg').textContent = r.changed && r.changed.length
-      ? `✅ « ${body.label} » enregistré.` + (r.tickets ? ` ${r.tickets} code(s) mis à jour sur le routeur en quelques secondes.` : '')
+      ? `« ${body.label} » enregistré.` + (r.tickets ? ` ${r.tickets} code(s) mis à jour sur le routeur en quelques secondes.` : '')
       : `Aucun changement pour « ${body.label} ».`;
   } catch (err) { $('plErr').textContent = err.message || 'Enregistrement impossible'; $('plErr').hidden = false; $('plSave').disabled = false; }
 };
@@ -2870,7 +2957,7 @@ document.addEventListener('click', async (e) => {
   try { await api('/pricing/' + b.dataset.pmove + '/move', { method: 'POST', body: JSON.stringify({ zone: ZID, dir: Number(b.dataset.dir) }) }); } catch (err) { oops(err); }
   await loadPage();
 });
-// Supprimer un forfait (bouton 🗑 de la page Forfaits)
+// Supprimer un forfait (bouton de la page Forfaits)
 document.addEventListener('click', async (e) => {
   const b = e.target.closest && e.target.closest('[data-pdel]'); if (!b) return;
   const s = (STATS?.stock || []).find((x) => String(x.id) === b.dataset.pdel); if (!s) return;
@@ -2909,13 +2996,13 @@ function renderAlerts() {
       <td style="white-space:normal;min-width:240px">${esc(a.message)}</td>
       <td>${a.resolved_at ? (['reboot','router_changed'].includes(a.kind) ? '<span class="chip warn">info</span>' : `<span class="chip ok">réglée ${dt(a.resolved_at)}</span>`) : `<span class="chip ${esc(a.level)}">en cours</span>`}</td>
       <td class="muted">${esc(a.sent || '—')}</td></tr>`).join('')
-    : '<tr><td class="empty">Aucune alerte pour cette zone. 👍</td></tr>';
+    : '<tr><td class="empty">Aucune alerte pour cette zone. </td></tr>';
 }
 document.addEventListener('click', async (e) => {
   if (e.target.id === 'testAlert') {
     e.target.disabled = true; $('tgMsg').textContent = 'Envoi…';
-    try { const r = await api('/alerts/test', { method:'POST', body: JSON.stringify({ zone: ZID }) }); $('tgMsg').textContent = '✅ Message envoyé sur : ' + r.sent.join(', '); }
-    catch (err) { if (err.message !== '401') $('tgMsg').textContent = '⚠️ ' + err.message; }
+    try { const r = await api('/alerts/test', { method:'POST', body: JSON.stringify({ zone: ZID }) }); $('tgMsg').textContent = 'Message envoyé sur : ' + r.sent.join(', '); }
+    catch (err) { if (err.message !== '401') $('tgMsg').textContent = '' + err.message; }
     e.target.disabled = false; return;
   }
   const b = e.target.closest('button[data-resolve],button[data-recheck]'); if (!b) return;
@@ -2935,20 +3022,20 @@ $('tgForm').onsubmit = async (e) => {
   const body = { chat_id: $('tgChat').value.trim() };
   if ($('tgTok').value.trim()) body.token = $('tgTok').value.trim();
   try { await api(`/zones/${ZID}/telegram`, { method:'PUT', body: JSON.stringify(body) }); $('tgTok').value = '';
-    await loadZones(); renderAlerts(); tgMsg('✅ Enregistré. Appuie sur « Démarrer » dans ton bot, puis « Détecter mon Id ».'); }
-  catch (err) { if (err.message !== '401') tgMsg('⚠️ ' + err.message); }
+    await loadZones(); renderAlerts(); tgMsg('Enregistré. Appuie sur « Démarrer » dans ton bot, puis « Détecter mon Id ».'); }
+  catch (err) { if (err.message !== '401') tgMsg('' + err.message); }
 };
 $('tgDetect').onclick = async () => {
   tgMsg('Recherche…');
   try { const r = await api(`/zones/${ZID}/telegram/detect`, { method:'POST', body: JSON.stringify({ token: $('tgTok').value.trim() || undefined }) });
     $('tgTok').value = ''; $('tgChat').value = r.chat_id; await loadZones(); await loadPage();
-    tgMsg(`✅ Trouvé : ${r.name || 'discussion'} (Id ${r.chat_id}). Clique « Envoyer un test ».`); }
-  catch (err) { if (err.message !== '401') tgMsg('⚠️ ' + err.message); }
+    tgMsg(`Trouvé : ${r.name || 'discussion'} (Id ${r.chat_id}). Clique « Envoyer un test ».`); }
+  catch (err) { if (err.message !== '401') tgMsg('' + err.message); }
 };
 const saveReport = async () => {
   try { await api(`/zones/${ZID}/report`, { method:'PUT', body: JSON.stringify({ enabled: $('repOn').checked, hour: parseInt($('repHour').value, 10) }) });
-    await loadZones(); $('repMsg').textContent = $('repOn').checked ? `✅ Rapport chaque jour à ${$('repHour').value} h` : 'Rapport désactivé'; }
-  catch (err) { if (err.message !== '401') $('repMsg').textContent = '⚠️ ' + err.message; }
+    await loadZones(); $('repMsg').textContent = $('repOn').checked ? `Rapport chaque jour à ${$('repHour').value} h` : 'Rapport désactivé'; }
+  catch (err) { if (err.message !== '401') $('repMsg').textContent = '' + err.message; }
 };
 $('repOn').onchange = saveReport; $('repHour').onchange = saveReport;
 $('repNow').onclick = async () => {
@@ -2956,7 +3043,7 @@ $('repNow').onclick = async () => {
   const r = await fetch(`/api/admin/zones/${ZID}/report/send`, { method:'POST', headers: { Authorization: 'Bearer ' + PW } });
   const d = await r.json().catch(() => ({}));
   if (d.preview) { $('repPrev').hidden = false; $('repPrev').textContent = d.preview; }
-  $('repMsg').textContent = r.ok ? '✅ Rapport envoyé sur Telegram' : '⚠️ ' + (d.error || 'Erreur');
+  $('repMsg').textContent = r.ok ? 'Rapport envoyé sur Telegram' : '' + (d.error || 'Erreur');
 };
 $('tgRemove').onclick = async () => {
   if (!confirm('Retirer le Telegram de cette zone ? Ses alertes ne seront plus envoyées sur ce compte.')) return;
@@ -2982,24 +3069,24 @@ function renderSettings() {
   if (!$('setForm').contains(document.activeElement)) fillForm(z);
   const s = LIVE?.status, m = ago(z.last_sync_at);
   $('routerInfo').innerHTML = [
-    ['État', m === null ? 'Jamais connecté' : m <= ONLINE_MIN ? '🟢 En ligne' : '🔴 Hors ligne'],
+    ['État', m === null ? 'Jamais connecté' : m <= ONLINE_MIN ? 'En ligne' : 'Hors ligne'],
     ['Dernière synchro', z.last_sync_at ? dt(z.last_sync_at) : '—'],
     ['Modèle', s?.board || '—'], ['N° de série', s?.serial || '—'], ['Nom (identity)', s?.identity || '—'],
     ['RouterOS', s?.version || '—'], ['Codes sur le routeur', s?.users ?? '—'],
-    ['Internet', !z.wan2_port ? '🛰️ Starlink (pas de secours 4G)' : z.wan === '1' ? '🛰️ Starlink · secours 4G prêt sur ' + z.wan2_port : z.wan === '2' ? '📶 4G DE SECOURS (Starlink coupé)' : z.wan === '0' ? '🔴 aucune liaison ne répond' : '⏳ secours 4G en cours de mise en place'],
+    ['Internet', !z.wan2_port ? 'Starlink (pas de secours 4G)' : z.wan === '1' ? 'Starlink · secours 4G prêt sur ' + z.wan2_port : z.wan === '2' ? '4G DE SECOURS (Starlink coupé)' : z.wan === '0' ? 'aucune liaison ne répond' : 'secours 4G en cours de mise en place'],
   ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
 }
 // ---------- commandes à distance
-const CMDS = { kick:'⏏ Déconnecter', kick_all:'⏏ Tout le monde déconnecté', reboot:'🔄 Redémarrage', kick_user:'📲 Code repris sur un autre appareil', backup:'💾 Sauvegarde' };
-const CST = { pending:['pending','⏳ en attente de la synchro'], sent:['pending','📨 envoyée au routeur'], done:['ok','✅ exécutée'], failed:['bad','❌ pas de réponse'] };
+const CMDS = { kick:'Déconnecter', kick_all:'Tout le monde déconnecté', reboot:'Redémarrage', kick_user:'Code repris sur un autre appareil', backup:'Sauvegarde' };
+const CST = { pending:['pending','en attente de la synchro'], sent:['pending','envoyée au routeur'], done:['ok','exécutée'], failed:['bad','pas de réponse'] };
 async function loadCommands() {
   const zid = ZID;
   const d = await api('/commands?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;
   $('cmdReboot').disabled = !d.can_reboot;
   $('careInfo').innerHTML = [
-    ['Heure du routeur', d.ntp ? (/synchronized/i.test(d.ntp) ? '🟢 réglée automatiquement (NTP)' : '🟠 NTP : ' + d.ntp) : '— (en attente du rapport)'],
-    ['Dernière sauvegarde', d.backup_at ? '💾 ' + d.backup_at + ' (fichiers wz-auto, chaque nuit à 3 h 30)' : '— (la première est faite à la prochaine synchro)'],
+    ['Heure du routeur', d.ntp ? (/synchronized/i.test(d.ntp) ? 'réglée automatiquement (NTP)' : 'NTP : ' + d.ntp) : '— (en attente du rapport)'],
+    ['Dernière sauvegarde', d.backup_at ? '' + d.backup_at + ' (fichiers wz-auto, chaque nuit à 3 h 30)' : '— (la première est faite à la prochaine synchro)'],
   ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
   $('cmdPerm').innerHTML = d.can_reboot ? '' : `<div class="alert warn" style="margin-top:10px;font-weight:500">Le redémarrage à distance demande une autorisation à donner <b>une seule fois</b>
     dans le Terminal Winbox de ce routeur :<br><code>/system script set [find name="sync-tickets"] policy=ftp,reboot,read,write,test,policy</code><br>
@@ -3049,12 +3136,12 @@ $('setForm').onsubmit = async (e) => {
       const r = await api('/zones', { method:'POST', body: JSON.stringify({ ...body, country: $('fCountry').value }) });
       creating = false; ZID = r.id; ls.set('zone', r.id);
       await loadZones(); show('settings');
-      $('fMsg').textContent = '✅ Zone créée avec 4 forfaits. Installe maintenant son routeur ci-dessous.';
+      $('fMsg').textContent = 'Zone créée avec 4 forfaits. Installe maintenant son routeur ci-dessous.';
     } else {
       await api('/zones/' + ZID, { method:'PATCH', body: JSON.stringify(body) });
-      await loadZones(); $('fMsg').textContent = '✅ Enregistré';
+      await loadZones(); $('fMsg').textContent = 'Enregistré';
     }
-  } catch (err) { if (err.message !== '401') $('fMsg').textContent = '⚠️ ' + err.message; }
+  } catch (err) { if (err.message !== '401') $('fMsg').textContent = '' + err.message; }
   $('fSave').disabled = false;
 };
 async function download(path, name) {
