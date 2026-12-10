@@ -812,7 +812,7 @@ function rememberCode(c) {
   if (l[0] === c) return;
   LS.set('mwCodes', JSON.stringify([c, ...l.filter((x) => x !== c)].slice(0, 30)));
 }
-const CODE_ST = { merged: ['ajouté', '#18876C'], acct: ['ajouté au compte', '#18876C'], done: ['terminé', '#8696A0'], off: ['suspendu', '#C0392B'], used: ['utilisé', '#0A7FA0'], new: ['jamais utilisé', '#B7791F'] };
+const CODE_ST = { merged: ['ajouté', '#18876C'], acct: ['ajouté au compte', '#18876C'], done: ['terminé', '#8696A0'], off: ['suspendu', '#C0392B'], used: ['commencé', '#0A7FA0'], new: ['jamais utilisé', '#B7791F'] };
 // « Mes codes » replié : la liste ne se charge et ne s'affiche que quand le client touche le titre
 let codesOpen = false, CODES = [];
 // code encore valable : jamais utilisé ou en cours d'utilisation (ni terminé, ni suspendu, ni ajouté à un autre)
@@ -872,7 +872,9 @@ async function loadCodes() {
       + (aOk ? '<br><span style="color:var(--c1,#18876C);font-weight:700">Toucher pour me connecter ›</span>' : '') + `</small></div>
       <b style="color:#18876C;font-size:13px;text-align:right">compte</b></div>` : '';
     box.innerHTML = acctRow + (r.codes.length ? r.codes.map((c) => {
-      const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
+      // code suivi par l'application : son état réel (terminé, suspendu…), « en cours » seulement s'il est encore valable
+      const st = c.current && ME && ME.expired ? 'done' : c.current && ME && ME.disabled ? 'off' : c.state;
+      const [t, col] = c.current && st === 'used' ? ['en cours', '#18876C'] : CODE_ST[st] || ['', ''];
       // état, données utilisées avec ce code, dates (achat, 1re et dernière utilisation)
       const lines = [esc(c.label) + (c.into ? ' · temps ajouté au code ' + esc(c.into) : '')];
       if (c.data_b > 0) lines.push(bytes(c.data_b) + ' utilisées');

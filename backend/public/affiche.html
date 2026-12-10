@@ -2,7 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Affiche Wi-Fi Zone</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="/vendor/qrcode.js"></script>
 <link rel="stylesheet" href="/tokens.css">
 <style>
 /* Affiche de la zone — identité « le ticket » : aplat de la couleur de zone au bord dentelé, chiffres de caisse, prix en tickets. */
@@ -107,7 +107,7 @@ try { const s = JSON.parse(localStorage.getItem('affiche') || '{}'); KEYS.forEac
 let offers = [];
 
 function qr(text) {
-  if (typeof qrcode !== 'function') return '<p style="font-size:3mm">QR indisponible (connexion internet requise pour générer l\'affiche)</p>';
+  if (typeof qrcode !== 'function') return '<p style="font-size:3mm">QR indisponible : recharge la page</p>';
   const c = qrcode(0, 'M'); c.addData(text); c.make();
   return c.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }

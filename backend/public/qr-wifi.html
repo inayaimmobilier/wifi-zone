@@ -2,7 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>QR Wi-Fi</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="/vendor/qrcode.js"></script>
 <link rel="stylesheet" href="/tokens.css">
 <style>
 /* Grand QR code : le téléphone qui le scanne rejoint le Wi-Fi (réseau ouvert), puis la page du portail s'ouvre toute seule */
@@ -70,7 +70,7 @@ if (saved) KEYS.forEach((k) => { if (saved[k] != null) $(k).value = saved[k]; })
 // Format standard lu par l'appareil photo d'Android et d'iPhone : WIFI:T:nopass;S:<nom>;;
 const wifiEsc = (s) => s.replace(/([\\;,:"])/g, '\\$1');
 function qr(text) {
-  if (typeof qrcode !== 'function') return '<p>QR indisponible : connexion internet requise pour générer la page.</p>';
+  if (typeof qrcode !== 'function') return '<p>QR indisponible : recharge la page.</p>';
   const c = qrcode(0, 'H'); c.addData(text); c.make();   // correction forte : se lit même un peu abîmé ou sale
   return c.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }
