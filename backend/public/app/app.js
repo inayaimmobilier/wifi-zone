@@ -317,7 +317,7 @@
     store.set('wp_zone', S.zone);
     const zp = $('#zp');
     zp.hidden = S.zones.length < 1;
-    zp.innerHTML = S.zones.map((z) => `<option value="${esc(z.id)}" ${z.id === S.zone ? 'selected' : ''}>📶 ${esc(z.name)}${z.locality ? ' · ' + esc(z.locality) : ''}</option>`).join('');
+    zp.innerHTML = S.zones.map((z) => `<option value="${esc(z.id)}" ${z.id === S.zone ? 'selected' : ''}>${esc(z.name)}${z.locality ? ' · ' + esc(z.locality) : ''}</option>`).join('');
   }
   const zoneObj = () => S.zones.find((z) => z.id === S.zone) || {};
 
@@ -330,7 +330,7 @@
     setTitle(z.name || 'Accueil', 'Tableau de bord');
     const [st, live] = await Promise.all([api(`/stats?${zq()}&days=30`), api(`/live?${zq()}`)]);
     const k = st.kpi || {}, s = live.status, online = s && s.age != null && s.age < 180;
-    const wan = !z.wan2_port ? '' : z.wan === '2' ? ' · 📶 sur la 4G de secours' : z.wan === '1' ? ' · 🛰️ Starlink' : '';
+    const wan = !z.wan2_port ? '' : z.wan === '2' ? ' · sur la 4G de secours' : z.wan === '1' ? ' · Starlink' : '';
     const openAlerts = (live.alerts || []).filter((a) => !a.resolved_at);
     v.innerHTML = `
       <div class="card status tap" data-go="more" data-sub="router"><span class="dot ${online ? 'ok' : 'bad'}"></span><div class="t"><b>${online ? 'Routeur en ligne' : 'Routeur hors ligne'}</b>
@@ -374,7 +374,7 @@
     let chosen = null;
     sheet(`<h2>Vendre un code</h2><div class="sub">Le client te paie en espèces ou par Mobile Money : un code lui est attribué.</div>
       <div class="offers">${offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? N(o.free) + ' en stock' : 'épuisé'}</small></button>`).join('')}</div>
-      <label class="f">Paiement</label><select class="in" id="sm"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📱 Mobile Money reçu</option></select>
+      <label class="f">Paiement</label><select class="in" id="sm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
       <label class="f">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
       <div class="stack"><button class="btn" id="sg" disabled>Choisis un forfait</button></div><div id="sr"></div>`, (el) => {
       $('.offers', el).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
@@ -408,7 +408,7 @@
       <div class="card"><h3>Clients sur 24 h</h3><div class="bars">${(d.hours || []).map((h) => `<div title="${h.h} h : ${h.max}" style="height:${Math.round(h.max / mx * 100)}%"></div>`).join('')}</div>
         <div class="bars-l"><span>${esc(d.hours?.[0]?.h || '')} h</span><span>maintenant</span></div></div>
       <div class="sec-title">Clients connectés</div>
-      ${list.length > 3 ? `<div class="searchbar"><input class="in" id="lq" type="search" placeholder="🔎 Code, appareil, marque, MAC ou IP" value="${esc(liveQ)}" autocomplete="off"></div>` : ''}
+      ${list.length > 3 ? `<div class="searchbar"><input class="in" id="lq" type="search" placeholder="Code, appareil, marque, MAC ou IP" value="${esc(liveQ)}" autocomplete="off"></div>` : ''}
       <div class="list" id="llist"></div>`;
     // Appareil : type + marque d'après le nom qu'il donne au réseau ; adresse MAC aléatoire = téléphone récent
     const priv = (c) => c.priv ?? /^.[26AE]/i.test(c.mac || '');
@@ -468,7 +468,7 @@
     v.innerHTML = `<div class="searchbar"><input class="in" id="cq" placeholder="Code, lot ou numéro du client" value="${esc(codeQ)}" inputmode="search"></div>
       ${codePricing ? `<div class="chips"><button class="chip on" id="cpx">Forfait : ${esc(codeRows[0]?.label || 'choisi')} ✕</button></div>` : ''}
       <div class="chips">${CF.map(([k, l, n]) => `<button class="chip ${codeFilter === k ? 'on' : ''}" data-f="${k}">${l}<span class="n">${N(c[n])}</span></button>`).join('')}</div>
-      <div class="chips"><button class="chip ${codeSel ? 'on' : ''}" id="csel">☑ ${codeSel ? 'Terminer la sélection' : 'Sélectionner plusieurs codes'}</button>
+      <div class="chips"><button class="chip ${codeSel ? 'on' : ''}" id="csel">${codeSel ? 'Terminer la sélection' : 'Sélectionner plusieurs codes'}</button>
         ${codeSel ? '<button class="chip" id="call">Tout cocher</button>' : ''}</div>
       <div class="list" id="cl">${codeRows.length ? codeRows.map((r, i) => `<div class="item" data-i="${i}">${codeSel ? `<input type="checkbox" data-ck="${r.id}" ${codePick.has(r.id) ? 'checked' : ''} style="width:22px;height:22px;margin-right:10px;flex:none">` : ''}<div class="tx"><b class="code">${esc(r.code)}</b>
         <span>${esc(r.label)} · ${r.sold_at ? 'vendu ' + dt(r.sold_at) : r.channel === 'paper' ? 'papier ' + esc(r.lot || '') : 'en stock'}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div>
@@ -476,8 +476,8 @@
       ${codeRows.length < (c.matching || 0) ? '<button class="btn ghost sm more-btn" id="cm">Afficher plus</button>' : ''}
       ${codeSel ? `<div id="cbar" style="position:sticky;bottom:0;background:var(--card,#fff);padding:10px 0;box-shadow:0 -6px 14px rgba(0,0,0,.08);border-radius:14px 14px 0 0">
         <div class="sub" id="cn" style="text-align:center;margin-bottom:8px">${codePick.size} code(s) sélectionné(s)</div>
-        <div class="grid2"><button class="btn danger sm" data-a="off">⛔ Suspendre</button><button class="btn soft sm" data-a="on">✅ Réactiver</button>
-          <button class="btn ghost sm" data-a="delay">⏱ Délai</button><button class="btn danger sm" data-a="del">🗑 Supprimer</button></div></div>` : ''}`;
+        <div class="grid2"><button class="btn danger sm" data-a="off">Suspendre</button><button class="btn soft sm" data-a="on">Réactiver</button>
+          <button class="btn ghost sm" data-a="delay">Délai</button><button class="btn danger sm" data-a="del">Supprimer</button></div></div>` : ''}`;
     let t; $('#cq', v).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { codeQ = e.target.value.trim(); VIEWS.codes(v); }, 400); };
     $$('.chips', v).forEach((c) => { c.onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { codeFilter = b.dataset.f; VIEWS.codes(v); } }; });
     if ($('#cm', v)) $('#cm', v).onclick = () => VIEWS.codes(v, true);
@@ -518,9 +518,9 @@
         <span>1re connexion</span><b>${dt(r.first_used_at)}</b><span>Fin</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>
         <span>Client</span><b>${esc(r.phone || '—')}</b></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
-        ${r.disabled || r.expired ? `<button class="btn" data-on>✅ Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>⛔ Suspendre</button>'}
-        <button class="btn ghost" data-d>⏱ Changer le délai d'utilisation</button>
-        <button class="btn ghost" data-x style="color:var(--bad)">🗑 Supprimer ce code</button></div>`, (el, close) => {
+        ${r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
+        <button class="btn ghost" data-d>Changer le délai d'utilisation</button>
+        <button class="btn ghost" data-x style="color:var(--bad)">Supprimer ce code</button></div>`, (el, close) => {
       $('[data-x]', el).onclick = async () => {
         close(); if (!await confirmSheet('Supprimer ce code ?', 'Le routeur l\u2019efface' + (r.online ? ' et coupe le client connecté' : '') + '. La vente reste dans l\u2019historique.', 'Supprimer', true)) return;
         try { await api('/tickets/delete', { body: { zone: S.zone, ids: [r.id] } }); toast('Code supprimé ✓'); VIEWS.codes(v); } catch (x) { oops(x); }
@@ -546,7 +546,7 @@
     const st = await api(`/stats?${zq()}&days=${salesDays}`);
     const total = (st.daily || []).reduce((a, d) => ({ g: a.g + d.gross, n: a.n + d.net, t: a.t + d.tickets }), { g: 0, n: 0, t: 0 });
     const mx = Math.max(1, ...(st.daily || []).map((d) => d.gross));
-    const CH = { revendeur: '🏪 Revendeurs', compte: '👤 Comptes', papier: '🎫 Papier', direct: '💵 Vente directe', en_ligne: '📱 En ligne' };
+    const CH = { revendeur: 'Revendeurs', compte: 'Comptes', papier: 'Papier', direct: 'Vente directe', en_ligne: 'En ligne' };
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']].map(([d, l]) => `<button class="chip ${salesDays === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
       <div class="kpis"><div class="kpi hero tap" data-go="codes" data-filter="sold"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
       <div class="card"><h3>Ventes par jour</h3><div class="bars">${(st.daily || []).slice(-30).map((d) => `<div title="${d.day} : ${F(d.gross)}" style="height:${Math.round(d.gross / mx * 100)}%"></div>`).join('')}</div></div>
@@ -642,7 +642,7 @@
       <label class="f">Nom du client</label><input class="in" id="an" placeholder="Ex : Koffi Yao">
       <label class="f">Téléphone (devient l'identifiant)</label><input class="in" id="ap" type="tel" inputmode="tel">
       <label class="f">Premier forfait (facultatif)</label><select class="in" id="ao"><option value="">— aucun —</option>${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
-      <label class="f">Paiement</label><select class="in" id="am"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📱 Mobile Money reçu</option></select>
+      <label class="f">Paiement</label><select class="in" id="am"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
       <div class="stack"><button class="btn" id="ag">Créer le compte</button></div><div id="ar"></div>`, (el) => {
       $('#ag', el).onclick = async () => {
         $('#ag', el).disabled = true;
@@ -660,10 +660,10 @@
       sheet(`<h2>${esc(a.name || a.login)}</h2><div class="sub">${esc(a.login)} · ${esc(a.phone || '')}</div>
         <div class="kv"><span>Temps restant</span><b>${dur(a.remaining_s)}</b><span>Forfait</span><b>${esc(a.plan || '—')}</b><span>Total dépensé</span><b>${F(a.spent)}</b><span>Vu</span><b>${ago(a.last_seen_at)}</b></div>
         <label class="f">Recharger avec</label><select class="in" id="ro">${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
-        <select class="in" id="rm" style="margin-top:8px"><option value="ESPECES">💵 Espèces</option><option value="MOMO_DIRECT">📱 Mobile Money reçu</option></select>
+        <select class="in" id="rm" style="margin-top:8px"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
         <div class="stack"><button class="btn" data-r>Recharger le compte</button>
-          <button class="btn ghost" data-p>🔑 Nouveau mot de passe</button>
-          <button class="btn ${a.disabled ? 'soft' : 'danger'}" data-d>${a.disabled ? '✅ Réactiver' : '⛔ Suspendre'}</button></div>`, (el, close) => {
+          <button class="btn ghost" data-p>Nouveau mot de passe</button>
+          <button class="btn ${a.disabled ? 'soft' : 'danger'}" data-d>${a.disabled ? 'Réactiver' : 'Suspendre'}</button></div>`, (el, close) => {
         $('[data-r]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}/recharge`, { body: { zone: S.zone, pricingId: $('#ro', el).value, method: $('#rm', el).value } }); close(); toast(`Rechargé : ${r.plan} ✓`); VIEWS.accounts(v); } catch (x) { oops(x); } };
         $('[data-p]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div><div class="sub" style="text-align:center">Donne-le à ${esc(a.name || a.login)}.</div>`); } catch (x) { oops(x); } };
         $('[data-d]', el).onclick = async () => { try { await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, disabled: !a.disabled } }); close(); toast('Enregistré ✓'); VIEWS.accounts(v); } catch (x) { oops(x); } };
@@ -685,7 +685,7 @@
     $('#nr', v).onclick = () => sheet(`<h2>Nouveau revendeur</h2>
       <label class="f">Nom</label><input class="in" id="rn" placeholder="Ex : Boutique Awa">
       <label class="f">Téléphone</label><input class="in" id="rp" type="tel" inputmode="tel">
-      <label class="f">Niveau</label><select class="in" id="rl"><option value="0">🏪 Revendeur direct</option><option value="1">🏬 Grossiste (crée ses détaillants)</option></select>
+      <label class="f">Niveau</label><select class="in" id="rl"><option value="0">Revendeur direct</option><option value="1">Grossiste (crée ses détaillants)</option></select>
       <label class="f">Commission (%)</label><input class="in" id="rc" type="number" inputmode="decimal" value="10">
       <div class="stack"><button class="btn" id="rg">Créer</button></div><div id="rr"></div>`, (el) => {
       $('#rg', el).onclick = async () => {
@@ -708,8 +708,8 @@
         <div class="kv"><span>Solde</span><b>${F(r.balance)}</b><span>Aujourd'hui</span><b>${F(r.today)}</b><span>30 jours</span><b>${F(r.month)} (${N(r.month_sales)})</b>
           <span>Sa commission 30 j</span><b>${F(r.month_commission)}</b>${r.perms?.subs ? `<span>Sa part sur détaillants</span><b>${F(r.month_share)}</b>` : ''}<span>Vu</span><b>${ago(r.last_seen_at)}</b></div>
         <label class="f">Créditer son solde (montant reçu, négatif = retrait)</label><input class="in" id="ca" type="number" inputmode="numeric" placeholder="Ex : 10000">
-        <div class="stack"><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>🔑 Nouveau mot de passe</button>
-          <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? '⛔ Suspendre' : '✅ Réactiver'}</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>Nouveau mot de passe</button>
+          <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? 'Suspendre' : 'Réactiver'}</button></div>`, (el, close) => {
         $('[data-c]', el).onclick = async () => { const amt = parseInt($('#ca', el).value, 10); if (!amt) return toast('Entre un montant', true);
           try { const x = await api(`/resellers/${r.id}/credit`, { body: { zone: S.zone, amount: amt, note: amt > 0 ? 'espèces reçues' : 'retrait' } }); close(); toast('Nouveau solde : ' + F(x.balance)); VIEWS.resellers(v); } catch (x) { oops(x); } };
         $('[data-p]', el).onclick = async () => { try { const x = await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(x.password)}</div><div class="sub" style="text-align:center">${esc(r.name)} est déconnecté de ses autres appareils.</div>`); } catch (x) { oops(x); } };
@@ -732,7 +732,7 @@
       sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
         <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
         <div class="row" style="display:flex;gap:8px;margin:12px 0 4px"><button class="btn soft" style="flex:1" data-m="-1" ${+it.dataset.i ? '' : 'disabled'}>▲ Monter</button><button class="btn soft" style="flex:1" data-m="1" ${+it.dataset.i < st.stock.length - 1 ? '' : 'disabled'}>▼ Descendre</button></div>
-        <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>🗑 Supprimer le forfait</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>Supprimer le forfait</button></div>`, (el, close) => {
         $('[data-x]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer « ' + p.label + ' » ?', 'Il disparaît de la vente. Ses codes en stock sont retirés du routeur ; les codes vendus et les tickets papier restent valables jusqu’à leur fin.', 'Supprimer', true)) return;
           try { await api(`/pricing/${p.id}?${zq()}`, { method: 'DELETE' }); toast('Forfait supprimé ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
         $('[data-s]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { price: parseInt($('#pp', el).value, 10) } }); close(); toast('Prix enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
@@ -754,7 +754,7 @@
     const add = (pre = {}) => sheet(`<h2>Ajouter un appareil</h2>
       <label class="f">Nom</label><input class="in" id="dn" value="${esc(pre.name || '')}" placeholder="Ex : Caméra boutique">
       <label class="f">Adresse MAC</label><input class="in" id="dm" value="${esc(pre.mac || '')}" placeholder="AA:BB:CC:11:22:33" autocapitalize="characters">
-      <label class="f">Type</label><select class="in" id="dk"><option value="bypass">✅ Accès libre (sans code)</option><option value="block">⛔ Bloqué</option></select>
+      <label class="f">Type</label><select class="in" id="dk"><option value="bypass">Accès libre (sans code)</option><option value="block">Bloqué</option></select>
       <label class="f">Durée en heures (vide = toujours)</label><input class="in" id="dh" inputmode="decimal">
       <div class="stack"><button class="btn" id="dg">Enregistrer</button></div>`, (el, close) => {
       $('#dg', el).onclick = async () => { try { await api('/devices', { body: { zoneId: S.zone, name: $('#dn', el).value, mac: $('#dm', el).value, kind: $('#dk', el).value, hours: $('#dh', el).value || undefined } }); close(); toast('Enregistré ✓'); VIEWS.devices(v); } catch (x) { oops(x); } };
@@ -778,10 +778,10 @@
     const [live, cmd] = await Promise.all([api(`/live?${zq()}`), api(`/commands?${zq()}`)]);
     const s = live.status || {};
     const ST = { pending: ['b-warn', 'en attente'], sent: ['b-warn', 'envoyée'], done: ['b-ok', 'exécutée'], failed: ['b-bad', 'sans réponse'] };
-    const K = { kick: '⏏ Déconnexion', kick_all: '⏏ Tout le monde', reboot: '🔄 Redémarrage', kick_user: '📲 Code repris', backup: '💾 Sauvegarde' };
+    const K = { kick: 'Déconnexion', kick_all: 'Tout le monde', reboot: 'Redémarrage', kick_user: 'Code repris', backup: 'Sauvegarde' };
     v.innerHTML = `${back()}<div class="card"><div class="kv">
         <span>Modèle</span><b>${esc(s.board || '—')}</b><span>RouterOS</span><b>${esc(s.version || '—')}</b><span>N° de série</span><b>${esc(s.serial || '—')}</b>
-        <span>Dernière synchro</span><b>${ago(z.last_sync_at)}</b><span>Internet</span><b>${!z.wan2_port ? '🛰️ Starlink' : z.wan === '2' ? '📶 4G de secours' : '🛰️ Starlink · secours 4G prêt'}</b>
+        <span>Dernière synchro</span><b>${ago(z.last_sync_at)}</b><span>Internet</span><b>${!z.wan2_port ? 'Starlink' : z.wan === '2' ? '4G de secours' : 'Starlink · secours 4G prêt'}</b>
         <span>Heure</span><b>${cmd.ntp ? (/synchronized/i.test(cmd.ntp) ? '🟢 automatique' : '🟠 ' + esc(cmd.ntp)) : '—'}</b>
         <span>Dernière sauvegarde</span><b>${esc(cmd.backup_at || '—')}</b><span>Codes sur le routeur</span><b>${N(s.users)}</b></div></div>
       <div class="actions" style="margin-bottom:12px">
@@ -812,7 +812,7 @@
   const AUD = { all: 'tout le monde', trial: 'essai gratuit', paid: 'clients payants' };
   // où la pub passe, et si elle y est en ligne maintenant
   const chOf = (a) => (a.on_portal === false ? 'app' : a.on_app === false ? 'portal' : 'both');
-  const chTxt = (a) => [a.on_portal !== false ? `📶 Portail${a.live_portal ? ' ●' : ''}` : '', a.on_app !== false ? `📱 Mon Wi-Fi${a.live_app ? ' ●' : ''}` : ''].filter(Boolean).join(' + ');
+  const chTxt = (a) => [a.on_portal !== false ? `Portail${a.live_portal ? ' ●' : ''}` : '', a.on_app !== false ? `Mon Wi-Fi${a.live_app ? ' ●' : ''}` : ''].filter(Boolean).join(' + ');
   // terminée partout où elle est diffusée (sa date de fin est passée) : à prolonger ou supprimer
   const adOver = (a) => { const past = (d) => d && new Date(d) <= new Date();
     return (a.on_portal === false || past(a.ends_at)) && (a.on_app === false || past(a.app_own ? a.app_ends_at : a.ends_at)); };
@@ -842,8 +842,8 @@
             : `<span>Période</span><b>${per(a.starts_at, a.ends_at)}</b>`}
           <span>Vues aujourd'hui</span><b>${N(a.views_today)}</b><span>Vues / clics 30 j</span><b>${N(a.views_30)} / ${N(a.clicks_30)}</b>
           <span>Taux de clic</span><b>${a.views_30 ? (a.clicks_30 / a.views_30 * 100).toFixed(1).replace('.', ',') + ' %' : '—'}</b></div>
-        <div class="stack"><button class="btn soft" data-e>✏️ Modifier</button><button class="btn ${a.active ? 'ghost' : ''}" data-t>${a.active ? '⏸ Mettre en pause' : '▶ Activer'}</button>
-          <button class="btn danger" data-d>🗑 Supprimer</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn soft" data-e>Modifier</button><button class="btn ${a.active ? 'ghost' : ''}" data-t>${a.active ? 'Mettre en pause' : 'Activer'}</button>
+          <button class="btn danger" data-d>Supprimer</button></div>`, (el, close) => {
         $('[data-e]', el).onclick = () => { close(); adSheet(a, v); };
         $('[data-t]', el).onclick = async () => { try { await api('/ads/' + a.id, { method: 'PATCH', body: { zone: S.zone, active: !a.active } }); close(); toast('Enregistré ✓'); VIEWS.ads(v); } catch (x) { oops(x); } };
         $('[data-d]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer cette publicité ?', 'Ses statistiques seront perdues.', 'Supprimer', true)) return;
@@ -892,7 +892,7 @@
       <label class="f">Image</label><input class="in" id="ai" type="file" accept="image/*">
       <img id="ap" alt="" style="max-width:100%;max-height:160px;border-radius:12px;margin-top:8px;${a ? '' : 'display:none'}" src="${esc(a?.image || '')}">
       <label class="f">Vidéo (facultatif, MP4, 10 Mo max)</label><input class="in" id="av" type="file" accept="video/*">
-      <p class="note" id="avi">${a?.video_v ? '🎬 Vidéo en ligne (' + (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo). Choisis-en une autre pour la remplacer.' : 'Sans image choisie, une image de la vidéo sert d’aperçu.'}</p>
+      <p class="note" id="avi">${a?.video_v ? 'Vidéo en ligne (' + (a.video_size / 1048576).toFixed(1).replace('.', ',') + ' Mo). Choisis-en une autre pour la remplacer.' : 'Sans image choisie, une image de la vidéo sert d’aperçu.'}</p>
       ${a?.video_v ? '<label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="avd" style="width:20px;height:20px"> Retirer la vidéo</label>' : ''}
       <label class="f">Texte (facultatif)</label><input class="in" id="ax" maxlength="120" value="${esc(a?.text || '')}">
       <label class="f">Où la diffuser</label>${sel('ach', [['both', 'Portail du Wi-Fi et application Mon Wi-Fi'], ['portal', 'Portail du Wi-Fi seulement'], ['app', 'Application Mon Wi-Fi seulement']], a ? chOf(a) : 'both')}
@@ -969,7 +969,7 @@
     });
   }
 
-  // ---------- promos gratuites (gérant) : bouton « 🎁 J'en profite » sur le portail
+  // ---------- promos gratuites (gérant) : bouton « J'en profite » sur le portail
   VIEWS.promos = async (v) => {
     setTitle('Promos gratuites', zoneObj().name);
     const list = await api(`/promos?${zq()}`);
@@ -980,23 +980,23 @@
       : o.ends_at && new Date(o.ends_at) <= new Date() ? '<span class="badge b-mu">terminée</span>' : '<span class="badge b-mu">programmée</span>';
     v.innerHTML = `${back()}<button class="btn" id="np" style="margin-bottom:12px">${I('plus')} Nouvelle promo</button>
       <div class="list">${list.length ? list.map((o, i) => `<div class="item" data-i="${i}">
-        <div class="tx"><b>🎁 ${esc(o.title)} ${st(o)}</b><span>${o.shared ? 'Code <b>' + esc(o.code) + '</b> · ' + o.shared_users + ' pers. à la fois · ' + esc(o.desc.replace(/^Internet gratuit /, '')) : esc(o.desc.replace(/^Internet gratuit /, '')) + ' · ' + (o.repeat === 'daily' ? '1 fois / jour' : '1 fois / téléphone')}</span></div>
+        <div class="tx"><b>${esc(o.title)} ${st(o)}</b><span>${o.shared ? 'Code <b>' + esc(o.code) + '</b> · ' + o.shared_users + ' pers. à la fois · ' + esc(o.desc.replace(/^Internet gratuit /, '')) : esc(o.desc.replace(/^Internet gratuit /, '')) + ' · ' + (o.repeat === 'daily' ? '1 fois / jour' : '1 fois / téléphone')}</span></div>
         <div class="rt">${o.shared ? '<b>🔑</b><span class="note">partagé</span>' : `<b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span class="note">codes donnés</span>`}</div></div>`).join('') : emptyBox('ticket', 'Aucune promo.')}</div>
-      <p class="note">Pendant la promo, le portail affiche « 🎁 J'en profite » : le client reçoit un code gratuit et il est connecté tout seul.
+      <p class="note">Pendant la promo, le portail affiche « J'en profite » : le client reçoit un code gratuit et il est connecté tout seul.
         Une pub « Clients de l'essai gratuit » s'affiche juste avant, s'il y en a une.</p>`;
     bindBack(v);
     $('#np', v).onclick = () => promoSheet(null, v);
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const o = list[+it.dataset.i];
-      sheet(`<h2>🎁 ${esc(o.title)}</h2><div class="sub">${esc(o.desc)}</div>
+      sheet(`<h2>${esc(o.title)}</h2><div class="sub">${esc(o.desc)}</div>
         <div class="kv"><span>État</span><b>${st(o)}</b>${o.shared ? `<span>Code partagé</span><b style="font-size:18px;letter-spacing:1px">${esc(o.code)}</b><span>En même temps</span><b>${o.shared_users} personnes</b><span>Sur le routeur</span><b>${o.code_gone ? '⚠️ code supprimé : touche « Modifier » et choisis un nouveau code' : o.code_status === 'sold' || o.code_status === 'free' ? 'oui' : 'envoi en cours…'}</b>` : ''}<span>Combien de fois</span><b>${o.repeat === 'daily' ? 'une fois par jour et par téléphone' : 'une fois par téléphone'}</b>
           <span>Débit</span><b>${o.rate_down_k / 1000} Mbit/s</b>
           <span>Période</span><b>${o.starts_at ? dt(o.starts_at) : 'maintenant'} → ${o.ends_at ? dt(o.ends_at) : 'sans fin'}</b>
           <span>Codes donnés</span><b>${N(o.claims)}${o.max_claims ? ' / ' + N(o.max_claims) : ''}</b><span>Aujourd'hui</span><b>${N(o.claims_today)}</b>
           <span>Déjà utilisés</span><b>${N(o.used)}</b></div>
-        <div class="stack"><button class="btn soft" data-e>✏️ Modifier</button><button class="btn ${o.active ? 'ghost' : ''}" data-t>${o.active ? '⏸ Arrêter la promo' : '▶ Relancer'}</button>
-          <button class="btn danger" data-d>🗑 Supprimer</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn soft" data-e>Modifier</button><button class="btn ${o.active ? 'ghost' : ''}" data-t>${o.active ? 'Arrêter la promo' : 'Relancer'}</button>
+          <button class="btn danger" data-d>Supprimer</button></div>`, (el, close) => {
         $('[data-e]', el).onclick = () => { close(); promoSheet(o, v); };
         $('[data-t]', el).onclick = async () => { try { await api('/promos/' + o.id, { method: 'PATCH', body: { zone: S.zone, active: !o.active } }); close(); toast('Enregistré ✓'); VIEWS.promos(v); } catch (x) { oops(x); } };
         $('[data-d]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer cette promo ?', 'Les codes déjà donnés restent valables jusqu\u2019à leur fin.', 'Supprimer', true)) return;
@@ -1009,7 +1009,7 @@
     const m = /^(\d+)([hd])$/.exec(o?.uptime || '') || [];
     const fixed = o && !o.shared ? 'disabled' : '', sh0 = !o || o.shared;   // code partagé : tout reste modifiable
     sheet(`<h2>${o ? 'Modifier la promo' : 'Nouvelle promo gratuite'}</h2>
-      ${o ? '' : `<label class="f">Type de promo</label><select class="in" id="pk"><option value="shared">Code partagé affiché sur le portail</option><option value="perso">Un code par téléphone (🎁 J'en profite)</option></select>`}
+      ${o ? '' : `<label class="f">Type de promo</label><select class="in" id="pk"><option value="shared">Code partagé affiché sur le portail</option><option value="perso">Un code par téléphone (J'en profite)</option></select>`}
       ${!sh0 ? '' : `<div id="psh"><label class="f">Personnes connectées en même temps</label><input class="in" id="pn" type="number" inputmode="numeric" value="${o?.shared_users || 100}">
       <label class="f">Code (facultatif)</label><input class="in" id="pc" maxlength="8" value="${esc(o?.code || '')}" placeholder="vide = créé tout seul" style="text-transform:uppercase">
       <p class="note">Le code s'affiche en grand sur le portail : le client le copie ou touche « Me connecter ». Valable pour tout le monde jusqu'à la fin du délai, compté dès le début de la promo. La promo se termine toute seule à la fin du code ; pour l'arrêter plus tôt : « Arrêter la promo ».</p></div>`}
@@ -1024,7 +1024,7 @@
       <label class="f">Nombre max de bénéficiaires (facultatif)</label><input class="in" id="px" type="number" inputmode="numeric" value="${o?.max_claims || ''}" placeholder="vide = sans limite">
       <label class="f">Début (facultatif)</label><input class="in" id="p1" type="datetime-local" value="${loc(o?.starts_at)}">
       <label class="f">Fin (facultatif)</label><input class="in" id="p2" type="datetime-local" value="${loc(o?.ends_at)}">
-      <div class="stack"><button class="btn" id="pg">${o ? 'Enregistrer' : '🎁 Lancer la promo'}</button></div>`, (el, close) => {
+      <div class="stack"><button class="btn" id="pg">${o ? 'Enregistrer' : 'Lancer la promo'}</button></div>`, (el, close) => {
       const pk = $('#pk', el);
       const pkSync = () => { if (!pk) return; const sh = pk.value === 'shared'; $('#psh', el).hidden = !sh;
         ['#pv', '#pm', '#pp', '#px', '#p2'].forEach((q) => { const x = $(q, el); x.hidden = sh; if (x.previousElementSibling?.classList.contains('f')) x.previousElementSibling.hidden = sh; }); };
@@ -1082,7 +1082,7 @@
     const [d, h] = String(t || '').split(' '); const [y, m, j] = d.split('-');
     return step === 'hour' ? `${j}/${m} à ${h} h` : step === 'week' ? `semaine du ${j}/${m}` : step === 'month' ? `${MOIS[+m - 1]} ${y}` : `${j}/${m}`;
   }
-  const UPER = [['today', 'Aujourd\'hui'], ['yday', 'Hier'], ['7', '7 jours'], ['30', '30 jours'], ['month', 'Ce mois'], ['quarter', 'Trimestre'], ['year', 'Année'], ['custom', '📅 Dates']];
+  const UPER = [['today', 'Aujourd\'hui'], ['yday', 'Hier'], ['7', '7 jours'], ['30', '30 jours'], ['month', 'Ce mois'], ['quarter', 'Trimestre'], ['year', 'Année'], ['custom', 'Dates']];
   const USTEP = [['', 'Auto'], ['hour', 'Heure'], ['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois']];
   const STEP_L = { hour: 'heure', day: 'jour', week: 'semaine', month: 'mois' };
   let uPer = 'today', uFrom = '', uTo = '', uStep = '', uOrder = 'desc';
@@ -1103,7 +1103,7 @@
   const barsHtml = (series, step) => { const mx = Math.max(1, ...series.map((x) => x.dl + x.ul));
     return `<div class="bars">${series.map((x) => `<div title="${tLabel(x.t, step)} : ${bytes(x.dl + x.ul)} (↓ ${bytes(x.dl)} · ↑ ${bytes(x.ul)}) · ${N(x.users)} client(s)" style="height:${Math.round((x.dl + x.ul) / mx * 100)}%"></div>`).join('')}</div>
       <div class="bars-l"><span>${series[0] ? tLabel(series[0].t, step) : ''}</span><span>${series.length ? tLabel(series[series.length - 1].t, step) : ''}</span></div>`; };
-  const who = (c) => c.kind === 'essai' ? '🎁 Essai gratuit' : `<span class="code">${esc(c.login)}</span>`;
+  const who = (c) => c.kind === 'essai' ? 'Essai gratuit' : `<span class="code">${esc(c.login)}</span>`;
   const whoSub = (c) => c.kind === 'compte' ? '👤 ' + esc(c.label || 'Compte client') : c.kind === 'essai' ? esc(c.login) : esc(c.label || 'Code');
 
   VIEWS.usage = async (v) => {
@@ -1129,7 +1129,7 @@
         <div class="chips" id="us">${USTEP.map(([k, l]) => `<button class="chip ${uStep === k ? 'on' : ''}" data-st="${k}">${l}</button>`).join('')}</div>
         ${barsHtml(d.series, d.step)}</div>
       <div class="sec-title" id="urk" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Classement des clients</span>
-        <button class="chip on" id="uo">${uOrder === 'desc' ? '⬇ Plus gros d\'abord' : '⬆ Plus petits d\'abord'}</button></div>
+        <button class="chip on" id="uo">${uOrder === 'desc' ? 'Plus gros d\'abord' : 'Plus petits d\'abord'}</button></div>
       <div class="list" id="ul">${d.top.length ? d.top.map((c, i) => `<div class="item" data-i="${i}"><div class="av" style="font-weight:800;font-size:14px">${i + 1}</div>
         <div class="tx"><b>${who(c)} ${c.limit ? '<span class="badge b-warn">bridé</span>' : ''}</b><span>${whoSub(c)} · ↓ ${bytes(c.dl)} · ↑ ${bytes(c.ul)}</span>
           <div class="prog"><div style="width:${Math.max(2, Math.round(c.total / top * 100))}%;background:var(--brand2)"></div></div></div>
@@ -1154,7 +1154,7 @@
         <span>Jours d'utilisation</span><b>${N(c.days)}</b><span>Appareil</span><b>${esc(c.mac || '—')}</b>
         ${c.limit ? `<span>Débit limité</span><b>↓ ${c.limit.down_k / 1000} · ↑ ${c.limit.up_k / 1000} Mbit/s${c.limit.expires_at ? ' jusqu\'au ' + dt(c.limit.expires_at) : ''}</b>` : ''}</div>
       ${d && d.series.length > 1 ? `<div style="margin:10px 0">${barsHtml(d.series, d.step)}</div>` : ''}
-      <div class="stack">${c.kind === 'essai' ? '' : c.limit ? '<button class="btn soft" data-un>✅ Retirer la limite de débit</button>' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}
+      <div class="stack">${c.kind === 'essai' ? '' : c.limit ? '<button class="btn soft" data-un>Retirer la limite de débit</button>' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}
         ${c.mac ? `<button class="btn ghost" data-k>${I('plug')} Déconnecter (il garde son temps)</button>` : ''}
         ${c.kind === 'code' ? `<button class="btn ghost" data-c>${I('ticket')} Voir le code</button>` : ''}</div>`, (el, close) => {
       if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.login, () => VIEWS.usage(v)); };
@@ -1344,7 +1344,7 @@
       sheet(`<h2 class="code" style="font-size:26px">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
         <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b></div>
         <div class="stack"><div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
-          ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? '✅ Réactiver' : '⛔ Suspendre'}</button>` : ''}</div>`, (el, close) => {
+          ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</div>`, (el, close) => {
         $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, c.phone && !c.phone.includes('•') ? c.phone : '');
         if ($('[data-s]', el)) $('[data-s]', el).onclick = async () => { try { await api('/codes/disable', { body: { code: c.code, disabled: !c.disabled } }); close(); toast('Enregistré ✓'); VIEWS.rcodes(v); } catch (x) { oops(x); } };
       });
@@ -1483,7 +1483,7 @@
         <div class="grid2" style="margin-top:8px"><a class="btn soft" href="sms:+${tel}" style="text-decoration:none">SMS</a><button class="btn soft" id="ccp">Copier le numéro</button></div>
         <div class="sec-title" style="margin-top:14px">Ses codes</div>
         <div class="list">${codes.map((k) => `<div class="item" style="cursor:default"><div class="tx"><b class="code">${esc(k.code)}</b><span>${esc(k.label)} · ${st(k)}${k.data_b > 0 ? ' · ' + vol(k.data_b) : ''} · ${dt(k.first_used_at || k.sold_at)}</span></div></div>`).join('') || '<p class="note">Aucun code dans cette zone.</p>'}</div>
-        ${adm ? '<div class="stack"><button class="btn ghost" id="cpin">🔒 Code de verrouillage oublié : en donner un nouveau</button></div>' : ''}`, (el) => {
+        ${adm ? '<div class="stack"><button class="btn ghost" id="cpin">Code de verrouillage oublié : en donner un nouveau</button></div>' : ''}`, (el) => {
         $('#ccp', el).onclick = () => copy('+' + tel);
         if ($('#cpin', el)) $('#cpin', el).onclick = async () => {
           if (!await confirmSheet('Nouveau code de verrouillage ?', 'Un code à 4 chiffres est créé : donne-le au client au téléphone. Il pourra le changer dans Mon Wi-Fi. Vérifie bien que c’est lui.', 'Créer le code')) return;
@@ -1502,9 +1502,9 @@
     const z = adm ? zoneObj() : null, PO = [['wave', '🔵 Wave'], ['orange', '🟠 Orange Money'], ['mtn', '🟡 MTN MoMo'], ['moov', '🔵 Moov Money']];
     const zo = z ? { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) } : {}, zn = (z && z.pay_nums) || {};
     const hl = z ? await fetch('/api/health', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})) : {};
-    const opsCard = z ? `<details class="item" style="display:block;cursor:default" ${Object.keys(zn).length ? '' : 'open'}><summary style="font-weight:800;cursor:pointer;padding:4px 0">💳 Moyens de paiement proposés aux clients</summary>
+    const opsCard = z ? `<details class="item" style="display:block;cursor:default" ${Object.keys(zn).length ? '' : 'open'}><summary style="font-weight:800;cursor:pointer;padding:4px 0">Moyens de paiement proposés aux clients</summary>
       <p class="note" style="margin:8px 0">Coche ceux que les clients peuvent choisir, décoche pour les retirer. Mets le <b>numéro qui reçoit</b> l'argent : le client y envoie le montant, puis tu valides ici.</p>
-      <p class="note" style="margin:8px 0;font-weight:700;color:${hl.wave === 'automatique' ? '#18876C' : 'inherit'}">${hl.wave === 'automatique' ? '✅ Wave : paiement confirmé automatiquement (le code s’affiche tout seul).' : 'Wave automatique : pas encore branché (clé API Wave à mettre sur Railway).'}</p>
+      <p class="note" style="margin:8px 0;font-weight:700;color:${hl.wave === 'automatique' ? '#18876C' : 'inherit'}">${hl.wave === 'automatique' ? 'Wave : paiement confirmé automatiquement (le code s’affiche tout seul).' : 'Wave automatique : pas encore branché (clé API Wave à mettre sur Railway).'}</p>
       ${PO.map(([k, l]) => `<div style="display:flex;gap:10px;align-items:center;margin:8px 0"><label style="display:flex;gap:10px;align-items:center;font-weight:700;min-width:150px"><input type="checkbox" data-po="${k}" ${zo[k] ? 'checked' : ''} style="width:22px;height:22px"> ${l}</label>
         <input class="in" data-pn="${k}" value="${esc(zn[k] || '')}" placeholder="Numéro qui reçoit" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0;margin:0"></div>`).join('')}
       <button class="btn" id="poSave" style="margin-top:8px">Enregistrer</button></details>` : '';
@@ -1553,7 +1553,7 @@
     const bub = (m, first, seen) => {
       const me = !!m.from_admin, body = m.code ? m.body.replace(/^🎟️\s*/, '') : m.body;
       return `<div class="bb${me ? ' me' : ''}${first ? ' first' : ''}${m.pend ? ' pend' : ''}">${me && first ? `<div class="au">${esc(m.author || 'Gérant')}</div>` : ''}`
-        + `<span class="tx">${esc(body)}</span>${m.code ? `<div class="cd">🎟️ ${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : ''}`
+        + `<span class="tx">${esc(body)}</span>${m.code ? `<div class="cd">${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : ''}`
         + `<span class="mt">${m.pend ? '' : hm(m.created_at)}${me ? ` <span class="tk${seen ? ' seen' : ''}">${m.pend ? '🕓' : '✓✓'}</span>` : ''}</span></div>`;
     };
     const thread = (x) => {
@@ -1578,7 +1578,7 @@
         ${tel ? `<a class="ch-ic" href="tel:+${tel}" aria-label="Appeler">📞</a>` : ''}<button class="ch-ic" id="cm" aria-label="Menu">⋮</button></header>
       <div class="ch-menu" id="cmenu" hidden>
         <button id="mclose">${t.closed ? '↺ Rouvrir la conversation' : '✓ Marquer comme terminée'}</button>
-        ${tel ? `<a href="https://wa.me/${tel}" target="_blank" rel="noopener">💬 Écrire sur WhatsApp</a><button id="ccopy">📋 Copier le numéro</button>` : ''}
+        ${tel ? `<a href="https://wa.me/${tel}" target="_blank" rel="noopener">Écrire sur WhatsApp</a><button id="ccopy">Copier le numéro</button>` : ''}
         <div style="padding:8px 18px;color:var(--muted);font-size:12.5px">Conversation ouverte ${dt(t.created_at)}</div></div>
       <div class="ch-body" id="mth">${thread(d)}</div>
       <button class="ch-down" id="cdown" hidden aria-label="Derniers messages">⌄</button>
@@ -1655,7 +1655,7 @@
         if (adm) plans = (await api('/paylinks?' + zq()).catch(() => [])).filter((x) => x.active).map((x) => ({ ...x, stock: 1 }));
         else { const me = await loadMe(); if (!me.perms?.sell) { box.innerHTML = `<p class="note">Le gérant ne t'a pas donné le droit de vendre des codes.</p>`; return; } plans = me.offers; }
         let chosen = null, armed = false;
-        box.innerHTML = `<b>🎟️ Vendre un forfait à ${esc(t.name)}</b><div class="note">${adm ? 'La vente est enregistrée' : 'Le prix coûtant est débité de ton solde'} et le code arrive dans sa conversation Mon Wi-Fi.</div>
+        box.innerHTML = `<b>Vendre un forfait à ${esc(t.name)}</b><div class="note">${adm ? 'La vente est enregistrée' : 'Le prix coûtant est débité de ton solde'} et le code arrive dans sa conversation Mon Wi-Fi.</div>
           <div class="offers" style="margin:8px 0">${plans.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>${o.cost != null ? `<small>tu paies ${F(o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small>` : ''}</button>`).join('') || '<p class="note">Aucun forfait.</p>'}</div>
           ${adm ? '<select class="in" id="mpm"><option value="ESPECES">Payé en espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>' : ''}
           <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mps" disabled>Choisis un forfait</button></div>`;
@@ -1675,7 +1675,7 @@
         };
       };
       const codeView = () => {
-        box.innerHTML = `<b>🔑 Envoyer un code déjà vendu</b><input class="in" id="mpc" placeholder="Code du ticket" autocapitalize="characters" style="text-transform:uppercase;margin-top:8px">
+        box.innerHTML = `<b>Envoyer un code déjà vendu</b><input class="in" id="mpc" placeholder="Code du ticket" autocapitalize="characters" style="text-transform:uppercase;margin-top:8px">
           <div class="grid2" style="margin-top:8px"><button class="btn ghost" data-pm="menu">Retour</button><button class="btn" id="mpcs">Envoyer</button></div>`;
         $('#mpcs', box).onclick = async () => {
           const code = $('#mpc', box).value.trim(); if (!code) return;
@@ -1691,7 +1691,7 @@
   VIEWS.rmoves = async (v) => {
     setTitle('Mon solde', S.me?.name);
     const m = await api('/moves');
-    const K = { credit: '💰 Solde rechargé', retrait: '↩️ Retrait', vente: '🎟️ Vente', recharge: '👤 Recharge compte', commission: '🏬 Part sur un détaillant', transfert: '➡️ Transfert', reprise: '⬅️ Reprise' };
+    const K = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', commission: 'Part sur un détaillant', transfert: 'Transfert', reprise: 'Reprise' };
     v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
       <div class="rt"><b style="color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}</b><span class="note">solde ${F(x.balance_after)}</span></div></div>`).join('') || emptyBox('wallet', 'Aucun mouvement.')}</div>`;
     bindBack(v);
@@ -1730,8 +1730,8 @@
         <button class="btn" data-t style="margin-top:10px">${I('wallet')} Transférer</button>
         <label class="f">Ses droits</label><div>${boxes(x.perms)}</div>
         <label class="f">Sa commission (%)</label><input class="in" id="tc" type="number" inputmode="decimal" value="${x.commission_pct}">
-        <div class="stack"><button class="btn soft" data-s>Enregistrer droits et commission</button><button class="btn ghost" data-p>🔑 Nouveau mot de passe</button>
-          <button class="btn ${x.active ? 'danger' : 'soft'}" data-a>${x.active ? '⛔ Suspendre' : '✅ Réactiver'}</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn soft" data-s>Enregistrer droits et commission</button><button class="btn ghost" data-p>Nouveau mot de passe</button>
+          <button class="btn ${x.active ? 'danger' : 'soft'}" data-a>${x.active ? 'Suspendre' : 'Réactiver'}</button></div>`, (el, close) => {
         $('[data-t]', el).onclick = async () => { const a = parseInt($('#ta', el).value, 10); if (!a) return toast('Entre un montant', true);
           try { await api(`/subs/${x.id}/credit`, { body: { amount: a } }); close(); toast('Transfert fait ✓'); loadMe(); VIEWS.rsubs(v); } catch (er) { oops(er); } };
         $('[data-s]', el).onclick = async () => { const perms = {}; $$('[data-pk]', el).forEach((c) => { perms[c.dataset.pk] = c.checked; });

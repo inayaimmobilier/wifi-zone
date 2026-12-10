@@ -126,7 +126,7 @@ function idDone(r) {
   if (prev !== WHO.id) { LS.set('mwCodes', null); LS.set('mwToken', null); TOKEN = null; LS.set('mwWaveAuto', null); }
   if (r.follow && !TOKEN) { TOKEN = r.follow; LS.set('mwToken', TOKEN); }
   $('idScr').hidden = true;
-  toast('Bienvenue ' + (WHO.first_name || '') + ' 👋');
+  toast('Bienvenue ' + (WHO.first_name || '') + '');
   TOKEN ? start() : showLogin();
 }
 function idReset(msg) {
@@ -164,7 +164,7 @@ function renderWho() {
   const n = `${WHO.first_name || ''} ${WHO.last_name || ''}`.trim();
   $('mWho').hidden = false;
   $('mWho').innerHTML = `<div class="who"><div class="av">${esc((n || '?')[0].toUpperCase())}</div><div><b>${esc(n)}</b><small>+${esc(WHO.phone)}</small></div></div>
-    <div class="who-acts"><button type="button" id="wName">✏️ Mon nom</button><button type="button" id="wPin">🔒 Mon code</button><button type="button" id="wOut">↺ Changer de compte</button></div>`;
+    <div class="who-acts"><button type="button" id="wName">Mon nom</button><button type="button" id="wPin">Mon code</button><button type="button" id="wOut">↺ Changer de compte</button></div>`;
   $('wOut').onclick = idLogout;
   $('wName').onclick = () => {
     sheet(`<h3>Mon nom</h3><label for="wL">Nom</label><input id="wL" value="${esc(WHO.last_name || '')}" maxlength="40"><label for="wF">Prénoms</label><input id="wF" value="${esc(WHO.first_name || '')}" maxlength="40">
@@ -248,8 +248,8 @@ async function showLogin() {
 function renderPromos(list, here) { $('gPromos').innerHTML = promoCards(list); }
 function promoCards(list) {
   return list.map((p, i) => p.c
-    ? `<div class="gpromo"><b>🎉 ${esc(p.t)}</b><div class="small muted">${esc(String(p.d || '').replace('Internet gratuit, code valable', 'Gratuit · valable'))}</div><div class="pc">${esc(p.c)}</div><button class="btn" data-pcode="${esc(p.c)}" style="margin-top:6px">Utiliser ce code gratuit</button></div>`
-    : `<div class="gpromo"><b>🎉 ${esc(p.t)}</b><div class="small muted">${esc(p.d || '')}${p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone'}</div><button class="btn" data-pfree="${i}" style="margin-top:10px">🎁 J’en profite</button></div>`).join('');
+    ? `<div class="gpromo"><b>${esc(p.t)}</b><div class="small muted">${esc(String(p.d || '').replace('Internet gratuit, code valable', 'Gratuit · valable'))}</div><div class="pc">${esc(p.c)}</div><button class="btn" data-pcode="${esc(p.c)}" style="margin-top:6px">Utiliser ce code gratuit</button></div>`
+    : `<div class="gpromo"><b>${esc(p.t)}</b><div class="small muted">${esc(p.d || '')}${p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone'}</div><button class="btn" data-pfree="${i}" style="margin-top:10px">J’en profite</button></div>`).join('');
 }
 document.addEventListener('click', async (e) => {
   const c = e.target.closest('[data-pcode]');
@@ -276,7 +276,7 @@ const ADS = (() => {
     else if (a.link_kind === 'whatsapp') openOut('https://wa.me/' + a.link + '?text=' + encodeURIComponent('Bonjour, je vous contacte pour : ' + a.title));
     else if (a.link_kind === 'url') openOut(a.link);
   }
-  const CTA = { tel: '📞 Appeler', whatsapp: '💬 WhatsApp', url: '🔗 En savoir plus' };
+  const CTA = { tel: 'Appeler', whatsapp: 'WhatsApp', url: 'En savoir plus' };
   function media(a, loop, onEnd) {
     const w = document.createElement('div'); w.className = 'media';
     const im = document.createElement('img'); im.alt = ''; im.src = a.image;
@@ -424,7 +424,7 @@ function render() {
     const plan = Math.max(m.plan_s || 0, left, 1);
     $('hBar').style.width = m.expired ? '100%' : m.expires_at ? Math.min(100, Math.max(0, Math.round((1 - left / plan) * 100))) + '%' : '0%';
     if (s && s.up > 0) foot.push(`connecté depuis ${dhm(s.up)}`);
-    if (m.ext_s > 0) foot.push(`⏩ prolongé de ${dhm(m.ext_s)}`);
+    if (m.ext_s > 0) foot.push(`prolongé de ${dhm(m.ext_s)}`);
   } else {
     $('hLbl').textContent = 'Ton code ' + m.code;
     const left = s && s.left ? s.left : null;
@@ -442,9 +442,9 @@ function render() {
   if (go) $('hGo').href = acctLink(m);
   // ---- message utile
   let note = '';
-  if (acct && m.ext_min_mb && m.ext_h && !m.ext_at && !m.expired) note = `🎁 Si tu utilises moins de ${mo(m.ext_min_mb)} avant la fin de ton délai, il est prolongé de ${dhm(m.ext_h * 3600)} automatiquement.`;
-  if (!isApp) note = (note ? note + '<br>' : '') + (isIOS ? '📲 Installe Mon Wi-Fi : touche le bouton Partager de Safari, puis « Sur l’écran d’accueil ».'
-    : '📲 <a class="link" href="/client/MonWiFi.apk">Télécharge l’application Android</a> pour l’avoir toujours sous la main.');
+  if (acct && m.ext_min_mb && m.ext_h && !m.ext_at && !m.expired) note = `Si tu utilises moins de ${mo(m.ext_min_mb)} avant la fin de ton délai, il est prolongé de ${dhm(m.ext_h * 3600)} automatiquement.`;
+  if (!isApp) note = (note ? note + '<br>' : '') + (isIOS ? 'Installe Mon Wi-Fi : touche le bouton Partager de Safari, puis « Sur l’écran d’accueil ».'
+    : '<a class="link" href="/client/MonWiFi.apk">Télécharge l’application Android</a> pour l’avoir toujours sous la main.');
   $('hNote').innerHTML = note; $('hNote').hidden = !note;
   // ---- données
   const limit = !acct && m.data_mb ? m.data_mb * 1048576 : acct && m.ext_min_mb ? m.ext_min_mb * 1048576 : 0;
@@ -457,9 +457,9 @@ function render() {
       <i style="height:${Math.max(4, Math.round(d.b / max * 70))}px"></i><span>${new Date(d.day + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</span></div>`).join('')}</div>`;
   // ---- recharges
   $('hPays').hidden = !(acct && m.payments.length);
-  if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${p.method === 'CODE' ? '🎟️ code' : F(p.amount)}</b></div>`).join('');
+  if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${p.method === 'CODE' ? 'code' : F(p.amount)}</b></div>`).join('');
   $('hRedeem').hidden = $('bRedeem').hidden = false;
-  $('hRedeem').textContent = $('bRedeem').textContent = acct ? '🎟️ J’ai un code : l’ajouter à mon compte' : canStack() ? '🎟️ J’ai un nouveau code : ajouter son temps au mien' : '🎟️ J’ai un nouveau code';
+  $('hRedeem').textContent = $('bRedeem').textContent = acct ? 'J’ai un code : l’ajouter à mon compte' : canStack() ? 'J’ai un nouveau code : ajouter son temps au mien' : 'J’ai un nouveau code';
   renderFeed(); renderBuy(); renderMe();
 }
 
@@ -467,8 +467,8 @@ function render() {
 const seen = new Set();
 function adHtml(a) {
   const vid = a.video_v ? `/api/ad/video/${a.id}?v=${encodeURIComponent(a.video_v)}` : '';
-  const cta = a.link_kind === 'tel' ? `<a class="cta" href="tel:+${esc(a.link)}" data-adc="${a.id}">📞 Appeler</a>`
-    : a.link_kind === 'whatsapp' ? `<a class="cta" href="https://wa.me/${esc(a.link)}?text=${encodeURIComponent('Bonjour, je vous contacte pour : ' + a.title)}" target="_blank" rel="noopener" data-adc="${a.id}">💬 WhatsApp</a>`
+  const cta = a.link_kind === 'tel' ? `<a class="cta" href="tel:+${esc(a.link)}" data-adc="${a.id}">Appeler</a>`
+    : a.link_kind === 'whatsapp' ? `<a class="cta" href="https://wa.me/${esc(a.link)}?text=${encodeURIComponent('Bonjour, je vous contacte pour : ' + a.title)}" target="_blank" rel="noopener" data-adc="${a.id}">WhatsApp</a>`
     : a.link_kind === 'url' ? `<a class="cta" href="${esc(a.link)}" target="_blank" rel="noopener" data-adc="${a.id}">Voir l’offre →</a>` : '';
   return `<article class="ad" data-ad="${a.id}"><div class="media">${vid
     ? `<video src="${vid}" poster="${esc(a.image)}" preload="none" playsinline webkit-playsinline controls controlslist="nodownload"></video>`
@@ -478,7 +478,7 @@ function adHtml(a) {
 function renderFeed() {
   const ads = FEED?.ads || [];
   if (renderFeed.k !== ads.map((a) => a.id).join()) { renderFeed.k = ads.map((a) => a.id).join(); ADS.set(ads, $('hBan')); }
-  // promos gratuites d'abord (🎁 J'en profite / code gratuit), puis les publicités
+  // promos gratuites d'abord (J'en profite / code gratuit), puis les publicités
   const pr = FEED?.promos || [], pc = promoCards(pr);
   $('hRail').innerHTML = pr.map((p) => `<div style="flex:0 0 86%">${promoCards([p])}</div>`).join('') + ads.slice(0, 6).map(adHtml).join('')
     || '<div class="empty" style="flex:1">Aucune promo pour le moment.</div>';
@@ -490,7 +490,7 @@ document.addEventListener('click', (e) => { const c = e.target.closest('[data-ad
 document.addEventListener('play', (e) => { document.querySelectorAll('video').forEach((v) => { if (v !== e.target) v.pause(); }); }, true);
 
 // ---------- acheter / recharger
-const ICON = { smartphone: '📱', ordinateur: '💻', tv: '📺', famille: '👨‍👩‍👧' };
+const ICON = { smartphone: 'TÉL', ordinateur: 'PC', tv: 'TV', famille: 'TOUS' };   // tampon du ticket : type d'appareil
 // Ajouter un code (ticket) à son compte : le forfait du code s'ajoute au crédit du compte
 // code suivi encore valable : le temps d'un nouveau code s'y ajoute (sinon le nouveau code sert seul)
 const canStack = () => ME && ME.kind === 'code' && !ME.expired && !ME.disabled;
@@ -539,9 +539,9 @@ function renderBuy() {
   $('bTtl').textContent = acct ? 'Recharger mon compte' : 'Acheter un code';
   $('bLead').textContent = acct ? 'Le temps s’ajoute à ton crédit. Paie par Mobile Money, c’est immédiat.' : 'Paie par Mobile Money : ton nouveau code s’affiche tout de suite ici.';
   $('bList').innerHTML = offers.length ? offers.map((o) => `<button type="button" class="offer" data-offer="${o.id}" ${o.available || ZONE.support_phone ? '' : 'disabled'}>
-      <span class="ic">${ICON[o.category] || '📶'}</span>
+      <span class="ic">${ICON[o.category] || 'WI-FI'}</span>
       <span class="tx"><b>${esc(o.label)}</b><small>${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'illimité'} · ${String(+(o.rate_down_k / 1000).toFixed(1)).replace('.', ',')} Mb/s${o.shared_users > 1 ? ' · ' + o.shared_users + ' appareils' : ''}</small>
-      ${acct && o.ext_min_mb && o.ext_h ? `<span class="tag">⏩ +${dhm(o.ext_h * 3600)} si moins de ${mo(o.ext_min_mb)}</span>` : ''}${o.available ? '' : '<span class="tag">épuisé en ligne · WhatsApp</span>'}</span>
+      ${acct && o.ext_min_mb && o.ext_h ? `<span class="tag">+${dhm(o.ext_h * 3600)} si moins de ${mo(o.ext_min_mb)}</span>` : ''}${o.available ? '' : '<span class="tag">épuisé en ligne · WhatsApp</span>'}</span>
       <span class="pr">${F(o.price)}</span></button>`).join('') : '<div class="empty">Aucun forfait en vente pour le moment.</div>';
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-offer]'); if (b) buySheet((FEED.offers || []).find((o) => String(o.id) === b.dataset.offer)); });
@@ -580,7 +580,7 @@ function buySheet(o, op) {
       : `<button class="btn" id="sPay">Payer ${F(o.price)}</button>`}`
     : o.available ? '<p class="note">Aucun moyen de paiement en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'
     : '<p class="note">Épuisé en ligne pour le moment : passe par WhatsApp, le gérant te répond.</p>'}
-    ${wa ? `<a class="btn ${o.available && ops.length ? 'alt' : 'wa'}" href="${wa}" target="_blank" rel="noopener" style="text-decoration:none">💬 Payer via WhatsApp</a>` : ''}
+    ${wa ? `<a class="btn ${o.available && ops.length ? 'alt' : 'wa'}" href="${wa}" target="_blank" rel="noopener" style="text-decoration:none">Payer via WhatsApp</a>` : ''}
     <button class="btn alt" type="button" id="sCancel" style="background:none">Annuler</button>`);
   $('sCancel').onclick = closeSheet;
   if (!o.available || !ops.length) return;
@@ -662,7 +662,7 @@ function waveSheet(w, err) {
     <ol class="steps">${num ? `<li>Envoie <b>${F(w.amount)}</b> par ${n} au numéro du gérant :<br><b class="code" style="font-size:20px;letter-spacing:.06em">${esc(num.replace(/(\d{2})(?=\d)/g, '$1 '))}</b> <a href="#" id="sNum">copier</a></li>`
       : `<li>Paie <b>${F(w.amount)}</b> dans ton application ${n}${w.url ? ` (<a href="#" id="sWave">rouvrir ${n}</a>)` : ''}.</li>`}
       <li>Fais une <b>capture d’écran</b> du reçu ${n}.</li><li>Envoie-la ici : le gérant vérifie et ton code s’affiche.</li></ol>
-    <label class="btn" for="sProof" style="margin-top:12px">📷 Envoyer la capture du paiement</label>
+    <label class="btn" for="sProof" style="margin-top:12px">Envoyer la capture du paiement</label>
     <input id="sProof" type="file" accept="image/*" hidden>
     <p class="err" id="sErr" ${err ? '' : 'hidden'}>${esc(err || '')}</p>
     <button class="btn alt" type="button" id="sLater" style="background:none">Plus tard</button>
@@ -841,16 +841,16 @@ async function loadCodes() {
     const a = ME && ME.kind === 'acct' ? ME : null;
     const aOk = a && !a.disabled && !a.expired && a.remaining_s > 0 && a.hs_pw;
     const acctRow = a ? `<div class="pay"${aOk ? ' data-acct style="cursor:pointer"' : ''}><div><b class="code">${esc(a.login)}</b><small>Compte Wi-Fi · chaque recharge a son code, listé ci-dessous « ajouté au compte »<br>`
-      + (a.disabled ? 'suspendu' : a.expired ? 'expiré : recharge-le' : '⏱️ ' + dhm(a.remaining_s) + ' restant' + (a.expires_at ? '' : ', démarre à ta prochaine connexion'))
+      + (a.disabled ? 'suspendu' : a.expired ? 'expiré : recharge-le' : dhm(a.remaining_s) + ' restant' + (a.expires_at ? '' : ', démarre à ta prochaine connexion'))
       + (aOk ? '<br><span style="color:var(--c1,#18876C);font-weight:700">Toucher pour me connecter ›</span>' : '') + `</small></div>
       <b style="color:#18876C;font-size:13px;text-align:right">compte</b></div>` : '';
     box.innerHTML = acctRow + (r.codes.length ? r.codes.map((c) => {
       const [t, col] = c.current ? ['en cours', '#18876C'] : CODE_ST[c.state] || ['', ''];
       // état, données utilisées avec ce code, dates (achat, 1re et dernière utilisation)
       const lines = [esc(c.label) + (c.into ? ' · temps ajouté au code ' + esc(c.into) : '')];
-      if (c.data_b > 0) lines.push('📶 ' + bytes(c.data_b) + ' utilisées');
-      if (c.first) lines.push('🕒 utilisé ' + esc(dt(c.first)) + (c.last && new Date(c.last) - new Date(c.first) > 60e3 ? ' → ' + esc(dt(c.last)) : ''));
-      else if (c.bought) lines.push('🛒 acheté ' + esc(dt(c.bought)));
+      if (c.data_b > 0) lines.push(bytes(c.data_b) + ' utilisées');
+      if (c.first) lines.push('utilisé ' + esc(dt(c.first)) + (c.last && new Date(c.last) - new Date(c.first) > 60e3 ? ' → ' + esc(dt(c.last)) : ''));
+      else if (c.bought) lines.push('acheté ' + esc(dt(c.bought)));
       const ok = codeOk(c);
       if (ok) lines.push('<span style="color:var(--c1,#18876C);font-weight:700">' + (c.current ? 'Toucher pour me connecter ›' : 'Toucher pour l’utiliser ›') + '</span>');
       return `<div class="pay"${ok ? ` data-mycode="${esc(c.code)}" style="cursor:pointer"` : ''}><div><b class="code">${esc(c.code)}</b><small>${lines.join('<br>')}</small></div>
