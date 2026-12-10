@@ -440,6 +440,8 @@ app.set('trust proxy', 1);
 // ---------------------------------------------------------------- utilitaires
 // Échecs de connexion : au-delà de MAX en 30 min, la clé (identifiant, compte, adresse IP…) est bloquée 30 min
 const FAILS = new Map();
+const LOGIN_FAILS = new Map();   // zone -> 30 derniers refus du portail (code essayé, raison donnée par le routeur)
+const PROMO_SEEN = new Map();    // zone -> état des codes promo partagés sur le routeur (dernier rapport)
 function failed(key) { const now = Date.now(), l = (FAILS.get(key) || []).filter((t) => now - t < 30 * 60_000); l.push(now); FAILS.set(key, l); return l.length; }
 function lockedOut(key, max = 10) { const now = Date.now(), l = (FAILS.get(key) || []).filter((t) => now - t < 30 * 60_000); FAILS.set(key, l); return l.length >= max; }
 setInterval(() => { const now = Date.now(); for (const [k, l] of FAILS) if (!l.some((t) => now - t < 30 * 60_000)) FAILS.delete(k); }, 10 * 60_000).unref();
@@ -1104,7 +1106,8 @@ app.get('/api/router/sync', async (req, res) => {
     const { rows: flags } = await client.query(`
       update tickets t set flag_batch=$2 from pricings p
        where p.id=t.pricing_id and t.id in (select id from tickets where zone_id=$1 and flag_pending order by id limit 300)
-      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb, t.edit_pending, t.old_code, t.limit_s, t.limit_mb`, [z.id, batch]);
+      returning t.code, t.disabled, t.expired, t.reset_pending, p.profile, p.uptime, p.id as pid, p.data_mb, t.edit_pending, t.old_code, t.limit_s, t.limit_mb,
+             (p.promo and p.shared_users > 1) as shared`, [z.id, batch]);
     // Ménage : codes expirés depuis plus de 24 h retirés du routeur (il reste rapide), gardés dans l'historique
     const { rows: purge } = await client.query(`
       update tickets set purge_batch=$2
@@ -1185,13 +1188,13 @@ app.get('/api/router/sync', async (req, res) => {
       if (f.old_code && f.old_code !== f.code) lines.push(`:do { :if ([:len [/ip hotspot user find name="${f.old_code}"]]>0) do={ /ip hotspot user set [find name="${f.old_code}"] name="${f.code}" password="${f.code}" }; ` +
         `:foreach a in=[/ip hotspot active find user="${f.old_code}"] do={ /ip hotspot active remove $a }; /ip hotspot cookie remove [find user="${f.old_code}"]; :log info "sync-tickets : code ${f.old_code} renomme ${f.code}" } on-error={}`);
       // forfaits cumulés : nouvelle limite, puis la connexion en cours est relancée (l'appareil se reconnecte tout seul) pour profiter du temps ajouté
-      if (f.edit_pending) lines.push(`:do { /ip hotspot user set [find name="${f.code}"] profile="${f.profile}" limit-uptime=${tUp(f)} limit-bytes-total=${tMb(f) > 0 ? tMb(f) * 1048576 : 0} comment="auto:${f.pid}"` +
+      if (f.edit_pending) lines.push(`:do { /ip hotspot user set [find name="${f.code}"] profile="${f.profile}" limit-uptime=${f.shared ? '0s' : tUp(f)} limit-bytes-total=${tMb(f) > 0 && !f.shared ? tMb(f) * 1048576 : 0} comment="auto:${f.pid}"` +
         (f.limit_s > 0 ? `; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ /ip hotspot active remove $a }` : '') + ' } on-error={}');
       lines.push(f.disabled || f.expired
         ? `:do { /ip hotspot user set [find name="${f.code}"] disabled=yes; :foreach a in=[/ip hotspot active find user="${f.code}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; /ip hotspot cookie remove [find user="${f.code}"] } on-error={}`
         : f.reset_pending
           // remis à neuf ; recréé s'il avait été retiré du routeur par le ménage
-          ? `:do { :if ([:len [/ip hotspot user find name="${f.code}"]]=0) do={ /ip hotspot user add server=all name="${f.code}" password="${f.code}" profile="${f.profile}" limit-uptime=${tUp(f)}${tMb(f) > 0 ? ` limit-bytes-total=${tMb(f) * 1048576}` : ''} comment="auto:${f.pid}" } ` +
+          ? `:do { :if ([:len [/ip hotspot user find name="${f.code}"]]=0) do={ /ip hotspot user add server=all name="${f.code}" password="${f.code}" profile="${f.profile}" limit-uptime=${f.shared ? '0s' : tUp(f)}${tMb(f) > 0 && !f.shared ? ` limit-bytes-total=${tMb(f) * 1048576}` : ''} comment="auto:${f.pid}" } ` +
             `else={ /ip hotspot user reset-counters [find name="${f.code}"]; /ip hotspot user set [find name="${f.code}"] disabled=no }; :log info "sync-tickets : code ${f.code} remis a neuf" } on-error={}`
           : `:do { /ip hotspot user set [find name="${f.code}"] disabled=no } on-error={}`);
     }
@@ -1293,6 +1296,24 @@ app.get('/api/router/sync', async (req, res) => {
       if (accts.length) lines.push(`:log info "sync-tickets : ${accts.length} compte(s) client mis a jour"`);
       if (purge.length) lines.push(`:log info "sync-tickets : menage, ${purge.length} code(s) expire(s) retire(s)"`);
     }
+    // Promos à code partagé en cours : le code doit exister sur le routeur, actif, sans limite de temps, avec son profil.
+    // Recréé ou réparé s'il manque (routeur réinitialisé, code remis à neuf avec une limite…) ; son état part dans le rapport.
+    const { rows: liveShared } = await db.query(`select t.code, p.profile, p.id as pid from promos o
+        join tickets t on t.zone_id=o.zone_id and t.promo_id=o.id and t.code=o.code join pricings p on p.id=t.pricing_id
+       where o.zone_id=$1 and o.shared and o.active and (o.starts_at is null or o.starts_at <= now()) and (o.ends_at is null or o.ends_at > now())
+         and not t.retire and not t.disabled and not t.expired and t.status in ('free','sold') limit 5`, [z.id]).catch(() => ({ rows: [] }));
+    const shOk = liveShared.filter((t) => /^[A-Z0-9]{4,8}$/.test(t.code) && PROFILE_RE.test(t.profile));
+    for (const t of shOk) {
+      const g = (k) => `[/ip hotspot user get $u ${k}]`;
+      lines.push(`:do { :local u [/ip hotspot user find name="${t.code}"]; :if ([:len $u]=0) do={ /ip hotspot user add server=all name="${t.code}" password="${t.code}" profile="${t.profile}" limit-uptime=0s comment="auto:${t.pid}"; ` +
+        `:log warning "sync-tickets : code promo ${t.code} absent, recree" } else={ :local lu ${g('limit-uptime')}; ` +
+        `:if (${g('disabled')} || (${g('profile')} != "${t.profile}") || (([:typeof $lu] = "time") && ($lu > 0s))) do={ ` +
+        `/ip hotspot user set $u disabled=no profile="${t.profile}" limit-uptime=0s limit-bytes-total=0; :log warning "sync-tickets : code promo ${t.code} repare" } } } ` +
+        `on-error={ :log warning "sync-tickets : code promo ${t.code} non verifie" }`);
+    }
+    const shRep = shOk.map((t) => ` :do { :local u [/ip hotspot user find name="${t.code}"]; :if ([:len $u]=0) do={ :set d ($d . "\\npc=${t.code};absent") } else={` +
+      ` :set d ($d . "\\npc=${t.code};" . [:tostr [/ip hotspot user get $u disabled]] . ";" . [:tostr [/ip hotspot user get $u uptime]] . ";" . [:tostr [/ip hotspot user get $u limit-uptime]]` +
+      ` . ";" . [/ip hotspot user get $u profile] . ";" . [:len [/ip hotspot active find user="${t.code}"]]) } } on-error={};`).join('');
     // Rapport en direct : état du routeur + clients connectés (une ligne "s=" par client)
     const rep = `${PUBLIC_URL}/api/router/report?zone=${z.id}&token=${z.router_token}`;
     const ag = (f) => `[/ip hotspot active get $a ${f}]`;
@@ -1313,7 +1334,7 @@ app.get('/api/router/sync', async (req, res) => {
       ' :foreach i in=[/log find where message~"login failed"] do={ :local n [:tonum ("0x" . [:pick [:tostr $i] 1 [:len [:tostr $i]]])];' +
       ' :if ($n > $wzLastFail) do={ :if ($n > $mx) do={ :set mx $n }; :local m [/log get $i message]; :local a [:find $m " ("]; :local b [:find $m "): login failed"];' +
       ' :if (([:typeof $a] = "num") && ([:typeof $b] = "num") && ($fc < 60)) do={ :local ip [:pick $m ($a + 2) $b]; :local u [:pick $m 0 $a]; :if ([:pick $u 0 4] = "->: ") do={ :set u [:pick $u 4 [:len $u]] };' +
-      ' :local mac ""; :do { :set mac [/ip hotspot host get [find address=$ip] mac-address] } on-error={}; :set fc ($fc + 1); :set d ($d . "\\nf=" . $mac . ";" . $ip . ";" . [:pick $u 0 20]) } } };' +
+      ' :local mac ""; :do { :set mac [/ip hotspot host get [find address=$ip] mac-address] } on-error={}; :set fc ($fc + 1); :set d ($d . "\\nf=" . $mac . ";" . $ip . ";" . [:pick $u 0 20] . ";" . [:pick $m ($b + 15) ($b + 75)]) } } };' +
       ' :set wzLastFail $mx } on-error={};' +
       // liaison internet utilisée (secours 4G) : 1 = Starlink, 2 = 4G, 0 = aucune
       ' :do { :if ([:len [/ip route find comment="wz-wan1"]]>0) do={ :local w "0"; :if ([:len [/ip route find where comment="wz-wan1" active=yes]]>0) do={ :set w "1" } else={' +
@@ -1327,7 +1348,7 @@ app.get('/api/router/sync', async (req, res) => {
       ` :set d ($d . "\\ns=" . ${ag('user')} . ";" . ${ag('address')} . ";" . ${ag('mac-address')} . ";" . ${ag('uptime')}` +
       ` . ";" . ${ag('bytes-in')} . ";" . ${ag('bytes-out')} . ";" . $tl . ";" . $lb . ";" . $hn) } };` +
       // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
-      ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' +
+      ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' + shRep +
       // appareils connectés au Wi-Fi mais sans code (pour les « autoriser » d'un clic dans le tableau de bord)
       ' :local hc 0; :foreach h in=[/ip hotspot host find where authorized=no bypassed=no] do={ :set hc ($hc + 1); :if ($hc <= 30) do={' +
       ' :local m [/ip hotspot host get $h mac-address]; :local hn ""; :do { :set hn [/ip dhcp-server lease get [find mac-address=$m] host-name] } on-error={};' +
@@ -1980,7 +2001,7 @@ app.post('/api/router/live', express.text({ type: () => true, limit: '200kb' }),
 app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [], promoSeen = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
@@ -1996,8 +2017,11 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
         const [mac, ip, name] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && leases.length < 40) leases.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
       } else if (k === 'f') {                            // échec de connexion : mac ; ip ; code essayé
-        const [mac, ip, u] = v.split(';');
-        if (fails.length < 60) fails.push({ mac: String(mac || '').toUpperCase(), ip: txt(ip, 40), user: txt(u, 20) });
+        const [mac, ip, u, why] = v.split(';');
+        if (fails.length < 60) fails.push({ mac: String(mac || '').toUpperCase(), ip: txt(ip, 40), user: txt(u, 20), why: txt(String(why || '').replace(/^[:\s]+/, ''), 60) });
+      } else if (k === 'pc') {                           // code partagé d'une promo vu par le routeur : code ; désactivé ; temps ; limite ; profil ; connectés
+        const [code, dis, up, lim, prof, n] = v.split(';');
+        if (promoSeen.length < 5) promoSeen.push({ code: txt(code, 8), absent: dis === 'absent', disabled: dis === 'true', uptime: txt(up, 20), limit: txt(lim, 20), profile: txt(prof, 20), active: int(n) });
       } else if (k === 'h') {                            // appareil sans code : mac ; ip ; nom
         const [mac, ip, name] = v.split(';');
         if (MAC_RE.test(String(mac || '').toUpperCase()) && hosts.length < 30) hosts.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
@@ -2061,6 +2085,8 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
         await raise(z, 'bruteforce', 'warn', `l'appareil ${fl.mac} (${fl.ip}) a essayé ${BF_MAX} codes faux en moins de 30 min : bloqué 30 minutes (tentative de deviner des codes ?)`, true).catch(() => {});
       }
     }
+    if (fails.length) LOGIN_FAILS.set(z.id, [...fails.map((x) => ({ ...x, at: new Date().toISOString() })), ...(LOGIN_FAILS.get(z.id) || [])].slice(0, 30));
+    PROMO_SEEN.set(z.id, { at: new Date().toISOString(), list: promoSeen });
     await recordUsage(z, sessions).catch((e) => console.error('usage', e.message));
     const refused = await devRule(z, sessions).catch((e) => { console.error('devRule', e.message); return new Set(); });
     // Codes vus connectés : première et dernière utilisation (uniquement dans CETTE zone)
@@ -3431,7 +3457,8 @@ app.get('/api/admin/live', async (req, res) => {
     const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
     res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
       sessions: sessions.map((s) => ({ ...s, label: label[s.user] || null })),
-      hours, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK });
+      hours, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK,
+      login_fails: LOGIN_FAILS.get(String(zone)) || [], promo_router: PROMO_SEEN.get(String(zone)) || null });
   } catch (e) { console.error('admin/live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 
