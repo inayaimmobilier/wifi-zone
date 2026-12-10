@@ -453,7 +453,7 @@
       const c = shown[+it.dataset.i];
       sheet(`<h2>${/^T-/.test(c.user) ? 'Essai gratuit' : esc(c.user)}</h2><div class="sub">${esc(c.label || '')}</div>
         <div class="kv"><span>Appareil</span><b>${devIco(c)} ${esc(devName(c))}</b><span>Adresse MAC</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
-          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left ? dur(c.left) : '—'}</b></div>
+          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left != null ? dur(c.left) : '—'}</b>${c.started ? '<span>Activé le</span><b>' + dt(c.started) + '</b>' : ''}${c.ends ? '<span>Fin du délai</span><b>' + dt(c.ends) + '</b>' : ''}${recharges(c.trail)}</div>
         <div class="stack">${/^T-/.test(c.user) ? '' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}<button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
         if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.user); };
         $('[data-k]', el).onclick = async () => { try { await api('/commands', { body: { zoneId: S.zone, kind: 'kick', mac: c.mac } }); close(); toast('Déconnexion envoyée ✓'); } catch (x) { oops(x); } };
@@ -472,6 +472,7 @@
   const codePick = new Set();   // codes cochés en mode sélection
   const CF = [['all', 'Tous', 'total'], ['available', 'Disponibles', 'available'], ['sold', 'Vendus', 'sold'], ['used', 'Utilisés', 'used'], ['expired', 'Expirés', 'expired'], ['paper', 'Papier', 'paper'], ['disabled', 'Suspendus', 'disabled']];
   function codeState(r) {
+    if (r.merged_code) return '<span class="badge b-mu">Ajouté à ' + esc(r.merged_code) + '</span>';
     if (r.disabled) return '<span class="badge b-bad">Suspendu</span>';
     if (r.expired) return '<span class="badge b-mu">Expiré</span>';
     if (r.online) return '<span class="badge b-br"><i class="dot ok"></i>Connecté</span>';
@@ -531,14 +532,16 @@
       } catch (x) { oops(x); }
     };
   };
+  // Rechargements d'un code (codes ajoutés depuis Mon Wi-Fi) : quel code, quel forfait, date et heure
+  const recharges = (list) => (list || []).map((x) => '<span>Rechargé le ' + dt(x.at) + '</span><b>+ <span class="code">' + esc(x.code) + '</span> (' + esc(x.label) + ')</b>').join('');
   function codeSheet(r, v) {
     const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
     sheet(`<h2 class="code fs-26">${esc(r.code)}</h2><div class="sub">${esc(r.label)} · ${F(r.price)} ${codeState(r)}</div>
       <div class="kv"><span>Origine</span><b>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'Vente en ligne'}</b><span>Vendu</span><b>${dt(r.sold_at)}</b>
-        <span>1re connexion</span><b>${dt(r.first_used_at)}</b><span>Fin</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>
+        <span>Activé le (1re connexion)</span><b>${dt(r.first_used_at)}</b><span>Fin du délai</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>${recharges(r.stacked)}${r.stacked?.length && r.limit_s ? '<span>Connexion au total</span><b>' + dur(r.limit_s) + '</b>' : ''}${r.merged_code ? '<span>Ajouté au code</span><b><span class="code">' + esc(r.merged_code) + '</span> · ' + dt(r.merged_at) + '</b>' : ''}
         <span>Client</span><b>${esc(r.phone || '—')}</b></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
-        ${r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
+        ${r.merged_code ? '' : r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
         <button class="btn ghost" data-d>Changer le délai d'utilisation</button>
         <button class="btn ghost" data-x style="color:var(--bad)">Supprimer ce code</button></div>`, (el, close) => {
       $('[data-x]', el).onclick = async () => {
