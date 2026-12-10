@@ -494,10 +494,11 @@ function render() {
   if (m.rate_down_k) foot.push(`↓ ${String(+(m.rate_down_k / 1000).toFixed(1)).replace('.', ',')} Mb/s`);
   if (s) foot.push(`${bytes((s.dl || 0) + (s.ul || 0))} cette session`);
   $('hFoot').innerHTML = foot.map((x) => `<span>${esc(x)}</span>`).join('');
-  // compte Wi-Fi avec du temps et pas encore connecté : un bouton pour se connecter au Wi-Fi avec l'identifiant du compte
-  const go = acct && !s && !m.disabled && !m.expired && m.remaining_s > 0 && m.hs_pw;
+  // pas connecté au Wi-Fi avec du temps disponible : un bouton pour se connecter (identifiant du compte, ou le code).
+  // Entrer un code dans l'application ne suffit pas : c'est la connexion au Wi-Fi qui l'active sur le routeur.
+  const go = !s && !m.disabled && !m.expired && (acct ? m.remaining_s > 0 && m.hs_pw : true);
   $('hGo').style.display = go ? 'block' : 'none';
-  if (go) $('hGo').href = acctLink(m);
+  if (go) $('hGo').href = acct ? acctLink(m) : hsLink(m.code);
   // ---- message utile
   let note = '';
   if (acct && m.ext_min_mb && m.ext_h && !m.ext_at && !m.expired) note = `Si tu utilises moins de ${mo(m.ext_min_mb)} avant la fin de ton délai, il est prolongé de ${dhm(m.ext_h * 3600)} automatiquement.`;
@@ -577,7 +578,7 @@ function redeemSheet(err, val) {
     if (code.replace(/[^A-Za-z0-9]/g, '').length < 4) { $('rErr').textContent = 'Entre le code du ticket.'; $('rErr').hidden = false; return; }
     $('rGo').disabled = true; $('rGo').textContent = 'Ajout…';
     try {
-      if (!acct && !st) return await useCode(code);
+      if (!acct && !st) { await useCode(code); return connectSheet(code); }
       if (!acct) {
         const r = await stackCode(code);
         sheet(`<div class="ok-ic">✓</div><h3 class="center">Temps ajouté</h3><p class="center muted">${esc(r.label)} ajouté à ton code <b>${esc(r.code)}</b>${r.added_s ? ' (+' + dhm(r.added_s) + ')' : ''}.<br>Le routeur l’applique dans 1 à 2 minutes ; ta connexion se relance toute seule.</p><button class="btn" id="rOk">Super !</button>`);
@@ -589,7 +590,7 @@ function redeemSheet(err, val) {
     } catch (e) { redeemSheet(e.message || 'Ajout impossible, réessaie.', code); }
   };
   $('rGo').onclick = go;
-  if ($('rSolo')) $('rSolo').onclick = async () => { const code = $('rCode').value.trim(); if (code.length < 4) return; try { await useCode(code); } catch (e) { redeemSheet(e.message, code); } };
+  if ($('rSolo')) $('rSolo').onclick = async () => { const code = $('rCode').value.trim(); if (code.length < 4) return; try { await useCode(code); connectSheet(code); } catch (e) { redeemSheet(e.message, code); } };
   $('rCode').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   setTimeout(() => $('rCode')?.focus(), 50);
 }
@@ -853,6 +854,13 @@ const codeOk = (c) => c.current ? !(ME && (ME.expired || ME.disabled)) : c.state
 const hsLink = (code) => 'http://login.wifi/login?username=' + encodeURIComponent(code) + '&password=' + encodeURIComponent(code);
 function acctLink(m) { return 'http://login.wifi/login?username=' + encodeURIComponent(m.login) + '&password=' + encodeURIComponent(m.hs_pw || ''); }
 // toucher un code de la liste : me connecter avec, le suivre dans l'application, ou ajouter son temps au code actuel
+function connectSheet(code) {
+  sheet(`<div class="ok-ic">✓</div><h3 class="center">Code ${esc(code)} enregistré</h3>
+    <p class="center small muted">Dernière étape : connecte-toi au Wi-Fi avec ce code. Internet marche dès que le Wi-Fi l’accepte ; son temps démarre à ce moment-là.</p>
+    <a class="btn" href="${hsLink(code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>
+    <button class="btn alt" id="cOk" style="background:none">Plus tard</button>`);
+  $('cOk').onclick = closeSheet;
+}
 function myCodeSheet(c) {
   const st = !c.current && c.state === 'new' && canStack();
   sheet(`<h3 class="center">Code <span class="code">${esc(c.code)}</span></h3><p class="center small muted">${esc(c.label)}${c.current ? ' · code suivi par l’application' : c.state === 'used' ? ' · déjà commencé' : ' · jamais utilisé'}</p>
@@ -866,12 +874,7 @@ function myCodeSheet(c) {
   if ($('cUse')) $('cUse').onclick = async () => {
     $('cUse').disabled = true; $('cUse').textContent = 'Un instant…';
     try {
-      await useCode(c.code);
-      sheet(`<div class="ok-ic">✓</div><h3 class="center">L’application suit maintenant ${esc(c.code)}</h3>
-        <p class="center small muted">Connecte-toi au Wi-Fi avec ce code : son temps démarre à la 1<sup>re</sup> connexion.</p>
-        <a class="btn" href="${hsLink(c.code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>
-        <button class="btn alt" id="cOk" style="background:none">Plus tard</button>`);
-      $('cOk').onclick = closeSheet;
+      await useCode(c.code); connectSheet(c.code);
     } catch (e) { toast(e.message || 'Impossible, réessaie.'); myCodeSheet(c); }
   };
   if ($('cStack')) $('cStack').onclick = async () => {
