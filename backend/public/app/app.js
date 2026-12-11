@@ -742,23 +742,59 @@
   };
 
   // ---------- forfaits (gérant)
+  // Modifier un forfait : tout ce que le tableau de bord complet permet. Durée et volume : seuls les codes jamais utilisés
+  // prennent les nouvelles valeurs (un client garde ce qu'il a acheté) ; débit et appareils : à la prochaine synchro.
+  const PCAT = [['smartphone', 'Smartphone'], ['ordinateur', 'Ordinateur'], ['tv', 'TV'], ['famille', 'Tous appareils (famille)']];
+  const mbitIn = (k) => k ? String(+(k / 1000).toFixed(2)).replace('.', ',') : '';
+  const decIn = (v) => Number(String(v || '').replace(',', '.'));
+  function planForm(p) {
+    const m = /^(\d+)([hd])$/.exec(p.uptime || '') || [0, '', 'h'];
+    const vh = p.validity_s ? String(+(p.validity_s / 3600).toFixed(2)).replace('.', ',') : '';
+    return `<label class="f">Nom du forfait</label><input class="in" id="pl" maxlength="30" value="${esc(p.label)}">
+      <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
+      <label class="f">Appareil</label><select class="in" id="pc">${PCAT.map(([k, t]) => `<option value="${k}" ${p.category === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <label class="f">Temps de connexion</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" min="1" max="365" value="${m[1]}" style="flex:1">
+        <select class="in" id="pu" style="flex:1"><option value="h" ${m[2] === 'h' ? 'selected' : ''}>heure(s)</option><option value="d" ${m[2] === 'd' ? 'selected' : ''}>jour(s)</option></select></div>
+      <label class="f">Délai d'utilisation, en heures, compté depuis la 1re connexion</label><input class="in" id="pv" inputmode="decimal" value="${vh}" data-v="${vh}" placeholder="vide = inchangé">
+      <div style="display:flex;gap:8px"><div style="flex:1"><label class="f">Débit ↓ (Mbit/s)</label><input class="in" id="prd" inputmode="decimal" value="${mbitIn(p.rate_down_k)}"></div>
+        <div style="flex:1"><label class="f">Débit ↑ (Mbit/s)</label><input class="in" id="pru" inputmode="decimal" value="${mbitIn(p.rate_up_k)}"></div></div>
+      <div style="display:flex;gap:8px"><div style="flex:1"><label class="f">Appareils en même temps</label><input class="in" id="ps" type="number" inputmode="numeric" min="1" max="20" value="${p.shared_users || 1}"></div>
+        <div style="flex:1"><label class="f">Volume (Mo)</label><input class="in" id="pmb" type="number" inputmode="numeric" value="${p.data_mb || ''}" placeholder="vide = illimité"></div></div>
+      <p class="note">Temps et volume changés : seuls les codes pas encore utilisés les prennent ; un client garde ce qu'il a acheté. Débit et appareils : appliqués par le routeur à la prochaine synchro.</p>`;
+  }
+  function planBody(el, p) {
+    const b = { zone: S.zone, label: $('#pl', el).value.trim(), price: parseInt($('#pp', el).value, 10), category: $('#pc', el).value,
+      rate_down_k: Math.round(decIn($('#prd', el).value) * 1000), rate_up_k: Math.round(decIn($('#pru', el).value) * 1000),
+      shared_users: parseInt($('#ps', el).value, 10), data_mb: $('#pmb', el).value === '' ? null : parseInt($('#pmb', el).value, 10) };
+    const d = parseInt($('#pd', el).value, 10), u = $('#pu', el).value;
+    if (`${d}${u}` !== p.uptime) { b.duration = d; b.unit = u; }
+    const vh = $('#pv', el).value.trim();
+    // délai pas touché : on ne l'envoie pas (s'il suivait le temps de connexion, il continue de le suivre)
+    if (vh !== $('#pv', el).dataset.v) b.validity_h = vh === '' ? null : decIn(vh);
+    return b;
+  }
   VIEWS.plans = async (v) => {
     setTitle('Forfaits & prix', zoneObj().name);
     const st = await api(`/stats?${zq()}&days=7`);
     v.innerHTML = `${back()}<div class="list">${(st.stock || []).map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
       <span>${esc(p.uptime)}${p.data_mb ? ' · ' + (p.data_mb >= 1024 ? (p.data_mb / 1024).toString().replace('.', ',') + ' Go' : p.data_mb + ' Mo') : ''} · ${N(p.free)} en stock · ${N(p.sold)} vendus</span></div><div class="rt"><b>${F(p.price)}</b></div></div>`).join('')}</div>
-      <p class="note">Les forfaits s'affichent dans cet ordre sur le portail et dans Mon Wi-Fi : touche un forfait puis « Monter » ou « Descendre » pour le déplacer.<br>Pour créer un forfait (durée, volume, débit), utilise Plus › Tableau de bord complet › Forfaits.</p>`;
+      <p class="note">Touche un forfait pour le modifier : nom, prix, appareil, temps de connexion, délai, débit, appareils en même temps, volume. Les forfaits s'affichent dans cet ordre sur le portail et dans Mon Wi-Fi : « Monter » ou « Descendre » pour les déplacer.<br>Pour créer un forfait (durée, volume, débit), utilise Plus › Tableau de bord complet › Forfaits.</p>`;
     bindBack(v);
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const p = st.stock[+it.dataset.i];
       sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
-        <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
+        ${planForm(p)}
         <div class="row" style="display:flex;gap:8px;margin:12px 0 4px"><button class="btn soft f1" data-m="-1" ${+it.dataset.i ? '' : 'disabled'}>▲ Monter</button><button class="btn soft f1" data-m="1" ${+it.dataset.i < st.stock.length - 1 ? '' : 'disabled'}>▼ Descendre</button></div>
-        <div class="stack"><button class="btn" data-s>Enregistrer le prix</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>Supprimer le forfait</button></div>`, (el, close) => {
+        <div class="stack"><button class="btn" data-s>Enregistrer</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>Supprimer le forfait</button></div>`, (el, close) => {
         $('[data-x]', el).onclick = async () => { close(); if (!await confirmSheet('Supprimer « ' + p.label + ' » ?', 'Il disparaît de la vente. Ses codes en stock sont retirés du routeur ; les codes vendus et les tickets papier restent valables jusqu’à leur fin.', 'Supprimer', true)) return;
           try { await api(`/pricing/${p.id}?${zq()}`, { method: 'DELETE' }); toast('Forfait supprimé ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
-        $('[data-s]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { price: parseInt($('#pp', el).value, 10) } }); close(); toast('Prix enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
+        $('[data-s]', el).onclick = async () => {
+          try {
+            const r = await api(`/pricing/${p.id}`, { method: 'PATCH', body: planBody(el, p) }); close();
+            toast(r.tickets ? `Enregistré ✓ · ${N(r.tickets)} code(s) pas encore utilisés mis à jour` : 'Enregistré ✓'); VIEWS.plans(v);
+          } catch (x) { oops(x); }
+        };
         $('[data-a]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { active: !p.active } }); close(); toast('Enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
         el.querySelectorAll('[data-m]').forEach((b) => { b.onclick = async () => { try { await api(`/pricing/${p.id}/move?${zq()}`, { method: 'POST', body: { dir: +b.dataset.m } }); close(); toast('Ordre enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } }; });
       });
