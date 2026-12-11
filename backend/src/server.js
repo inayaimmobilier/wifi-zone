@@ -94,6 +94,10 @@ const migrated = (async () => {
     'alter table zones add column if not exists router_expiry boolean not null default false',
     'alter table tickets add column if not exists rx_pending boolean not null default true',
     'alter table tickets add column if not exists rx_batch uuid',
+    // diagnostic : dernier appel du routeur (même raté) et dernière erreur de synchro, affichés dans le tableau de bord
+    'alter table zones add column if not exists last_call_at timestamptz',
+    'alter table zones add column if not exists sync_error text',
+    'alter table zones add column if not exists sync_error_at timestamptz',
     'create index if not exists tickets_rx_idx on tickets(zone_id) where rx_pending',
     `create or replace function tickets_rx_touch() returns trigger language plpgsql as $$
      begin
@@ -1142,6 +1146,8 @@ async function checkRouter(req, res) {
   const { zone, token } = req.query;
   const { rows: [z] } = await db.query('select * from zones where id=$1', [zone]).catch(() => ({ rows: [] }));
   if (!z || !safeEq(token || '', z.router_token)) { res.status(403).send('# acces refuse\n'); return null; }
+  // tout appel du routeur (synchro, relevé…) : « le routeur joint le serveur », même si la synchro échoue ensuite
+  db.query('update zones set last_call_at=now() where id=$1', [z.id]).catch(() => {});
   return z;
 }
 
@@ -1209,7 +1215,11 @@ app.get('/api/router/sync', async (req, res) => {
                        and ((t.expired and ${T_EXPIRES} < now() - interval '24 hours') or t.retire) order by t.id limit 300)
       returning code`, [z.id, batch]);
     // Coupure par le routeur : délai (commentaire « v= ») et, pour un code déjà commencé, fin programmée à la seconde près
-    const { rows: rx } = z.router_expiry ? await client.query(`
+    // dans un point de sauvegarde : si cette étape échoue, elle est sautée et tout le reste de la synchro passe
+    let rx = [], rxFailed = false;
+    if (z.router_expiry) try {
+      await client.query('savepoint rx');
+      ({ rows: rx } = await client.query(`
       update tickets t set rx_batch=$2 from pricings p
        where p.id=t.pricing_id and t.id in (
          select t2.id from tickets t2 join pricings p2 on p2.id=t2.pricing_id
@@ -1218,13 +1228,20 @@ app.get('/api/router/sync', async (req, res) => {
             and coalesce(t2.validity_s, p2.validity_s) > 0
           order by t2.id limit 200)
       returning t.code, p.id as pid, coalesce(t.validity_s, p.validity_s) as v,
-                case when t.first_used_at is not null then ceil(extract(epoch from ${T_EXPIRES} - now()))::int end as left_s`, [z.id, batch]) : { rows: [] };
+                case when t.first_used_at is not null then ceil(extract(epoch from ${T_EXPIRES} - now()))::int end as left_s`, [z.id, batch]));
+      await client.query('release savepoint rx');
+    } catch (e) {
+      rx = []; rxFailed = true; await client.query('rollback to savepoint rx').catch(() => {});
+      console.error('sync rx', e.message);
+      db.query('update zones set sync_error=$2, sync_error_at=now() where id=$1', [z.id, 'coupure par le routeur : ' + e.message]).catch(() => {});
+    }
     // Comptes clients créés, rechargés, suspendus ou modifiés : à (re)écrire sur le routeur
     const { rows: accts } = await client.query(`
       update accounts set sync_batch=$2
        where id in (select id from accounts where zone_id=$1 and sync_pending order by id limit 200)
       returning id, login, password, profile, credit_s, disabled, expired, coalesce(locked_until > now(), false) as locked`, [z.id, batch]);
     await client.query('commit');
+    if (z.sync_error && !rxFailed) db.query('update zones set sync_error=null, sync_error_at=null where id=$1', [z.id]).catch(() => {});
 
     // Débit, appareils et reconnexion automatique de chaque forfait, réglés dans le tableau de bord.
     // Appliqués seulement s'ils ont changé (évite d'écrire dans la mémoire du routeur toutes les 2 min).
@@ -1568,6 +1585,7 @@ app.get('/api/router/sync', async (req, res) => {
   } catch (e) {
     await client.query('rollback').catch(() => {});
     console.error('sync', e.message);
+    db.query('update zones set sync_error=$2, sync_error_at=now() where id=$1', [z.id, String(e.message).slice(0, 300)]).catch(() => {});
     res.status(500).send('# erreur\n');
   } finally { client.release(); }
 });
@@ -3473,7 +3491,7 @@ app.get('/api/admin/stats', async (req, res) => {
     const fee = (col, m = 'method') => `(case when ${m} in (${OFFLINE_SQL}) then 0 else round(${col} * ${FEE}) end)`;
     const q = (sql, params = [zone]) => db.query(sql, params).then((r) => r.rows);
     const [[z], [kpi], daily, byPricing, byMethod, stock, recent, issues, [pend], byChannel] = await Promise.all([
-      q('select id, name, last_sync_at from zones where id=$1'),
+      q('select id, name, last_sync_at, last_call_at, sync_error, sync_error_at from zones where id=$1'),
       q(`select
            coalesce(sum(amount) filter (where completed_at::date = now()::date),0)::int as today_gross,
            count(*) filter (where completed_at::date = now()::date)::int as today_tickets,
