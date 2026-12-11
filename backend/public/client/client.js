@@ -531,7 +531,8 @@ function render() {
     <div class="stat"><b>${bytes(m.data_b)}</b><small>${limit ? (acct ? 'seuil de prolongation ' : 'sur ') + bytes(limit) : acct ? 'depuis le début du délai' : 'utilisées avec ce code'}</small></div>
     ${limit ? `<div class="mbar"><div style="width:${Math.min(100, Math.round(m.data_b / limit * 100))}%"></div></div>` : ''}
     <div class="chart" aria-label="Données des 7 derniers jours">${m.days.map((d) => `<div class="${d.day === today ? 'today' : ''}" title="${bytes(d.b)}">
-      <i style="height:${Math.max(4, Math.round(d.b / max * 70))}px"></i><span>${new Date(d.day + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</span></div>`).join('')}</div>`;
+      <i style="height:${Math.max(4, Math.round(d.b / max * 70))}px"></i><span>${new Date(d.day + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</span></div>`).join('')}</div>
+    ${m.shared ? '' : '<p style="margin:18px 0 4px"><button type="button" class="link" data-usage>Ma consommation par heure, jour, semaine, mois ›</button></p>'}`;
   // ---- recharges
   $('hPays').hidden = !(acct && m.payments.length);
   if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${p.method === 'CODE' ? 'code' : F(p.amount)}</b></div>`).join('');
@@ -943,6 +944,50 @@ async function loadCodes() {
     }).join('') : a ? '' : '<p class="small muted">Aucun code pour le moment.</p>');
   } catch (e) { if (codesOpen && /Chargement/.test($('mCodesList').innerHTML)) $('mCodesList').innerHTML = '<p class="small muted">Liste indisponible : touche à nouveau « Mes codes » pour réessayer.</p>'; }
 }
+// ---------- Ma consommation : par heure (24 h), jour (30 j), semaine (12 sem.), mois (12 mois), et par code
+const USAGE_TABS = [['hour', 'Heure', 'les dernières 24 heures'], ['day', 'Jour', 'les 30 derniers jours'], ['week', 'Semaine', 'les 12 dernières semaines'], ['month', 'Mois', 'les 12 derniers mois']];
+async function usageSheet(p = 'day') {
+  const tab = USAGE_TABS.find((t) => t[0] === p) || USAGE_TABS[1];
+  const seg = `<div class="seg" style="grid-template-columns:repeat(4,1fr);margin:6px 0 14px">${USAGE_TABS.map(([k, l]) => `<button type="button" data-up="${k}" class="${k === p ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  sheet(`<h3>Ma consommation</h3>${seg}<p class="small muted">Chargement…</p>`);
+  let d;
+  try { d = await api('/client/usage?p=' + p); } catch (e) { $('sheetBody').querySelector('.small').textContent = e.message || 'Indisponible, réessaie.'; return; }
+  if ($('sheet').hidden || !$('sheetBody').querySelector(`[data-up="${p}"].on`)) return;   // fenêtre fermée ou autre période choisie entre-temps
+  const at = (k) => new Date(k + ':00');
+  const lab = (k, i, n) => {
+    const x = at(k);
+    if (p === 'hour') return i % 6 === 0 || i === n - 1 ? x.getHours() + 'h' : '';
+    if (p === 'day') return i % 5 === 0 || i === n - 1 ? String(x.getDate()) : '';
+    if (p === 'week') return i % 3 === 0 || i === n - 1 ? x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'numeric' }) : '';
+    return x.toLocaleDateString('fr-FR', { month: 'narrow' });
+  };
+  const full = (k) => {
+    const x = at(k);
+    if (p === 'hour') return x.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }) + ', ' + x.getHours() + ' h – ' + (x.getHours() + 1) + ' h';
+    if (p === 'day') return x.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (p === 'week') { const e = new Date(x); e.setDate(e.getDate() + 6); return 'Semaine du ' + x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' au ' + e.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); }
+    return x.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  };
+  const s = d.series, n = s.length, max = Math.max(1, ...s.map((x) => x.dl + x.ul));
+  const tot = d.total.dl + d.total.ul;
+  sheet(`<h3>Ma consommation</h3>${seg}
+    <div class="stat"><b style="white-space:nowrap">${bytes(tot)}</b><small>sur ${tab[2]} · ↓ ${bytes(d.total.dl)} reçues · ↑ ${bytes(d.total.ul)} envoyées</small></div>
+    <div class="chart" style="gap:${n > 14 ? 2 : 6}px;height:120px" aria-label="Consommation sur ${tab[2]}">${s.map((x, i) => `<div data-ui="${i}" class="${i === n - 1 ? 'today' : ''}" style="cursor:pointer">
+      <i style="height:${x.dl + x.ul > 0 ? Math.max(4, Math.round((x.dl + x.ul) / max * 90)) : 3}px"></i><span style="white-space:nowrap">${lab(x.k, i, n)}</span></div>`).join('')}</div>
+    <p class="small" id="uPick" style="min-height:20px;margin:10px 0 0">${tot ? 'Touche une barre pour voir le détail.' : 'Aucune donnée utilisée sur cette période.'}</p>
+    ${d.by_code.length ? `<h3 style="margin-top:18px">${d.kind === 'acct' ? 'Mon compte' : 'Par code'}</h3>` + d.by_code.map((c) => `<div class="pay"><div><b class="code">${esc(c.code)}</b><small>${esc(c.label || (d.kind === 'acct' ? 'Compte Wi-Fi' : ''))}${c.label || d.kind === 'acct' ? ' · ' : ''}↓ ${bytes(c.dl)} · ↑ ${bytes(c.ul)}</small></div>
+      <b style="text-align:right">${bytes(c.dl + c.ul)}</b></div>`).join('') : ''}
+    <button class="btn alt" type="button" id="uClose" style="margin-top:16px">Fermer</button>`);
+  $('uClose').onclick = closeSheet;
+  $('sheetBody').querySelector('.chart').onclick = (e) => {
+    const b = e.target.closest('[data-ui]'); if (!b) return; const x = s[+b.dataset.ui];
+    $('uPick').innerHTML = `<b>${esc(full(x.k))}</b> : ${bytes(x.dl + x.ul)} (↓ ${bytes(x.dl)} · ↑ ${bytes(x.ul)})`;
+  };
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-usage]')) { usageSheet('day'); return; }
+  const t = e.target.closest('[data-up]'); if (t && !t.classList.contains('on')) usageSheet(t.dataset.up);
+});
 $('mOut').onclick = () => { if (confirm('Se déconnecter de Mon Wi-Fi ?')) logout(); };
 
 // ---------- démarrage

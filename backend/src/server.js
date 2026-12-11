@@ -2897,6 +2897,54 @@ app.get('/api/client/me', async (req, res) => {
     res.json({ zone, me: { ...me, sessions: shared ? [] : live(login), days: shared ? days.map((d) => ({ ...d, b: 0 })) : days } });
   } catch (e) { console.error('client/me', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
+// Ma consommation : données utilisées par heure (24 h), jour (30 j), semaine (12 sem.) ou mois (12 mois), et par code.
+// Seulement les codes du client : son compte Wi-Fi, ou le code suivi + les codes rattachés à son compte Mon Wi-Fi.
+// Un code promo partagé n'est jamais compté (sa conso est celle de plusieurs personnes).
+const USAGE_P = {
+  hour: { n: 24, step: '1 hour', table: 'usage_hourly' },
+  day: { n: 30, step: '1 day', table: 'usage_daily' },
+  week: { n: 12, step: '1 week', table: 'usage_daily' },
+  month: { n: 12, step: '1 month', table: 'usage_daily' },
+};
+app.get('/api/client/usage', limiter(60_000, 40, 4000), async (req, res) => {
+  const s = await clientAuth(req, res); if (!s) return;
+  try {
+    const per = USAGE_P[req.query.p] ? String(req.query.p) : 'day', P = USAGE_P[per];
+    const { rows: [z] } = await db.query('select id, country from zones where id=$1', [s.zone_id]);
+    if (!z) return res.status(401).json({ error: 'Zone inconnue : reconnecte-toi' });
+    const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
+    let codes;
+    if (s.kind === 'acct') {
+      const { rows } = await db.query('select login as code, null::text as label from accounts where id=$1', [s.ref_id]);
+      codes = rows;
+    } else {
+      const me = await idAuth(req).catch(() => null);
+      ({ rows: codes } = await db.query(`select t.code, p.label from tickets t join pricings p on p.id=t.pricing_id
+          where t.zone_id=$1 and (t.id=$2 or ($3::bigint is not null and t.client_id=$3)) and t.merged_into is null
+            and not (p.promo and t.bind_mac is null and p.shared_users > 1)`, [z.id, s.ref_id, me?.id || null]));
+    }
+    const logins = codes.map((c) => c.code);
+    // série : chaque créneau de la période, même vide ; heures et jours comptés à l'heure locale de la zone
+    const unit = per === 'hour' ? 'hour' : per;
+    const slot = per === 'hour' ? `date_trunc('hour', u.hour at time zone '${tz}')` : `date_trunc('${unit}', u.day::timestamp)`;
+    const now = `date_trunc('${unit}', now() at time zone '${tz}')`;
+    const { rows: series } = await db.query(`
+      with g as (select generate_series(${now} - interval '${P.step}' * ${P.n - 1}, ${now}, interval '${P.step}') as k),
+           u as (select ${slot} as k, sum(u.dl)::float8 as dl, sum(u.ul)::float8 as ul from ${P.table} u
+                  where u.zone_id=$1 and u.login = any($2::text[]) and ${slot} >= (select min(k) from g) group by 1)
+      select to_char(g.k, 'YYYY-MM-DD"T"HH24:MI') as k, coalesce(u.dl, 0) as dl, coalesce(u.ul, 0) as ul from g left join u on u.k=g.k order by g.k`,
+      [z.id, logins]);
+    const from = series[0]?.k;
+    const { rows: by } = logins.length ? await db.query(`
+      select u.login as code, sum(u.dl)::float8 as dl, sum(u.ul)::float8 as ul from ${P.table} u
+       where u.zone_id=$1 and u.login = any($2::text[]) and ${slot} >= $3::timestamp group by u.login order by sum(u.dl + u.ul) desc`,
+      [z.id, logins, from]) : { rows: [] };
+    const L = Object.fromEntries(codes.map((c) => [c.code, c.label]));
+    const sum = series.reduce((a, x) => ({ dl: a.dl + x.dl, ul: a.ul + x.ul }), { dl: 0, ul: 0 });
+    res.set('Cache-Control', 'no-store').json({ p: per, kind: s.kind, series, total: sum,
+      by_code: by.filter((x) => x.dl + x.ul > 0).map((x) => ({ ...x, label: L[x.code] || null })) });
+  } catch (e) { console.error('client/usage', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
 // Ajouter un code (ticket acheté chez le gérant, un revendeur ou en ligne) à son compte : le forfait du code passe sur le
 // compte, et le code est désactivé sur le routeur (il ne peut plus servir seul). Seulement un code jamais utilisé.
 const redeemLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, keyGenerator: (req) => 'rd:' + sha((req.get('Authorization') || '').slice(-48)) });
