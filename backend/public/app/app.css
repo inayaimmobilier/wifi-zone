@@ -237,6 +237,17 @@ label.f { display: block; font: 700 var(--pds-text-min) var(--f-disp); letter-sp
 .ch-in .ch-ic { color: var(--muted); width: 44px; height: 46px; font-size: 26px; }
 .ch-send { width: 48px; height: 48px; border-radius: 50%; border: 0; background: #00A884; color: #fff; display: grid; place-items: center; flex: none; cursor: pointer; transition: transform .12s; }
 .ch-send:active { transform: scale(.92); } .ch-send svg { width: 22px; height: 22px; margin-left: 3px; }
+/* pièces jointes, messages vocaux, paiements dans la conversation */
+.bb .att { display: block; max-width: 100%; max-height: 300px; border-radius: 7px; margin: 2px 0 4px; object-fit: cover; cursor: zoom-in; }
+.bb audio { display: block; width: 240px; max-width: 100%; height: 40px; margin: 2px 0; }
+.bb .doc { display: flex; align-items: center; gap: 9px; background: rgba(0, 0, 0, .06); border-radius: 8px; padding: 9px 10px; color: inherit; text-decoration: none; margin: 2px 0 4px; }
+.bb .doc small { display: block; color: var(--muted); font-size: 12px; }
+.bb .payq { margin: 4px 0 2px; border: 1px dashed #00A884; border-radius: 9px; padding: 8px 10px; }
+.bb .pst { font-size: 12.5px; font-weight: 800; margin-top: 4px; } .bb .pst.ok { color: #18876C; } .bb .pst.no { color: #C0392B; } .bb .pst.wait { color: #B7791F; }
+.bb .pv { display: flex; gap: 6px; margin-top: 6px; } .bb .pv button { flex: 1; min-height: 40px; border-radius: 20px; border: 0; font: inherit; font-weight: 800; cursor: pointer; background: #00A884; color: #fff; } .bb .pv button.no { background: rgba(192, 57, 43, .12); color: #C0392B; }
+.ch-rec { flex: 1; display: flex; align-items: center; gap: 10px; background: var(--in); border-radius: 24px; min-height: 46px; padding: 0 8px 0 16px; }
+.ch-rec i { width: 10px; height: 10px; border-radius: 50%; background: #E05656; animation: chblink 1s infinite; } @keyframes chblink { 50% { opacity: .25; } }
+.ch-rec b { flex: 1; font-variant-numeric: tabular-nums; } .ch-rec button { border: 0; background: none; color: #E05656; font: inherit; font-weight: 800; padding: 8px; cursor: pointer; min-height: 40px; }
 
 /* ---------- Phase 2 (Prince Design System) : icônes au trait, pastilles, bandeau d'attente ---------- */
 /* « Un client attend son ticket » : bandeau rouge au-dessus de la barre du bas */

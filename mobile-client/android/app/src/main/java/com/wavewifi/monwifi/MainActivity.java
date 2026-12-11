@@ -60,6 +60,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {}
         }));
         wifiZone.start();
+        openLink(getIntent());
         // vidéos publicitaires : le son est actif d'office, sans attendre que le client touche l'écran
         try { getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false); } catch (Exception ignored) {}
         ContextCompat.registerReceiver(this, done, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED);
@@ -154,6 +155,24 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception e) {
             Toast.makeText(this, "Ouvre le fichier téléchargé pour installer la mise à jour.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    // lien « Suivre mon code dans Mon Wi-Fi » : l'application s'ouvre sur cette adresse (zone et code), le reste est fait par la page
+    private void openLink(Intent i) {
+        try {
+            Uri u = i == null ? null : i.getData();
+            if (u == null || !"https".equals(u.getScheme()) || !"wifi-zone-production.up.railway.app".equals(u.getHost())
+                    || u.getPath() == null || !u.getPath().startsWith("/client")) return;
+            final String url = u.toString();
+            getBridge().getWebView().post(() -> getBridge().getWebView().loadUrl(url));
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openLink(intent);
     }
 
     @Override

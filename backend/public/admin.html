@@ -2151,11 +2151,43 @@ async function supWatchThread() {
 }
 // ---- bouton « + » de la conversation (comme WhatsApp) : vendre un forfait, envoyer un code déjà vendu
 function supToast(t) { const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111b21;color:#fff;padding:10px 16px;border-radius:12px;z-index:99;font-weight:600'; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); }
-SUP.plus = '';   // '' fermé, 'menu', 'sell', 'code'
+SUP.plus = '';   // '' fermé, 'menu', 'sell', 'code', 'pay'
+// pièces jointes (photo, PDF, message vocal) et paiements dans la conversation
+const SV_CLIP = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.2 20.3a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>';
+const SV_MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg>';
+const supKb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1024)) + ' Ko';
+function supBody(m) {
+  const f = m.file, media = f && ['image', 'voice', 'file'].includes(m.kind);
+  let h = media ? '' : esc(noEmo(m.body));
+  if (f) h += /^image\//.test(f.mime) ? `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.url)}" alt="Photo" loading="lazy" style="display:block;max-width:260px;max-height:260px;border-radius:8px;margin:4px 0"></a>`
+    : /^audio\//.test(f.mime) ? `<audio controls preload="metadata" src="${esc(f.url)}" style="display:block;width:260px;max-width:100%;margin:4px 0"></audio>`
+    : `<a href="${esc(f.url)}" target="_blank" rel="noopener" style="display:block;margin:4px 0;font-weight:700">Document : ${esc(f.name || 'PDF')} (${supKb(f.size || 0)})</a>`;
+  if (m.kind === 'payreq' && m.meta) h += `<div class="muted" style="font-size:12.5px;margin-top:4px">Le client voit un bouton « Payer ${F(m.meta.price)} » pour ${esc(m.meta.label)}.</div>`;
+  if (m.kind === 'proof' && m.meta?.pay) h += m.pay_status === 'pending'
+    ? `<div style="margin-top:6px;font-weight:700;color:#B7791F">À vérifier sur ton compte de paiement</div><div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="small ghost" data-supv="no" data-pid="${esc(m.meta.pay)}">Refuser</button><button type="button" class="small" data-supv="ok" data-pid="${esc(m.meta.pay)}">Valider le paiement</button></div>`
+    : `<div style="margin-top:6px;font-weight:700;color:${m.pay_status === 'success' ? '#18876C' : '#C0392B'}">${m.pay_status === 'success' ? 'Paiement validé : code envoyé' : 'Paiement refusé'}</div>`;
+  return h;
+}
+let SUP_REC = null;
+async function supUpload(data, extra) {
+  try { await api(`/support/${SUP.cur}/upload`, { method: 'POST', body: JSON.stringify({ zone: ZID, data, name: extra.name, dur: extra.dur }) }); SUP.sig = ''; await openSupport(SUP.cur, true); }
+  catch (err) { oops(err); }
+}
+const supData = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(blob); });
+async function supShrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.82);
+  } finally { URL.revokeObjectURL(url); }
+}
 SUP.sel = { pid: null, method: 'ESPECES' };
 let SUP_PLANS = { zone: null, list: [] };
 function supPlusHtml() {
   if (SUP.plus === 'menu') return `<div class="supmenu">
+      <button type="button" class="ghost" data-supgo="pay">${IC('ticket')}Demander un paiement</button>
       <button type="button" class="ghost" data-supgo="sell">${IC('ticket')}Vendre un forfait</button>
       <button type="button" class="ghost" data-supgo="code">${IC('key')}Envoyer un code déjà vendu</button>
       <button type="button" class="ghost" data-supgo=""><span>✕</span>Fermer</button></div>`;
@@ -2168,6 +2200,13 @@ function supPlusHtml() {
         <select id="supMeth" style="width:auto"><option value="ESPECES" ${SUP.sel.method === 'ESPECES' ? 'selected' : ''}>Espèces</option><option value="MOMO_DIRECT" ${SUP.sel.method === 'MOMO_DIRECT' ? 'selected' : ''}>Mobile Money reçu</option></select>
         <span style="flex:1"></span><button type="button" class="ghost small" data-supgo="menu">Retour</button><button type="button" data-supsell ${SUP.sel.pid ? '' : 'disabled'}>Vendre et envoyer le code</button></div></div>`;
   }
+  if (SUP.plus === 'pay') {
+    const plans = SUP_PLANS.list.filter((p) => p.active);
+    return `<div class="supsell"><b>Demander un paiement à ce client</b>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">Il reçoit un bouton « Payer » avec le prix et le détail du forfait. Il paie, sa capture arrive dans la conversation : tu valides et son code part tout seul.</p>
+      <div class="plans">${plans.map((p) => `<button type="button" class="ghost" data-suppq="${p.id}"><b>${esc(p.label)}</b><br><span class="muted">${F(p.price)}</span></button>`).join('') || '<p class="empty">Aucun forfait en vente.</p>'}</div>
+      <div style="display:flex;justify-content:flex-end"><button type="button" class="ghost small" data-supgo="menu">Retour</button></div></div>`;
+  }
   if (SUP.plus === 'code') return `<div class="supsell"><b>Envoyer un code déjà vendu</b>
       <div style="display:flex;gap:8px;margin-top:8px"><input id="supCode" placeholder="Code du ticket" autocomplete="off" spellcheck="false" style="text-transform:uppercase;flex:1">
       <button type="button" class="ghost small" data-supgo="menu">Retour</button><button type="button" data-supcode>Envoyer</button></div></div>`;
@@ -2175,7 +2214,7 @@ function supPlusHtml() {
 }
 async function supPlus(mode) {
   SUP.plus = mode;
-  if (mode === 'sell' && SUP_PLANS.zone !== ZID) { SUP_PLANS = { zone: ZID, list: await api('/paylinks?zone=' + encodeURIComponent(ZID)).catch(() => []) }; }
+  if ((mode === 'sell' || mode === 'pay') && SUP_PLANS.zone !== ZID) { SUP_PLANS = { zone: ZID, list: await api('/paylinks?zone=' + encodeURIComponent(ZID)).catch(() => []) }; }
   SUP.sig = ''; await openSupport(SUP.cur, true);
 }
 async function openSupport(id, auto, pre) {
@@ -2192,9 +2231,9 @@ async function openSupport(id, auto, pre) {
   $('supConv').innerHTML = `<div class="suph"><div><b>${esc(t.name)}</b><small>${t.phone ? esc(supTel(t.phone)) : 'pas de numéro'}${t.login ? ' · compte ' + esc(t.login) : ''}${t.mac ? ' · ' + esc(t.mac) : ''}</small></div>
       <div class="supact">${t.phone ? `<a class="small ghost btnlike" href="tel:${esc(supTel(t.phone))}" aria-label="Appeler">${IC('phone')}</a><a class="small ghost btnlike" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
       <button type="button" class="small ghost" data-supclose="${t.closed ? 0 : 1}">${t.closed ? '↺ Rouvrir' : '✓ Terminer'}</button><button type="button" class="small ghost" data-supdel title="Supprimer">${IC('trash')}</button></div></div>
-    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${esc(noEmo(m.body))}<time>${esc(dt(m.created_at))}${m.from_admin ? (d.thread.seen ? ' <span title="Lu par le client" style="color:#9EE7FF">✓✓</span>' : ' <span title="Envoyé">✓✓</span>') : ''}</time></div>`).join('')}${d.typing ? '<div class="supm c" style="font-style:italic;opacity:.75">le client écrit…</div>' : ''}</div>
+    <div class="supmsgs" id="supMsgs">${d.msgs.map((m) => `<div class="supm ${m.from_admin ? 'a' : 'c'}">${m.from_admin && m.author && m.author !== 'Gérant' ? `<b style="display:block;font-size:12px;opacity:.85">${esc(m.author)}</b>` : ''}${supBody(m)}<time>${esc(dt(m.created_at))}${m.from_admin ? (d.thread.seen ? ' <span title="Lu par le client" style="color:#9EE7FF">✓✓</span>' : ' <span title="Envoyé">✓✓</span>') : ''}</time></div>`).join('')}${d.typing ? '<div class="supm c" style="font-style:italic;opacity:.75">le client écrit…</div>' : ''}</div>
     ${supPlusHtml()}
-    <form id="supForm" class="supform"><button type="button" class="supplus ghost" data-supplus title="Vendre un forfait, envoyer un code">+</button><textarea id="supTxt" rows="2" maxlength="1000" placeholder="Ta réponse… (le client la voit sur sa page)"></textarea><button>Envoyer</button></form>`;
+    <form id="supForm" class="supform"><button type="button" class="supplus ghost" data-supplus title="Vendre un forfait, envoyer un code">+</button><button type="button" class="supplus ghost" data-supclip title="Envoyer une photo ou un PDF" aria-label="Envoyer une photo ou un PDF">${SV_CLIP}</button><input type="file" id="supFile" accept="image/*,application/pdf" hidden><textarea id="supTxt" rows="2" maxlength="1000" placeholder="Ta réponse… (le client la voit sur sa page)"></textarea>${SUP_REC ? '<button type="button" class="ghost" data-suprec="x">Annuler</button><button type="button" data-suprec="ok">Envoyer le vocal (<span id="supRecT">0:00</span>)</button>' : `<button type="button" class="supplus ghost" data-supmic title="Message vocal" aria-label="Message vocal">${SV_MIC}</button><button>Envoyer</button>`}</form>`;
   $('supTxt').value = keep;
   $('supMsgs').scrollTop = $('supMsgs').scrollHeight;
   document.querySelectorAll('.supi').forEach((b) => b.classList.toggle('on', b.dataset.supo === String(id)));
@@ -2220,6 +2259,43 @@ $('p-support').addEventListener('click', async (e) => {
     catch (err) { sl.disabled = false; oops(err); }
     return;
   }
+  const pq = e.target.closest('[data-suppq]');
+  if (pq) {
+    pq.disabled = true;
+    try { await api(`/support/${SUP.cur}/payreq`, { method: 'POST', body: JSON.stringify({ zone: ZID, pricingId: +pq.dataset.suppq }) }); SUP.plus = ''; SUP.sig = ''; await openSupport(SUP.cur, true); supToast('Demande de paiement envoyée ✓'); }
+    catch (err) { pq.disabled = false; oops(err); }
+    return;
+  }
+  const pv = e.target.closest('[data-supv]');
+  if (pv) {
+    if (!confirm(pv.dataset.supv === 'ok' ? 'Valider ce paiement ? Vérifie d\'abord que l\'argent est bien arrivé sur ton compte. Le code part aussitôt au client.' : 'Refuser ce paiement ? Le client verra « Paiement refusé ».')) return;
+    pv.disabled = true;
+    try { const r = await api(`/wave/${pv.dataset.pid}`, { method: 'POST', body: JSON.stringify({ zone: ZID, action: pv.dataset.supv }) }); SUP.sig = ''; await openSupport(SUP.cur, true);
+      supToast(pv.dataset.supv === 'ok' ? 'Paiement validé ✓' + (r.code ? ' code ' + r.code + ' envoyé' : '') : 'Paiement refusé'); }
+    catch (err) { pv.disabled = false; oops(err); }
+    return;
+  }
+  if (e.target.closest('[data-supclip]')) return $('supFile').click();
+  if (e.target.closest('[data-supmic]')) {
+    if (!navigator.mediaDevices || !window.MediaRecorder) return alert('Ce navigateur ne permet pas les messages vocaux.');
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (err) { return alert('Micro refusé : autorise le micro pour ce site.'); }
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+    const mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined), parts = [], t0 = Date.now();
+    SUP_REC = { mr, cancel: false };
+    mr.ondataavailable = (ev) => { if (ev.data && ev.data.size) parts.push(ev.data); };
+    mr.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const cancel = SUP_REC.cancel, dur = Math.round((Date.now() - t0) / 1000);
+      clearInterval(SUP_REC.timer); SUP_REC = null; SUP.sig = ''; await openSupport(SUP.cur, true);
+      if (cancel || dur < 1) return;
+      supUpload(await supData(new Blob(parts, { type: (mr.mimeType || 'audio/webm').split(';')[0] })), { dur });
+    };
+    mr.start(1000); SUP.sig = ''; await openSupport(SUP.cur, true);
+    SUP_REC.timer = setInterval(() => { const n = Math.round((Date.now() - t0) / 1000); if ($('supRecT')) $('supRecT').textContent = Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); if (n >= 180) mr.stop(); }, 250);
+    return;
+  }
+  const rc = e.target.closest('[data-suprec]');
+  if (rc && SUP_REC) { SUP_REC.cancel = rc.dataset.suprec === 'x'; SUP_REC.mr.stop(); return; }
   const sc = e.target.closest('[data-supcode]');
   if (sc) {
     const code = $('supCode').value.trim(); if (!code) return;
@@ -2235,6 +2311,15 @@ $('p-support').addEventListener('click', async (e) => {
     try { await api(`/support/${SUP.cur}?zone=${encodeURIComponent(ZID)}`, { method:'DELETE' }); SUP.cur = null; SUP.sig = '';
       $('supConv').innerHTML = '<p class="empty" style="margin:30px 0">Choisis une conversation.</p>'; await loadSupport(); } catch (err) { oops(err); }
   }
+});
+$('p-support').addEventListener('change', async (e) => {
+  if (e.target.id !== 'supFile') return;
+  const fl = e.target.files[0]; e.target.value = ''; if (!fl) return;
+  try {
+    if (/^image\//.test(fl.type)) supUpload(await supShrink(fl), { name: fl.name });
+    else if (fl.type === 'application/pdf') { if (fl.size > 5e6) return alert('Document trop lourd : 5 Mo au plus.'); supUpload(await supData(fl), { name: fl.name }); }
+    else alert('Envoie une photo ou un PDF.');
+  } catch (err) { alert('Ce fichier ne peut pas être lu.'); }
 });
 $('p-support').addEventListener('submit', async (e) => {
   if (e.target.id !== 'supForm') return;

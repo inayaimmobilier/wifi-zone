@@ -273,6 +273,16 @@ const migrated = (async () => {
     'alter table support_msgs add column if not exists author text',
     // code Wi-Fi envoyé dans la conversation (vente du gérant / d'un revendeur) : enregistré tout seul dans Mon Wi-Fi
     'alter table support_msgs add column if not exists code text',
+    // pièces jointes (photo, capture, PDF, message vocal) et demandes de paiement dans la conversation
+    'alter table support_msgs add column if not exists kind text',
+    'alter table support_msgs add column if not exists file_id bigint',
+    'alter table support_msgs add column if not exists meta jsonb',
+    `create table if not exists support_files (
+       id bigserial primary key, thread_id bigint not null references support_threads(id) on delete cascade, k text not null,
+       mime text not null, name text, size integer not null, dur integer, data bytea not null, created_at timestamptz not null default now())`,
+    'create index if not exists support_files_thread on support_files(thread_id)',
+    // achat fait depuis la conversation : la capture et le code y arrivent
+    'alter table payments add column if not exists thread_id bigint',
     'alter table zones add column if not exists support_admin boolean not null default true',
     // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
     `create table if not exists router_commands (
@@ -643,6 +653,7 @@ app.get('/api/wave/webhook', (_, res) => res.status(200).send('ok'));
 app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
 app.use(/^\/api\/admin\/ads/, express.json({ limit: '300kb' }));   // image de la publicité (150 Ko après réduction)
 app.use(/^\/api\/pay\/wave\/[^/]+\/proof$/, express.json({ limit: '900kb' }));   // capture du paiement Wave (réduite par l'application)
+app.use(/^\/api\/(support\/upload|admin\/support\/\d+\/upload|reseller\/support\/\d+\/upload)$/, express.json({ limit: '7mb' }));   // photo, PDF, vocal
 app.use(express.json({ limit: '20kb' }));
 app.use('/app', (req, res, next) => {
   res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -979,6 +990,11 @@ async function pendingOf(z, tel, account, mac) {
 function pendingErr(res, pd) {
   return res.status(409).json({ pending: pd, error: `Tu as déjà un achat en attente (${pd.label} · ${pd.amount} F). Patiente jusqu’à sa validation par le gérant : ton code s’affichera tout seul. Si tu n’as pas payé, annule-le pour en faire un autre.` });
 }
+// achat lancé depuis « Écrire au gérant » : la capture et le code arriveront dans cette conversation
+async function payThread(req, ref, zid) {
+  const t = await supThread(req.body?.sup).catch(() => null);
+  if (t && t.zone_id === zid) await db.query('update payments set thread_id=$2, client_id=coalesce(client_id, $3) where ref=$1', [ref, t.id, t.client_id]).catch(() => {});
+}
 async function payOwner(req, ref) { const me = await idAuth(req).catch(() => null); if (me) await db.query('update payments set client_id=$2 where ref=$1', [ref, me.id]).catch(() => {}); }
 app.post('/api/pay', payLimiter, async (req, res) => {
   let z, p, tel, account;
@@ -1000,7 +1016,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
       `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac)
        values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
       [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
-    await payOwner(req, ref);
+    await payOwner(req, ref); await payThread(req, ref, z.id);
 
     const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
     const cp = await cinetpay.initPayment({
@@ -1062,7 +1078,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
       const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(req.body.login || '') ? req.body.login : null;
       const { rows: [pay] } = await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac,method)
          values($1,$2,$3,$4,$5,$6,$7,$8,$9,'WAVE') returning id`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac)]);
-      await payOwner(req, ref);
+      await payOwner(req, ref); await payThread(req, ref, z.id);
       const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
       try {
         const w = await wave.createSession({ amount: p.price, ref, successUrl: back, errorUrl: back });
@@ -1082,7 +1098,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
     const ref = L.pre + crypto.randomBytes(12).toString('hex').toUpperCase();
     await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,account_id,mac,manual,method)
        values($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, account?.id || null, payMac(req.body.mac), L.method]);
-    await payOwner(req, ref);
+    await payOwner(req, ref); await payThread(req, ref, z.id);
     notify(`🔔 Un client attend son ticket — ${z.name}\n${account ? 'Recharge ' : ''}${p.label} · ${p.price} F · ${L.name} · +${tel}\nVérifie le paiement puis valide dans WiFi Pro → Moyens de paiement.`, z.id).catch(() => {});
     res.json({ ref, url, num, amount: p.price, op, name: L.name });
   } catch (e) { res.status(e.status || 400).json({ error: e.status ? e.message : 'Paiement indisponible, réessayez' }); }
@@ -1110,8 +1126,20 @@ app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {
   try {
     const img = String(req.body?.image || '');
     if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > 850_000) throw new Error('Capture invalide : choisis une image (capture d\'écran du paiement).');
-    const { rows: [p] } = await db.query(`update payments set proof=$2, proof_at=now() where ref=$1 and manual and status='pending' returning id, zone_id, pricing_label, amount, phone, method`, [req.params.ref, img]);
+    const { rows: [p] } = await db.query(`update payments set proof=$2, proof_at=now() where ref=$1 and manual and status='pending' returning id, zone_id, pricing_label, amount, phone, method, thread_id`, [req.params.ref, img]);
     if (!p) throw new Error('Paiement introuvable ou déjà vérifié.');
+    try {
+      let t = p.thread_id ? (await db.query('select * from support_threads where id=$1', [p.thread_id])).rows[0] : null;
+      if (!t) { const s2 = await supThread(req.body?.sup); if (s2 && s2.zone_id === p.zone_id) { t = s2; await db.query('update payments set thread_id=$2 where id=$1', [p.id, t.id]); } }
+      if (t) {
+        const { rows: [dup] } = await db.query("select 1 from support_msgs where thread_id=$1 and kind='proof' and meta->>'pay'=$2", [t.id, p.id]);
+        if (!dup) {
+          await supAttach(t.id, false, null, supFile({ data: img, name: 'capture-paiement' }),
+            `🧾 Capture du paiement : ${p.pricing_label} · ${p.amount} F (${MAN_NAME[p.method] || 'Wave'})`, { pay: p.id, label: p.pricing_label, amount: p.amount, method: p.method });
+          await supFromClient(t, `capture de paiement ${p.pricing_label} · ${p.amount} F`);
+        }
+      }
+    } catch (e) { console.error('proof thread', e.message); }
     const { rows: [z] } = await db.query('select name from zones where id=$1', [p.zone_id]);
     notify(`💰 Paiement ${MAN_NAME[p.method] || 'Wave'} à vérifier — ${z?.name || ''}\n${p.pricing_label} · ${p.amount} F · +${p.phone}\nOuvre le tableau de bord → Paiements par lien pour voir la capture et valider.`, p.zone_id).catch(() => {});
     res.json({ ok: true });
@@ -2485,6 +2513,89 @@ async function supThread(token) {
   const { rows: [t] } = await db.query('select * from support_threads where token_hash=$1', [sha(token)]).catch(() => ({ rows: [] }));
   return t || null;
 }
+// ---- Pièces jointes : photo / capture (JPEG, PNG, WebP), PDF, message vocal. Gardées dans la base (le disque du serveur
+// est effacé à chaque mise à jour), servies par une adresse secrète (jamais devinable), jamais exécutées par le navigateur.
+const SUP_MIME = { 'image/jpeg': 'image', 'image/png': 'image', 'image/webp': 'image', 'application/pdf': 'file',
+  'audio/webm': 'voice', 'audio/ogg': 'voice', 'audio/mp4': 'voice', 'audio/mpeg': 'voice', 'audio/aac': 'voice', 'audio/x-m4a': 'voice' };
+const SUP_MAX = { image: 2.5e6, voice: 3e6, file: 5e6 };
+const SUP_MSG_COLS = `m.id, m.from_admin, m.author, m.body, m.code, m.created_at, m.kind, m.meta,
+  case when f.id is not null then json_build_object('url', '/api/support/file/' || f.id || '/' || f.k, 'mime', f.mime, 'name', f.name, 'size', f.size, 'dur', f.dur) end as file,
+  case when m.kind='proof' then (select y.status from payments y where y.id::text = m.meta->>'pay') end as pay_status`;
+const SUP_MSG_JOIN = 'left join support_files f on f.id=m.file_id';
+function supFile(b) {
+  const m = /^data:([a-z0-9.+\/-]+)(;[a-z0-9=.+-]*)*;base64,([A-Za-z0-9+/=]+)$/i.exec(String(b.data || ''));
+  if (!m) throw new Error('Fichier invalide');
+  const mime = m[1].toLowerCase(), kind = SUP_MIME[mime];
+  if (!kind) throw new Error('Type non accepté : photo, capture d\'écran, PDF ou message vocal');
+  const buf = Buffer.from(m[3], 'base64');
+  if (!buf.length) throw new Error('Fichier vide');
+  if (buf.length > SUP_MAX[kind]) throw new Error(kind === 'file' ? 'Fichier trop lourd : 5 Mo au plus' : kind === 'voice' ? 'Message vocal trop long : 3 minutes au plus' : 'Photo trop lourde');
+  // le contenu doit correspondre au type annoncé (une page web déguisée en image est refusée)
+  const head = buf.subarray(0, 12).toString('latin1');
+  const okHead = mime === 'image/jpeg' ? buf[0] === 0xFF && buf[1] === 0xD8 : mime === 'image/png' ? head.startsWith('\x89PNG')
+    : mime === 'image/webp' ? head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP' : mime === 'application/pdf' ? head.startsWith('%PDF') : true;
+  if (!okHead) throw new Error('Fichier invalide');
+  const name = supText(b.name, 80).replace(/[\\/"<>:*?|]/g, '') || null;
+  const dur = kind === 'voice' ? Math.max(0, Math.min(600, Math.round(Number(b.dur) || 0))) : null;
+  return { kind, mime, buf, name, dur };
+}
+const supLabel = (x) => x.kind === 'voice' ? '🎤 Message vocal' + (x.dur ? ` (${Math.floor(x.dur / 60)}:${String(x.dur % 60).padStart(2, '0')})` : '')
+  : x.kind === 'image' ? '📷 Photo' : '📄 ' + (x.name || 'Document');
+async function supAttach(threadId, fromAdmin, author, x, body, meta) {
+  const k = crypto.randomBytes(16).toString('hex');
+  const { rows: [r] } = await db.query('insert into support_files(thread_id,k,mime,name,size,dur,data) values($1,$2,$3,$4,$5,$6,$7) returning id',
+    [threadId, k, x.mime, x.name, x.buf.length, x.dur, x.buf]);
+  await db.query('insert into support_msgs(thread_id, from_admin, author, body, kind, file_id, meta) values($1,$2,$3,$4,$5,$6,$7)',
+    [threadId, fromAdmin, author || null, body || supLabel(x), meta?.pay ? 'proof' : x.kind, r.id, meta ? JSON.stringify(meta) : null]);
+}
+// message du client (pièce jointe, capture de paiement) : le gérant est prévenu comme pour un texte
+async function supFromClient(t, label) {
+  await db.query('update support_threads set last_at=now(), unread=unread+1, closed=false where id=$1', [t.id]);
+  rtPing('t:' + t.id, 'z:' + t.zone_id);
+  const last = supAlerted.get(t.id) || 0;
+  if (Date.now() - last > 3 * 60_000) {
+    supAlerted.set(t.id, Date.now());
+    const { rows: [z] } = await db.query('select name, support_admin from zones where id=$1', [t.zone_id]);
+    if (z?.support_admin !== false) notify(`💬 Message client — ${z?.name || ''}\n${t.name}${t.phone ? ' (+' + t.phone + ')' : ''} : ${label}\nRéponds dans le tableau de bord → Messages clients.`, t.zone_id).catch(() => {});
+  }
+}
+app.post('/api/support/upload', supIpLimit, supMsgLimit, async (req, res) => {
+  try {
+    const t = await supThread(req.body?.token);
+    if (!t) throw new Error('Écris d\'abord un message (avec ton nom) avant d\'envoyer un fichier.');
+    const x = supFile(req.body || {});
+    await supAttach(t.id, false, null, x);
+    await supFromClient(t, supLabel(x));
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// gérant ou revendeur : pièce jointe dans la conversation
+async function supStaffUpload(zone, id, author, b) {
+  const { rows: [t] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
+  if (!t) return false;
+  const x = supFile(b || {});
+  await supAttach(t.id, true, author, x);
+  await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1', [t.id]);
+  rtPing('t:' + t.id, 'z:' + zone);
+  return true;
+}
+app.get('/api/support/file/:id/:k', supIpLimit, async (req, res) => {
+  if (!/^\d{1,15}$/.test(req.params.id) || !/^[a-f0-9]{32}$/.test(req.params.k)) return res.status(404).end();
+  const { rows: [x] } = await db.query('select mime, name, data from support_files where id=$1 and k=$2', [req.params.id, req.params.k]).catch(() => ({ rows: [] }));
+  if (!x || !SUP_MIME[x.mime]) return res.status(404).end();
+  const pdf = x.mime === 'application/pdf';
+  res.set({ 'Content-Type': x.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=31536000, immutable',
+    'Content-Security-Policy': "default-src 'none'; sandbox", 'Accept-Ranges': 'bytes',
+    'Content-Disposition': `${pdf ? 'attachment' : 'inline'}; filename="${encodeURIComponent(x.name || (pdf ? 'document.pdf' : 'fichier'))}"` });
+  const len = x.data.length, r = /^bytes=(\d*)-(\d*)$/.exec(req.get('Range') || '');
+  if (r && (r[1] || r[2])) {   // lecture des messages vocaux : le lecteur demande des morceaux
+    let a = r[1] ? Number(r[1]) : len - Number(r[2]), z = r[1] && r[2] ? Number(r[2]) : len - 1;
+    if (a < 0) a = 0; if (z >= len) z = len - 1;
+    if (a > z) return res.status(416).set('Content-Range', `bytes */${len}`).end();
+    return res.status(206).set({ 'Content-Range': `bytes ${a}-${z}/${len}`, 'Content-Length': z - a + 1 }).end(x.data.subarray(a, z + 1));
+  }
+  res.set('Content-Length', len).end(x.data);
+});
 app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, res) => {
   try {
     const b = req.body || {};
@@ -2536,7 +2647,7 @@ app.get('/api/support/thread', supIpLimit, supReadLimit, async (req, res) => {
     if (req.destroyed) return;
     s = await supClientState(t0.id);
   }
-  const { rows: msgs } = await db.query(`select id, from_admin, author, body, code, created_at from support_msgs where thread_id=$1 order by id desc limit 100`, [t0.id]);
+  const { rows: msgs } = await db.query(`select ${SUP_MSG_COLS} from support_msgs m ${SUP_MSG_JOIN} where m.thread_id=$1 order by m.id desc limit 100`, [t0.id]);
   if (s.t.admin_unread) { await db.query('update support_threads set admin_unread=0 where id=$1', [t0.id]); rtPing('t:' + t0.id, 'z:' + t0.zone_id); }
   // seen : le gérant a lu tous les messages du client (✓✓ bleus)
   res.set('Cache-Control', 'no-store').json({ name: s.t.name, msgs: msgs.reverse(), seen: !s.t.unread, typing: s.typing, st: s.st });
@@ -3033,6 +3144,10 @@ app.post('/api/reseller/support/:id/sell', supPerm, async (req, res) => {
 const phonePerm = needPerm('phones', "Le gérant ne t'a pas donné le droit de voir les numéros des clients.");
 app.get('/api/reseller/clients', phonePerm, async (req, res) => res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.rs.zone_id, req.query.q) }));
 app.get('/api/reseller/clients/:id', phonePerm, async (req, res) => (/^\d+$/.test(req.params.id) ? res.json({ codes: await clientCodes(req.rs.zone_id, req.params.id) }) : res.status(400).json({ error: 'Requête invalide' })));
+app.post('/api/reseller/support/:id/upload', supPerm, async (req, res) => {
+  try { (await supStaffUpload(req.rs.zone_id, req.params.id, req.rs.name, req.body)) ? res.json({ ok: true }) : supNF(res); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
 app.post('/api/reseller/support/:id/reply', supPerm, async (req, res) => {
   try { (await SUP.reply(req.rs.zone_id, req.params.id, req.body?.body, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }
@@ -3849,7 +3964,7 @@ const SUP = {
   async get(zone, id, phones = true) {
     const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed, admin_unread from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
     if (!t) return null;
-    const { rows: msgs } = await db.query('select id, from_admin, author, body, code, created_at from support_msgs where thread_id=$1 order by id', [t.id]);
+    const { rows: msgs } = await db.query(`select ${SUP_MSG_COLS} from support_msgs m ${SUP_MSG_JOIN} where m.thread_id=$1 order by m.id`, [t.id]);
     // lu par le gérant : le client voit ✓✓ bleus aussitôt
     const { rowCount: read } = await db.query('update support_threads set unread=0 where id=$1 and unread>0', [t.id]);
     if (read) rtPing('t:' + t.id, 'z:' + zone);
@@ -3909,12 +4024,12 @@ const SUP = {
 };
 async function codeToThread(paymentId) {
   try {
-    const { rows: [x] } = await db.query(`select p.zone_id, p.phone, p.client_id, t.id as tid, t.code, pr.label, r.name as rs
+    const { rows: [x] } = await db.query(`select p.zone_id, p.phone, p.client_id, p.thread_id, t.id as tid, t.code, pr.label, r.name as rs
         from payments p join tickets t on t.id=p.ticket_id join pricings pr on pr.id=t.pricing_id left join resellers r on r.id=p.reseller_id
        where p.id=$1 and p.status='success' and p.account_id is null`, [paymentId]);
     if (!x) return;
     await claimTicket(x.client_id, x.tid);   // acheté depuis Mon Wi-Fi : le code est à ce compte
-    const { rows: [th] } = x.client_id
+    const { rows: [th] } = x.thread_id ? { rows: [{ id: x.thread_id }] } : x.client_id
       ? await db.query('select id from support_threads where zone_id=$1 and client_id=$2 order by last_at desc limit 1', [x.zone_id, x.client_id])
       : x.phone ? await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [x.zone_id, x.phone]) : { rows: [] };
     if (!th) return;
@@ -3985,6 +4100,28 @@ app.post('/api/admin/support/send-code', async (req, res) => {
   try { res.json(await SUP.sendCode(req.body?.zone, req.body || {}, 'Gérant', null)); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/admin/support/:id/typing', async (req, res) => ((await SUP.typing(req.body?.zone || req.query.zone, req.params.id, 'Gérant')) ? res.json({ ok: true }) : supNF(res)));
+app.post('/api/admin/support/:id/upload', async (req, res) => {
+  try { (await supStaffUpload(req.body?.zone, req.params.id, 'Gérant', req.body)) ? res.json({ ok: true }) : supNF(res); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Demande de paiement : une carte « Payer » avec le prix et le détail du forfait, dans la conversation du client.
+// Le client paie (Wave, Orange Money…), sa capture arrive ici, le gérant valide : le code arrive aussi ici.
+app.post('/api/admin/support/:id/payreq', async (req, res) => {
+  try {
+    const zone = req.body?.zone;
+    const { rows: [t] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [req.params.id, zone]).catch(() => ({ rows: [] }));
+    if (!t) return supNF(res);
+    const { rows: [p] } = await db.query('select id, label, price, uptime, data_mb, rate_down_k, shared_users, category, validity_s from pricings where id=$1 and zone_id=$2 and active and not promo and not archived',
+      [req.body?.pricingId, zone]).catch(() => ({ rows: [] }));
+    if (!p) throw new Error('Forfait introuvable ou retiré de la vente');
+    const meta = { pid: p.id, label: p.label, price: p.price, uptime: p.uptime, data_mb: p.data_mb, rate_down_k: p.rate_down_k, shared_users: p.shared_users, category: p.category, validity_s: p.validity_s };
+    await db.query('insert into support_msgs(thread_id, from_admin, author, body, kind, meta) values($1,true,$2,$3,$4,$5)',
+      [t.id, 'Gérant', `💳 ${p.label} · ${p.price} F : touche « Payer » pour acheter ce forfait.`, 'payreq', JSON.stringify(meta)]);
+    await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1', [t.id]);
+    rtPing('t:' + t.id, 'z:' + zone);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 app.post('/api/admin/support/:id/reply', async (req, res) => {
   try { (await SUP.reply(req.body?.zone, req.params.id, req.body?.body, 'Gérant')) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }

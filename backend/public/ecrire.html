@@ -7,6 +7,7 @@
   :root{--brand:#0E5A49;--brand2:#18876C;--chat:#EFEAE2;--in:#FFFFFF;--out:#D9FDD3;--ink:#111B21;--muted:#667781;--tick:#53BDEB;--bar:#F0F2F5;--field:#FFFFFF;--line:#E9EDEF;--sys:#FFF3C4;--sysink:#54656F}
   @media (prefers-color-scheme:dark){:root{--chat:#0B141A;--in:#202C33;--out:#005C4B;--ink:#E9EDEF;--muted:#8696A0;--bar:#1F2C34;--field:#2A3942;--line:#2A3942;--sys:#1F2C34;--sysink:#8696A0}}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  [hidden]{display:none!important}
   html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
   /* comme WhatsApp : l'écran suit la zone visible au-dessus du clavier. En-tête en haut, saisie juste au-dessus du clavier,
      seul le fil de messages rétrécit (et reste collé aux derniers messages). */
@@ -66,6 +67,30 @@
   .send svg{width:22px;height:22px;fill:currentColor;margin-left:3px}
   .new{position:absolute;right:16px;bottom:78px;background:var(--in);color:var(--muted);border:0;border-radius:50%;width:40px;height:40px;box-shadow:0 2px 6px rgba(0,0,0,.2);font-size:18px;cursor:pointer}
   .new b{position:absolute;top:-4px;right:-4px;background:#25D366;color:#fff;font-size:11px;border-radius:9px;min-width:18px;height:18px;padding:0 5px;display:grid;place-items:center}
+  /* pièces jointes, vocal, paiement */
+  .att{display:block;max-width:100%;border-radius:7px;margin:2px 0 4px;cursor:zoom-in;max-height:320px;object-fit:cover}
+  .b audio{display:block;width:240px;max-width:100%;height:40px;margin:2px 0 2px}
+  .doc{display:flex;align-items:center;gap:9px;background:rgba(0,0,0,.05);border-radius:8px;padding:9px 10px;color:inherit;text-decoration:none;margin:2px 0 4px;white-space:normal}
+  .doc i{font-style:normal;font-size:24px}.doc small{display:block;color:var(--muted);font-size:12px}
+  .payc{margin:4px 0 2px;border:1px solid rgba(0,168,132,.45);border-radius:10px;padding:10px;background:rgba(0,168,132,.07);white-space:normal}
+  .payc b{display:block;font-size:16px}.payc .px{font:800 24px/1.1 system-ui;margin:4px 0;color:var(--ink)}
+  .payc ul{margin:4px 0 8px;padding-left:18px;font-size:13.5px;color:var(--muted)}
+  .payc button,.pst button,.psheet .go{display:block;width:100%;margin-top:6px;background:#00A884;color:#fff;border:0;border-radius:20px;padding:11px 14px;font:inherit;font-weight:700;font-size:15px;cursor:pointer;text-align:center;text-decoration:none}
+  .pst{font-size:12.5px;font-weight:700;margin-top:4px}.pst.ok{color:#00A884}.pst.no{color:#E05656}.pst.wait{color:#B7791F}
+  .ic{width:42px;height:42px;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer;flex:none;border-radius:50%;margin-bottom:2px}
+  .ic svg{width:23px;height:23px}
+  .rec{flex:1;display:flex;align-items:center;gap:10px;background:var(--field);border-radius:24px;min-height:46px;padding:0 8px 0 16px;color:var(--ink)}
+  .rec .dot{width:10px;height:10px;border-radius:50%;background:#E05656;animation:blink 1s infinite}@keyframes blink{50%{opacity:.25}}
+  .rec .t{flex:1;font-variant-numeric:tabular-nums;font-weight:600}
+  .rec button{border:0;background:transparent;color:#E05656;font:inherit;font-weight:700;padding:8px;cursor:pointer}
+  .psheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+  .psheet .in{background:var(--in);color:var(--ink);width:100%;max-width:560px;border-radius:16px 16px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);max-height:92%;overflow:auto}
+  .psheet h3{margin:0 0 4px;font-size:18px}.psheet p{margin:6px 0;color:var(--muted);font-size:14px}
+  .psheet input{width:100%;height:46px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;font-size:16px;background:var(--field);color:var(--ink);margin:4px 0 8px}
+  .psheet .ops{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+  .psheet .ops button{border:1px solid var(--line);background:var(--field);color:var(--ink);border-radius:12px;padding:12px;font:inherit;font-weight:700;cursor:pointer}
+  .psheet .x{display:block;width:100%;margin-top:10px;background:none;border:0;color:var(--muted);font:inherit;padding:10px;cursor:pointer}
+  .psheet .num{font:800 22px/1.2 ui-monospace,monospace;letter-spacing:.06em;text-align:center;margin:6px 0}
 </style></head>
 <body>
 <header class="top">
@@ -77,8 +102,12 @@
 <main id="main"><div class="wrap" id="list"></div></main>
 <button class="new" id="new" hidden aria-label="Derniers messages">↓<b id="newN" hidden></b></button>
 <form class="bar" id="bar" autocomplete="off">
-  <div class="field"><textarea id="msg" rows="1" maxlength="600" placeholder="Message"></textarea></div>
-  <button class="send" id="send" aria-label="Envoyer"><svg viewBox="0 0 24 24"><path d="M3.4 20.4 21.5 12 3.4 3.6 3.4 10.1 16 12 3.4 13.9z"/></svg></button>
+  <div class="field" id="field"><textarea id="msg" rows="1" maxlength="600" placeholder="Message"></textarea>
+    <button type="button" class="ic" id="clip" aria-label="Envoyer une photo ou un document"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.2 20.3a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button>
+    <input type="file" id="file" accept="image/*,application/pdf" hidden></div>
+  <div class="rec" id="rec" hidden><span class="dot"></span><span class="t" id="recT">0:00</span><button type="button" id="recX">Annuler</button></div>
+  <button type="button" class="send" id="mic" aria-label="Message vocal"><svg viewBox="0 0 24 24" style="margin:0"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg></button>
+  <button class="send" id="send" aria-label="Envoyer" hidden><svg viewBox="0 0 24 24"><path d="M3.4 20.4 21.5 12 3.4 3.6 3.4 10.1 16 12 3.4 13.9z"/></svg></button>
 </form>
 <script>
 'use strict';
@@ -86,14 +115,14 @@ const q = new URLSearchParams(location.search), zone = q.get('zone') || '';
 const el = (id) => document.getElementById(id);
 const KEY = 'sup:' + zone;
 const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
-let token = LS.get(KEY), msgs = [], seen = false, typing = null, st = '', pending = [], zoneName = 'Service client', loopOn = false, unseenBelow = 0;
+let ZPAY = {}, token = LS.get(KEY), msgs = [], seen = false, typing = null, st = '', pending = [], zoneName = 'Service client', loopOn = false, unseenBelow = 0;
 if (history.length > 1) el('back').hidden = false;
 el('back').onclick = (e) => { if (window.mwHome) { e.preventDefault(); window.mwHome(); } };
 if (!zone) { el('list').innerHTML = '<div class="sys">Lien incomplet : ouvre cette page depuis le portail Wi-Fi ou l’application.</div>'; el('bar').hidden = true; }
 
 fetch('/api/zones/' + encodeURIComponent(zone)).then((r) => r.json()).then((d) => {
   if (!d.zone) return;
-  zoneName = d.zone.name || zoneName;
+  zoneName = d.zone.name || zoneName; ZPAY = d.zone.pay || {};
   el('zn').textContent = zoneName; el('av').textContent = zoneName.trim().charAt(0).toUpperCase() || '';
   const ph = String(d.zone.support_phone || '').replace(/\s/g, '');
   if (ph) { el('call').href = 'tel:' + (ph.length <= 10 ? '+' + (d.zone.dial_code || '225') + ph : '+' + ph); el('call').hidden = false; }
@@ -115,7 +144,12 @@ function bubble(m, prev) {
   const first = !prev || !!prev.from_admin !== !!m.from_admin || (m.from_admin && prev.author !== m.author) || new Date(m.created_at) - new Date(prev.created_at) > 5 * 60e3;
   d.className = 'b ' + (out ? 'out' : 'in') + (first ? ' first' : '') + (m.sending ? ' sending' : '') + (m.fail ? ' fail' : '');
   if (!out && first) { const a = document.createElement('span'); a.className = 'au'; a.textContent = m.author || 'Gérant'; d.appendChild(a); }
-  d.appendChild(document.createTextNode(m.body));   // texte brut : jamais de HTML venant d'un message
+  const media = m.file && ['image', 'voice', 'file'].includes(m.kind);
+  if (!media && m.kind !== 'payreq') d.appendChild(document.createTextNode(m.body));   // texte brut : jamais de HTML venant d'un message
+  if (m.file) d.appendChild(fileView(m.file, m.local));
+  if (m.kind === 'payreq' && m.meta) d.appendChild(payCard(m));
+  if (m.kind === 'proof') { const p = document.createElement('div'); const k = m.pay_status === 'success' ? ['ok', '✓ Paiement validé'] : m.pay_status === 'failed' ? ['no', 'Paiement refusé'] : ['wait', 'En cours de vérification par le gérant…'];
+    p.className = 'pst ' + k[0]; p.textContent = k[1]; d.appendChild(p); }
   if (m.code && m.from_admin && /^[A-Z0-9]{4,14}$/.test(m.code)) {
     const c = document.createElement('div'); c.className = 'codec';
     const st = LS.get('mwCode:' + m.id);
@@ -128,6 +162,30 @@ function bubble(m, prev) {
   d.appendChild(meta);
   if (m.fail) d.onclick = () => retry(m);
   return d;
+}
+// ---------- pièces jointes et paiement : affichage
+const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1024)) + ' Ko';
+function fileView(fl, local) {
+  const url = local || fl.url;
+  if (/^image\//.test(fl.mime)) { const i = document.createElement('img'); i.className = 'att'; i.loading = 'lazy'; i.alt = 'Photo'; i.src = url; i.onclick = () => window.open(url, '_blank'); return i; }
+  if (/^audio\//.test(fl.mime)) { const a = document.createElement('audio'); a.controls = true; a.preload = 'metadata'; a.src = url; return a; }
+  const a = document.createElement('a'); a.className = 'doc'; a.href = url; a.target = '_blank'; a.rel = 'noopener';
+  a.innerHTML = '<i>📄</i><span></span>'; a.querySelector('span').innerHTML = esc(fl.name || 'Document') + '<small>' + kb(fl.size || 0) + ' · toucher pour ouvrir</small>'; return a;
+}
+const UPT = (u) => { const m = /^(\d+)([hdw])$/.exec(u || ''); if (!m) return u || ''; const n = +m[1]; return m[2] === 'h' ? n + (n > 1 ? ' heures' : ' heure') : m[2] === 'd' ? n + (n > 1 ? ' jours' : ' jour') : n + ' semaine(s)'; };
+const CATN = { smartphone: 'Smartphone', ordinateur: 'Ordinateur', tv: 'TV', famille: 'Tous appareils' };
+function payCard(m) {
+  const x = m.meta, c = document.createElement('div'); c.className = 'payc';
+  const det = ['Connexion : ' + UPT(x.uptime)];
+  if (x.validity_s) det.push('À utiliser dans les ' + (x.validity_s % 86400 ? Math.round(x.validity_s / 3600) + ' h' : x.validity_s / 86400 + ' j') + ' après la 1re connexion');
+  det.push(x.data_mb ? 'Données : ' + (x.data_mb >= 1024 ? (x.data_mb / 1024).toString().replace('.', ',') + ' Go' : x.data_mb + ' Mo') : 'Données illimitées');
+  if (x.rate_down_k) det.push('Débit : ' + String(+(x.rate_down_k / 1000).toFixed(1)).replace('.', ',') + ' Mbit/s');
+  if (x.category) det.push('Appareil : ' + (CATN[x.category] || x.category) + (x.shared_users > 1 ? ' · ' + x.shared_users + ' appareils' : ''));
+  c.innerHTML = '<b></b><div class="px"></div><ul></ul><button type="button">Payer ' + esc(String(x.price)) + ' F</button>';
+  c.querySelector('b').textContent = x.label; c.querySelector('.px').textContent = x.price + ' F';
+  c.querySelector('ul').innerHTML = det.map((t) => '<li>' + esc(t) + '</li>').join('');
+  c.querySelector('button').onclick = () => paySheet(x);
+  return c;
 }
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function nearBottom() { const m = el('main'); return m.scrollHeight - m.scrollTop - m.clientHeight < 120; }
@@ -293,9 +351,132 @@ el('bar').onsubmit = (e) => {
   }
   const m = { id: 'p' + Date.now(), from_admin: false, body, created_at: new Date().toISOString(), sending: true };
   if (!token) { m.name = (el('fName')?.value || '').trim(); m.tel = (el('fTel')?.value || '').trim(); LS.set('supName', m.name); if (m.tel) LS.set('tel', m.tel); }
-  pending.push(m); box.value = ''; grow(); render(); toBottom(true); box.focus();
+  pending.push(m); box.value = ''; grow(); barMode(); render(); toBottom(true); box.focus();
   deliver(m);
 };
+// ---------- envoyer une photo, une capture, un PDF ou un message vocal
+const toData = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(blob); });
+// photo réduite (1600 px, JPEG) : rapide à envoyer même sur un Wi-Fi lent
+async function shrink(file, max = 1600, q = 0.82) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function upload(data, extra, preview) {
+  if (!token) { flash('Écris d’abord un message (avec ton nom), puis envoie ton fichier.'); return; }
+  const m = { id: 'p' + Date.now(), from_admin: false, body: '', created_at: new Date().toISOString(), sending: true, kind: extra.kind, file: preview, local: preview.url };
+  pending.push(m); render(); toBottom(true);
+  try {
+    const r = await fetch('/api/support/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, data, name: extra.name, dur: extra.dur }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Envoi impossible. Réessaie.');
+    pending = pending.filter((x) => x !== m); st = ''; render(); loop();
+  } catch (e) { pending = pending.filter((x) => x !== m); render(); flash(e.message); }
+}
+el('clip').onclick = () => el('file').click();
+el('file').onchange = async () => {
+  const fl = el('file').files[0]; el('file').value = ''; if (!fl) return;
+  try {
+    if (/^image\//.test(fl.type)) { const data = await shrink(fl); upload(data, { kind: 'image', name: fl.name }, { mime: 'image/jpeg', url: data }); }
+    else if (fl.type === 'application/pdf') {
+      if (fl.size > 5e6) return flash('Document trop lourd : 5 Mo au plus.');
+      upload(await toData(fl), { kind: 'file', name: fl.name }, { mime: fl.type, name: fl.name, size: fl.size, url: '#' });
+    } else flash('Envoie une photo, une capture d’écran ou un PDF.');
+  } catch (e) { flash('Ce fichier ne peut pas être lu.'); }
+};
+// ---------- message vocal : toucher le micro, parler, toucher Envoyer (3 minutes au plus)
+let REC = null;
+function barMode() { const t = !!box.value.trim(); el('send').hidden = !t && !REC; el('mic').hidden = t || !!REC; }
+box.addEventListener('input', barMode);
+el('mic').onclick = async () => {
+  if (!token) return flash('Écris d’abord un message (avec ton nom), puis envoie ton message vocal.');
+  if (!navigator.mediaDevices || !window.MediaRecorder) return flash('Ce téléphone ne permet pas les messages vocaux ici.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return flash('Micro refusé : autorise le micro pour envoyer un message vocal.'); }
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  const mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined), parts = [], t0 = Date.now();
+  REC = { mr, stream, cancel: false };
+  mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+  mr.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    const cancel = REC.cancel, dur = Math.round((Date.now() - t0) / 1000);
+    clearInterval(REC.timer); REC = null; el('rec').hidden = true; el('field').hidden = false; barMode();
+    if (cancel || dur < 1) return;
+    const blob = new Blob(parts, { type: (mr.mimeType || 'audio/webm').split(';')[0] });
+    upload(await toData(blob), { kind: 'voice', dur }, { mime: blob.type, url: URL.createObjectURL(blob), dur });
+  };
+  mr.start(1000);
+  el('field').hidden = true; el('rec').hidden = false; barMode();
+  REC.timer = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); el('recT').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); if (s >= 180) mr.stop(); }, 250);
+};
+el('recX').onclick = () => { if (REC) { REC.cancel = true; REC.mr.stop(); } };
+el('send').addEventListener('click', (e) => { if (REC) { e.preventDefault(); REC.mr.stop(); } });
+// ---------- payer un forfait proposé par le gérant : le paiement, la capture et le code restent dans la conversation
+const OPN = { wave: 'Wave', orange: 'Orange Money', mtn: 'MTN MoMo', moov: 'Moov Money' };
+function paySheet(x, again) {
+  const sh = document.createElement('div'); sh.className = 'psheet';
+  const ops = Object.keys(OPN).filter((k) => ZPAY[k]);
+  sh.innerHTML = '<div class="in"><h3></h3><p class="pd"></p><label class="pl">Ton numéro de téléphone</label><input id="pTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="Ex : 0707070707">' +
+    '<p>Paie avec :</p><div class="ops">' + (ops.length ? ops.map((k) => '<button type="button" data-op="' + k + '">' + OPN[k] + '</button>').join('') : '') + '</div>' +
+    (ops.length ? '' : '<p>Aucun moyen de paiement n’est ouvert : écris au gérant.</p>') + '<div class="step"></div><button type="button" class="x">Fermer</button></div>';
+  sh.querySelector('h3').textContent = x.label + ' · ' + x.price + ' F';
+  sh.querySelector('.pd').textContent = 'Paie, puis envoie la capture ici : le gérant vérifie et ton code arrive dans cette conversation.';
+  sh.querySelector('#pTel').value = LS.get('tel') || '';
+  const close = () => sh.remove();
+  sh.querySelector('.x').onclick = close; sh.onclick = (e) => { if (e.target === sh) close(); };
+  const step = sh.querySelector('.step');
+  const proofStep = (ref, intro) => {
+    step.innerHTML = '<p></p><button type="button" class="go" id="pProof">📷 Envoyer la capture du paiement</button><input type="file" id="pFile" accept="image/*" hidden>';
+    step.querySelector('p').textContent = intro;
+    step.querySelector('#pProof').onclick = () => step.querySelector('#pFile').click();
+    step.querySelector('#pFile').onchange = async (e) => {
+      const fl = e.target.files[0]; if (!fl) return;
+      const b = step.querySelector('#pProof'); b.disabled = true; b.textContent = 'Envoi…';
+      try {
+        const image = await shrink(fl, 1280, 0.75);
+        const r = await fetch('/api/pay/wave/' + encodeURIComponent(ref) + '/proof', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, sup: token }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Envoi impossible');
+        LS.set('supPay:' + zone, null); close(); st = ''; loop();
+      } catch (er) { b.disabled = false; b.textContent = '📷 Envoyer la capture du paiement'; alert(er.message); }
+    };
+  };
+  sh.querySelector('.ops').onclick = async (e) => {
+    const bt = e.target.closest('[data-op]'); if (!bt) return;
+    const phone = sh.querySelector('#pTel').value.trim(); if (phone.replace(/\D/g, '').length < 8) { sh.querySelector('#pTel').focus(); return; }
+    LS.set('tel', phone);
+    const op = bt.dataset.op; step.innerHTML = '<p>Un instant…</p>';
+    const body = { zoneId: zone, pricingId: x.pid, phone, op, sup: token };
+    try {
+      let r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      let d = await r.json().catch(() => ({}));
+      if (r.status === 403 && op !== 'wave') {   // opérateur payé en ligne (CinetPay) : le code arrive tout seul
+        r = await fetch('/api/pay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        d = await r.json().catch(() => ({}));
+        if (r.ok && d.checkout_url) { step.innerHTML = '<a class="go" target="_blank" rel="noopener">Payer ' + x.price + ' F avec ' + OPN[op] + '</a><p>Ton code arrivera tout seul dans cette conversation après le paiement.</p>'; step.querySelector('a').href = d.checkout_url; return; }
+      }
+      if (r.status === 409 && d.pending) {
+        if (d.pending.manual && !d.pending.proof) return proofStep(d.pending.ref, 'Tu as déjà un achat en attente (' + d.pending.label + ' · ' + d.pending.amount + ' F). Si tu l’as payé, envoie la capture :');
+        step.innerHTML = '<p></p>'; step.querySelector('p').textContent = d.error; return;
+      }
+      if (!r.ok) throw new Error(d.error || 'Paiement indisponible');
+      if (d.auto) { step.innerHTML = '<a class="go" target="_blank" rel="noopener">Payer ' + d.amount + ' F avec Wave</a><p>Ton code arrivera tout seul dans cette conversation après le paiement.</p>'; step.querySelector('a').href = d.url; return; }
+      LS.set('supPay:' + zone, d.ref);
+      proofStep(d.ref, '');
+      const top = document.createElement('div');
+      if (d.url) { top.innerHTML = '<p>1. Paie ' + d.amount + ' F :</p><a class="go" target="_blank" rel="noopener">Ouvrir ' + esc(d.name || OPN[op]) + '</a><p>2. Fais une capture d’écran du paiement réussi, puis :</p>'; top.querySelector('a').href = d.url; }
+      else top.innerHTML = '<p>1. Envoie ' + d.amount + ' F par ' + esc(d.name || OPN[op]) + ' au numéro :</p><div class="num">' + esc(d.num) + '</div><p>2. Fais une capture d’écran du transfert réussi, puis :</p>';
+      step.prepend(top);
+    } catch (er) { step.innerHTML = '<p></p>'; step.querySelector('p').textContent = er.message; }
+  };
+  document.body.appendChild(sh);
+}
+barMode();
 if (zone) { render(); if (token) loop(); else setTimeout(() => el('fName')?.focus(), 200); }
 </script><script src="/appback.js"></script>
 </body></html>

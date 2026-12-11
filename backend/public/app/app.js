@@ -1691,6 +1691,21 @@
       try { await api(`/wave/${b.dataset.no}${q}`, { body: { action: 'no', note, zone: S.zone } }); toast('Refusé'); render(); } catch (e) { oops(e); render(); }
     }; });
   };
+  // ---- conversation : pièces jointes (photo, PDF), messages vocaux
+  const toData = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(blob); });
+  async function shrinkImg(file, max = 1600, q = 0.82) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', q);
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const kbs = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1024)) + ' Ko';
+  const fileHtml = (f) => /^image\//.test(f.mime) ? `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img class="att" loading="lazy" alt="Photo" src="${esc(f.url)}"></a>`
+    : /^audio\//.test(f.mime) ? `<audio controls preload="metadata" src="${esc(f.url)}"></audio>`
+    : `<a class="doc" href="${esc(f.url)}" target="_blank" rel="noopener">📄<span>${esc(f.name || 'Document')}<small>${kbs(f.size || 0)} · ouvrir</small></span></a>`;
   async function openMsg(id, base = '/support') {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '', team = base === '/team';
     let d;
@@ -1706,7 +1721,12 @@
     const bub = (m, first, seen) => {
       const me = !!m.from_admin, body = m.code ? m.body.replace(/^🎟️\s*/, '') : m.body, tag = { annonce: 'Annonce', credit: 'Crédit', ask: 'Demande de crédit' }[m.kind];
       return `<div class="bb${me ? ' me' : ''}${first ? ' first' : ''}${m.pend ? ' pend' : ''}">${tag ? `<div class="au">${tag}</div>` : me && first && !team ? `<div class="au">${esc(m.author || 'Gérant')}</div>` : ''}`
-        + `<span class="tx">${esc(body)}</span>${m.code ? `<div class="cd">${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : ''}`
+        + (m.file && ['image', 'voice', 'file'].includes(m.kind) ? '' : `<span class="tx">${esc(body)}</span>`)
+        + (m.file ? fileHtml(m.file) : '')
+        + (m.kind === 'payreq' && m.meta ? `<div class="payq">Le client voit un bouton « Payer ${F(m.meta.price)} » pour ${esc(m.meta.label)}.</div>` : '')
+        + (m.kind === 'proof' ? (m.pay_status === 'pending' && adm && m.meta?.pay ? `<div class="pst wait">À vérifier sur ton compte ${esc({ WAVE: 'Wave', OM: 'Orange Money', MTN: 'MTN', MOOV: 'Moov' }[m.meta.method] || '')}</div><div class="pv"><button type="button" class="no" data-pv="no" data-pid="${esc(m.meta.pay)}">Refuser</button><button type="button" data-pv="ok" data-pid="${esc(m.meta.pay)}">✓ Valider</button></div>`
+          : `<div class="pst ${m.pay_status === 'success' ? 'ok' : m.pay_status === 'failed' ? 'no' : 'wait'}">${m.pay_status === 'success' ? '✓ Paiement validé : le code est envoyé' : m.pay_status === 'failed' ? 'Paiement refusé' : 'En attente de vérification'}</div>`) : '')
+        + (m.code ? `<div class="cd">${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : '')
         + `<span class="mt">${m.pend ? '' : hm(m.created_at)}${me ? ` <span class="tk${seen ? ' seen' : ''}">${m.pend ? I('clock') : '✓✓'}</span>` : ''}</span></div>`;
     };
     const thread = (x) => {
@@ -1738,7 +1758,9 @@
       <button class="ch-down" id="cdown" hidden aria-label="Derniers messages">⌄</button>
       <div id="mplus" class="ch-plus" hidden></div>
       <form class="ch-bar" id="cform"><div class="ch-in"><button type="button" class="ch-ic" id="mpb" title="${team ? 'Crédit' : 'Vendre un forfait, envoyer un code'}">+</button>
-        <textarea id="mrep" rows="1" maxlength="1000" placeholder="Message" enterkeyhint="send"></textarea></div>
+        <textarea id="mrep" rows="1" maxlength="1000" placeholder="Message" enterkeyhint="send"></textarea>${team ? '' : `<button type="button" class="ch-ic" id="mclip" aria-label="Envoyer une photo ou un document"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.2 20.3a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button><input type="file" id="mfile" accept="image/*,application/pdf" hidden>`}</div>
+        <div class="ch-rec" id="mrec" hidden><i></i><b id="mrecT">0:00</b><button type="button" id="mrecX">Annuler</button></div>
+        ${team ? '' : '<button type="button" class="ch-send" id="mmic" aria-label="Message vocal"><svg viewBox="0 0 24 24" fill="currentColor" style="margin:0"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg></button>'}
         <button class="ch-send" id="msend" aria-label="Envoyer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button></form>
     </div>`;
     const el = $('.chat', layer), th = $('#mth', el), rep = $('#mrep', el), down = $('#cdown', el);
@@ -1794,7 +1816,66 @@
       } catch (e) { pend = pend.filter((x) => x !== p); if (!rep.value) rep.value = body; grow(); oops(e); }
       if (alive()) paint();
     }
-    $('#cform', el).onsubmit = (e) => { e.preventDefault(); send(); };
+    $('#cform', el).onsubmit = (e) => { e.preventDefault(); if (REC) { REC.mr.stop(); return; } send(); };
+    // pièce jointe ou message vocal : affiché tout de suite, envoyé au serveur
+    async function sendFile(data, extra, preview) {
+      const p = { body: '', kind: extra.kind, file: preview, author: S.me?.name || (adm ? 'Gérant' : ''), k: Date.now() };
+      pend.push(p); atBottom = true; paint();
+      try {
+        await api(`${base}/${id}/upload`, { body: { zone: S.zone, data, name: extra.name, dur: extra.dur } });
+        pend = pend.filter((x) => x !== p);
+        const n = await api(`${base}/${id}${q}`).catch(() => null); if (n && alive()) d = n;
+      } catch (e) { pend = pend.filter((x) => x !== p); oops(e); }
+      if (alive()) paint();
+    }
+    let REC = null;
+    const mic = $('#mmic', el), sendB = $('#msend', el);
+    const barMode = () => { if (!mic) return; const t = !!rep.value.trim(); sendB.hidden = !t && !REC; mic.hidden = t || !!REC; };
+    if (!team) {
+      rep.addEventListener('input', barMode); barMode();
+      $('#mclip', el).onclick = () => $('#mfile', el).click();
+      $('#mfile', el).onchange = async (e) => {
+        const fl = e.target.files[0]; e.target.value = ''; if (!fl) return;
+        try {
+          if (/^image\//.test(fl.type)) { const data = await shrinkImg(fl); sendFile(data, { kind: 'image', name: fl.name }, { mime: 'image/jpeg', url: data }); }
+          else if (fl.type === 'application/pdf') { if (fl.size > 5e6) return toast('Document trop lourd : 5 Mo au plus'); sendFile(await toData(fl), { kind: 'file', name: fl.name }, { mime: fl.type, name: fl.name, size: fl.size, url: '#' }); }
+          else toast('Envoie une photo ou un PDF');
+        } catch (x) { toast('Ce fichier ne peut pas être lu'); }
+      };
+      mic.onclick = async () => {
+        if (!navigator.mediaDevices || !window.MediaRecorder) return toast('Ce téléphone ne permet pas les messages vocaux ici');
+        let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (x) { return toast('Micro refusé : autorise le micro pour WiFi Pro'); }
+        const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+        const mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined), parts = [], t0 = Date.now();
+        REC = { mr, cancel: false };
+        mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+        mr.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const cancel = REC.cancel, dur = Math.round((Date.now() - t0) / 1000);
+          clearInterval(REC.timer); REC = null; $('#mrec', el).hidden = true; $('.ch-in', el).hidden = false; barMode();
+          if (cancel || dur < 1) return;
+          const blob = new Blob(parts, { type: (mr.mimeType || 'audio/webm').split(';')[0] });
+          sendFile(await toData(blob), { kind: 'voice', dur }, { mime: blob.type, url: URL.createObjectURL(blob) });
+        };
+        mr.start(1000); $('.ch-in', el).hidden = true; $('#mrec', el).hidden = false; barMode();
+        REC.timer = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); $('#mrecT', el).textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); if (s >= 180) mr.stop(); }, 250);
+      };
+      $('#mrecX', el).onclick = () => { if (REC) { REC.cancel = true; REC.mr.stop(); } };
+      // capture de paiement : valider (le code part dans la conversation) ou refuser
+      th.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-pv]'); if (!b) return;
+        // la fenêtre de confirmation prend la place de la conversation : on la rouvre ensuite
+        const yes = b.dataset.pv === 'no'
+          ? await confirmSheet('Refuser ce paiement ?', 'Le client verra « Paiement refusé ». Fais-le seulement si l’argent n’est pas arrivé sur ton compte.', 'Refuser', true)
+          : await confirmSheet('Valider ce paiement ?', 'Vérifie d’abord que l’argent est bien arrivé sur ton compte. Le code part aussitôt dans la conversation.', 'Valider');
+        if (yes) try {
+          const r = await api(`/wave/${b.dataset.pid}`, { body: { zone: S.zone, action: b.dataset.pv } });
+          toast(b.dataset.pv === 'ok' ? (r.code ? 'Validé ✓ code ' + r.code + ' envoyé' : 'Validé ✓') : 'Paiement refusé');
+        } catch (x) { oops(x); }
+        if (!alive()) return openMsg(id, base);
+        const n = await api(`${base}/${id}${q}`).catch(() => null); if (n && alive()) { d = n; paint(); }
+      });
+    }
     $('#msend', el).addEventListener('mousedown', (e) => e.preventDefault());   // le clavier reste ouvert
     if (!team) $('#mclose', el).onclick = async () => {
       try { await api(`/support/${id}`, { method: 'PATCH', body: { closed: !t.closed, zone: S.zone } }); close(); toast(t.closed ? 'Conversation rouverte' : 'Conversation terminée ✓'); render(); } catch (e) { oops(e); }
@@ -1835,7 +1916,21 @@
       // ---- bouton « + » (comme WhatsApp) : vendre un forfait au client (vente enregistrée, code envoyé dans sa conversation)
       const box = $('#mplus', el);
       const tile = (k, ic, l) => `<button class="btn ghost tile" data-pm="${k}">${I(ic)}${l}</button>`;
-      const menu = () => { box.innerHTML = `<div class="grid3">${tile('sell', 'ticket', 'Vendre un forfait')}${tile('code', 'key', 'Code déjà vendu')}${tile('x', 'close', 'Fermer')}</div>`; };
+      const menu = () => { box.innerHTML = `<div class="grid3">${adm ? tile('pay', 'wallet', 'Demander un paiement') : ''}${tile('sell', 'ticket', 'Vendre un forfait')}${tile('code', 'key', 'Code déjà vendu')}${tile('x', 'close', 'Fermer')}</div>`; };
+      // demande de paiement : le client reçoit une carte « Payer » avec le prix et le détail du forfait
+      const payView = async () => {
+        const plans = ((await api(`/stats?${zq()}&days=1`).catch(() => ({}))).stock || []).filter((x) => x.active);
+        box.innerHTML = `<b>Demander un paiement à ${esc(t.name)}</b><div class="note">Il reçoit un bouton « Payer » avec le prix et le détail du forfait. Il paie, sa capture arrive ici : tu valides, son code part tout seul.</div>
+          <div class="offers my-8">${plans.map((o) => `<button class="offer" data-pq="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? N(o.free) + ' en stock' : 'épuisé'}</small></button>`).join('')}</div>
+          <button class="btn ghost" data-pm="menu">Retour</button>`;
+        $('.offers', box).onclick = async (e) => {
+          const b = e.target.closest('[data-pq]'); if (!b || b.disabled) return;
+          b.disabled = true;
+          try { await api(`/support/${id}/payreq`, { body: { zone: S.zone, pricingId: +b.dataset.pq } }); box.hidden = true; toast('Demande de paiement envoyée ✓');
+            const n = await api(`${base}/${id}${q}`).catch(() => null); if (n && alive()) { d = n; paint(); } }
+          catch (x) { oops(x); b.disabled = false; }
+        };
+      };
       const sellView = async () => {
         let plans = [];
         if (adm) plans = ((await api(`/stats?${zq()}&days=1`).catch(() => ({}))).stock || []).filter((x) => x.active).map((x) => ({ ...x, stock: x.free }));
@@ -1870,7 +1965,7 @@
       };
       $('#mpb', el).onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { menu(); if (atBottom) th.scrollTop = th.scrollHeight; } };
       box.addEventListener('click', (e) => { const b = e.target.closest('[data-pm]'); if (!b) return;
-        const k = b.dataset.pm; if (k === 'x') box.hidden = true; else if (k === 'menu') menu(); else if (k === 'sell') sellView().catch(oops); else if (k === 'code') codeView(); });
+        const k = b.dataset.pm; if (k === 'x') box.hidden = true; else if (k === 'menu') menu(); else if (k === 'sell') sellView().catch(oops); else if (k === 'code') codeView(); else if (k === 'pay') payView().catch(oops); });
     }
   }
 
