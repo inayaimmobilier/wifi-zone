@@ -450,6 +450,16 @@ function paySheet(x, again) {
       } catch (er) { b.disabled = false; b.textContent = '📷 Envoyer la capture du paiement'; alert(er.message); }
     };
   };
+  // 1. payer (bouton qui ouvre Wave / Orange Money, ou numéro à qui envoyer), 2. envoyer la capture
+  const manualSteps = (ref, url, num, amount, name, intro) => {
+    proofStep(ref, '');
+    const top = document.createElement('div');
+    if (url) { top.innerHTML = '<p class="in0"></p><p>1. Paie ' + amount + ' F :</p><a class="go" target="_blank" rel="noopener">Payer ' + amount + ' F avec ' + esc(name) + '</a><p>2. Fais une capture d’écran du paiement réussi, puis :</p>'; top.querySelector('a').href = url; }
+    else if (num) top.innerHTML = '<p class="in0"></p><p>1. Envoie ' + amount + ' F par ' + esc(name) + ' au numéro :</p><div class="num">' + esc(num) + '</div><p>2. Fais une capture d’écran du transfert réussi, puis :</p>';
+    else top.innerHTML = '<p class="in0"></p><p>Si tu as déjà payé, envoie la capture du paiement :</p>';
+    const i0 = top.querySelector('.in0'); if (intro) i0.textContent = intro; else i0.remove();
+    step.prepend(top);
+  };
   sh.querySelector('.ops').onclick = async (e) => {
     const bt = e.target.closest('[data-op]'); if (!bt) return;
     const phone = sh.querySelector('#pTel').value.trim(); if (phone.replace(/\D/g, '').length < 8) { sh.querySelector('#pTel').focus(); return; }
@@ -465,17 +475,25 @@ function paySheet(x, again) {
         if (r.ok && d.checkout_url) { step.innerHTML = '<a class="go" target="_blank" rel="noopener">Payer ' + x.price + ' F avec ' + OPN[op] + '</a><p>Ton code arrivera tout seul dans cette conversation après le paiement.</p>'; step.querySelector('a').href = d.checkout_url; return; }
       }
       if (r.status === 409 && d.pending) {
-        if (d.pending.manual && !d.pending.proof) return proofStep(d.pending.ref, 'Tu as déjà un achat en attente (' + d.pending.label + ' · ' + d.pending.amount + ' F). Si tu l’as payé, envoie la capture :');
-        step.innerHTML = '<p></p>'; step.querySelector('p').textContent = d.error; return;
+        const pd = d.pending;
+        if (pd.manual && !pd.proof) {
+          manualSteps(pd.ref, pd.url, pd.num, pd.amount, OPN[pd.op] || 'Wave', 'Achat en cours : ' + pd.label + ' · ' + pd.amount + ' F.');
+          const c = document.createElement('button'); c.type = 'button'; c.className = 'x'; c.textContent = 'Je n’ai pas payé : annuler cet achat';
+          c.onclick = async () => {
+            if (!confirm('Annuler l’achat ' + pd.label + ' · ' + pd.amount + ' F ? Fais-le seulement si tu n’as pas payé.')) return;
+            const q = await fetch('/api/pay/' + encodeURIComponent(pd.ref) + '/cancel', { method: 'POST' }); const k = await q.json().catch(() => ({}));
+            if (!q.ok) return alert(k.error || 'Annulation impossible');
+            if (k.paid) return alert('Ce paiement est déjà validé : ton code arrive dans la conversation.');
+            LS.set('supPay:' + zone, null); step.innerHTML = '<p>Achat annulé. Choisis à nouveau ton moyen de paiement ci-dessus.</p>';
+          };
+          step.appendChild(c); return;
+        }
+        step.innerHTML = '<p></p>'; step.querySelector('p').textContent = pd.proof ? 'Ta capture est déjà envoyée (' + pd.label + ' · ' + pd.amount + ' F) : le gérant la vérifie, ton code arrivera ici.' : d.error; return;
       }
       if (!r.ok) throw new Error(d.error || 'Paiement indisponible');
       if (d.auto) { step.innerHTML = '<a class="go" target="_blank" rel="noopener">Payer ' + d.amount + ' F avec Wave</a><p>Ton code arrivera tout seul dans cette conversation après le paiement.</p>'; step.querySelector('a').href = d.url; return; }
       LS.set('supPay:' + zone, d.ref);
-      proofStep(d.ref, '');
-      const top = document.createElement('div');
-      if (d.url) { top.innerHTML = '<p>1. Paie ' + d.amount + ' F :</p><a class="go" target="_blank" rel="noopener">Ouvrir ' + esc(d.name || OPN[op]) + '</a><p>2. Fais une capture d’écran du paiement réussi, puis :</p>'; top.querySelector('a').href = d.url; }
-      else top.innerHTML = '<p>1. Envoie ' + d.amount + ' F par ' + esc(d.name || OPN[op]) + ' au numéro :</p><div class="num">' + esc(d.num) + '</div><p>2. Fais une capture d’écran du transfert réussi, puis :</p>';
-      step.prepend(top);
+      manualSteps(d.ref, d.url, d.num, d.amount, d.name || OPN[op], '');
     } catch (er) { step.innerHTML = '<p></p>'; step.querySelector('p').textContent = er.message; }
   };
   document.body.appendChild(sh);
