@@ -434,7 +434,20 @@
     const priv = (c) => c.priv ?? /^.[26AE]/i.test(c.mac || '');
     const devName = (c) => [c.db, c.host].filter(Boolean).join(' · ') || (priv(c) ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
     const devIco = (c) => I(({ phone: 'mobile', tablet: 'tablet', pc: 'laptop', tv: 'tv' })[c.dt || (priv(c) ? 'phone' : '')] || 'help');
-    const hay = (c) => [c.user, c.label, c.db, c.host, c.mac, String(c.mac || '').replace(/[:-]/g, ''), c.ip, devName(c),
+    // compte rattaché au code : client Mon Wi-Fi ou compte du routeur (identifiant)
+    const acctName = (a) => (a ? (a.type === 'client' ? cliName(a) : a.name || a.login) : '');
+    const acctBox = (a) => {
+      if (!a) return '';
+      const raw = String(a.phone || '').replace(/\D/g, ''), tel = raw.length === 10 ? '225' + raw : raw;
+      return `<div class="sec-title mt-14">${a.type === 'client' ? 'Compte Mon Wi-Fi' : 'Compte client (identifiant)'}</div>
+        <div class="kv"><span>Nom</span><b>${esc(acctName(a))}</b>${a.type === 'account' ? `<span>Identifiant</span><b>${esc(a.login)}</b>` : ''}
+          ${tel ? `<span>Téléphone</span><b>+${esc(tel)}</b>` : ''}${a.created_at ? `<span>Compte créé le</span><b>${dt(a.created_at)}</b>` : ''}
+          ${a.last_seen_at ? `<span>Dernière visite</span><b>${ago(a.last_seen_at)}</b>` : ''}${a.codes != null ? `<span>Codes du compte</span><b>${N(a.codes)}</b>` : ''}</div>
+        ${tel ? `<div class="grid2 mt-8"><a class="btn soft tdn" href="tel:+${tel}">${I('phone')} Appeler</a><a class="btn wa tdn" href="https://wa.me/${tel}" target="_blank" rel="noopener">WhatsApp</a></div>
+          <div class="grid2 mt-8"><a class="btn soft tdn" href="sms:+${tel}">SMS</a><button class="btn soft" data-acp="+${tel}">Copier le numéro</button></div>` : ''}
+        ${a.type === 'client' ? '<div class="stack mt-8"><button class="btn soft" data-acct>Voir le compte et ses codes</button></div>' : ''}`;
+    };
+    const hay = (c) => [c.user, c.label, acctName(c.acct), c.acct?.phone, c.db, c.host, c.mac, String(c.mac || '').replace(/[:-]/g, ''), c.ip, devName(c),
       ({ phone: 'téléphone', pc: 'ordinateur pc', tablet: 'tablette', tv: 'télé tv' })[c.dt || (priv(c) ? 'phone' : '')] || ''].join(' ').toLowerCase();
     let shown = list;
     const draw = () => {
@@ -442,7 +455,7 @@
       shown = q.length ? list.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : list;
       $('#llist', v).innerHTML = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || '');
         return `<div class="item" data-i="${i}"><div class="av">${trial ? I('gift') : devIco(c)}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`} <span style="font-weight:500">${esc(devName(c))}</span></b>
-          <span>${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
+          <span>${c.acct?.type === 'client' ? '👤 ' + esc(acctName(c.acct)) + ' · ' : ''}${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
         : emptyBox('live', list.length ? 'Aucun client ne correspond à la recherche.' : 'Personne n\'est connecté pour l\'instant.');
     };
     draw();
@@ -453,9 +466,11 @@
       const c = shown[+it.dataset.i];
       sheet(`<h2>${/^T-/.test(c.user) ? 'Essai gratuit' : esc(c.user)}</h2><div class="sub">${esc(c.label || '')}</div>
         <div class="kv"><span>Appareil</span><b>${devIco(c)} ${esc(devName(c))}</b><span>Adresse MAC</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
-          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left != null ? dur(c.left) : '—'}</b>${c.started ? '<span>Activé le</span><b>' + dt(c.started) + '</b>' : ''}${c.ends ? '<span>Fin du délai</span><b>' + dt(c.ends) + '</b>' : ''}${recharges(c.trail)}</div>
+          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left != null ? dur(c.left) : '—'}</b>${c.started ? '<span>Activé le</span><b>' + dt(c.started) + '</b>' : ''}${c.ends ? '<span>Fin du délai</span><b>' + dt(c.ends) + '</b>' : ''}${recharges(c.trail)}</div>${acctBox(c.acct)}
         <div class="stack">${/^T-/.test(c.user) ? '' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}<button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
         if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.user); };
+        if ($('[data-acct]', el)) $('[data-acct]', el).onclick = () => { close(); clientSheet(c.acct); };
+        if ($('[data-acp]', el)) $('[data-acp]', el).onclick = () => copy($('[data-acp]', el).dataset.acp);
         $('[data-k]', el).onclick = async () => { try { await api('/commands', { body: { zoneId: S.zone, kind: 'kick', mac: c.mac } }); close(); toast('Déconnexion envoyée ✓'); } catch (x) { oops(x); } };
         $('[data-b]', el).onclick = async () => {
           close();
@@ -1625,9 +1640,13 @@
         <div class="rt"><span class="note">${ago(c.last_seen_at || c.created_at)}</span></div></div>`).join('') || emptyBox('users', cliQ ? 'Aucun client trouvé.' : 'Aucun client pour l’instant : ils apparaissent quand ils créent leur compte dans Mon Wi-Fi.')}</div>`;
     bindBack(v);
     let t0 = 0; $('#cq', v).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { cliQ = e.target.value; VIEWS.clients(v).then(() => { const i = $('#cq', v); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 400); };
-    $('.list', v).onclick = async (e) => {
-      const it = e.target.closest('[data-i]'); if (!it) return;
-      const c = d.list[+it.dataset.i], tel = String(c.phone).replace(/\D/g, '');
+    $('.list', v).onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) clientSheet(d.list[+it.dataset.i]); };
+  };
+  // fiche d'un client Mon Wi-Fi (liste des clients, ou appareil connecté dont le code est à lui)
+  const cliName = (c) => `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Sans nom';
+  const clientSheet = async (c) => {
+    {
+      const adm = S.role === 'admin', nm = cliName, tel = String(c.phone).replace(/\D/g, '');
       let codes = [];
       try { codes = (await api('/clients/' + c.id + (adm ? '?' + zq() : ''))).codes; } catch (x) {}
       const st = (k) => k.merged ? 'ajouté' : k.expired ? 'terminé' : k.disabled ? 'suspendu' : k.first_used_at ? 'en cours' : 'pas encore utilisé';
@@ -1644,7 +1663,7 @@
           catch (x) { oops(x); }
         };
       });
-    };
+    }
   };
   // ---------- Paiements Wave (lien Wave Business) : capture envoyée par le client, à vérifier puis valider
   VIEWS.wave = async (v) => {

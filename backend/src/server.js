@@ -3744,17 +3744,24 @@ app.get('/api/admin/live', async (req, res) => {
       `select t.code, p.label, p.uptime, t.limit_s, (select count(*)::int from tickets m where m.merged_into=t.id) as merged,
                 case when t.first_used_at is not null then ${T_EXPIRES} end as expires_at, t.first_used_at,
                 (select json_agg(json_build_object('code', c.code, 'label', cp.label, 'at', c.merged_at) order by c.merged_at)
-                  from tickets c join pricings cp on cp.id=c.pricing_id where c.merged_into=t.id) as stacked
-         from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)`,
+                  from tickets c join pricings cp on cp.id=c.pricing_id where c.merged_into=t.id) as stacked,
+                cl.id as cl_id, cl.first_name as cl_first, cl.last_name as cl_last, cl.phone as cl_phone, cl.created_at as cl_created, cl.last_seen_at as cl_seen,
+                (select count(*)::int from tickets x where x.client_id=cl.id and x.zone_id=t.zone_id) as cl_codes
+         from tickets t join pricings p on p.id=t.pricing_id left join clients cl on cl.id=t.client_id where t.zone_id=$1 and t.code = any($2)`,
       [zone, sessions.map((s) => s.user)]) : { rows: [] };
     // codes cumulés (« Recharger » dans Mon Wi-Fi) : le temps total réel, pas seulement le forfait de départ
     const tot = (sec) => (sec % 86400 === 0 ? sec / 86400 + ' j' : sec % 3600 === 0 ? sec / 3600 + ' h' : Math.round(sec / 60) + ' min');
     const label = Object.fromEntries(codes.map((c) => [c.code, c.limit_s > 0 && c.limit_s !== durSec(c.uptime)
       ? `${c.label} · ${c.merged ? c.merged + 1 + ' codes cumulés, ' : 'modifié, '}${tot(c.limit_s)} au total` : c.label]));
     const byCode = Object.fromEntries(codes.map((c) => [c.code, c]));
+    // Compte rattaché à la session : client Mon Wi-Fi (le code est à lui) ou compte du routeur (identifiant + mot de passe)
+    const acct = {};
+    for (const c of codes) if (c.cl_id) acct[c.code] = { type: 'client', id: Number(c.cl_id), first_name: c.cl_first, last_name: c.cl_last,
+      phone: c.cl_phone, created_at: c.cl_created, last_seen_at: c.cl_seen, codes: c.cl_codes };
     if (sessions.length) {   // clients connectés avec un compte : on affiche leur nom
-      const { rows: acc } = await db.query('select login, name from accounts where zone_id=$1 and login = any($2)', [zone, sessions.map((s) => s.user)]);
-      acc.forEach((a) => { label[a.login] = '👤 Compte' + (a.name ? ' · ' + a.name : ''); });
+      const { rows: acc } = await db.query('select id, login, name, phone, created_at, last_seen_at from accounts where zone_id=$1 and login = any($2)', [zone, sessions.map((s) => s.user)]);
+      acc.forEach((a) => { label[a.login] = '👤 Compte' + (a.name ? ' · ' + a.name : '');
+        acct[a.login] = { type: 'account', id: a.id, login: a.login, name: a.name, phone: a.phone, created_at: a.created_at, last_seen_at: a.last_seen_at }; });
     }
     const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
     res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
@@ -3765,7 +3772,7 @@ app.get('/api/admin/live', async (req, res) => {
         const ends = c?.expires_at ? new Date(c.expires_at) : null;
         const byClock = ends ? Math.max(0, Math.round((ends - Date.now()) / 1000)) : null;
         return { ...s, label: label[s.user] || null, left_conn: s.left, left: byClock != null && (s.left == null || byClock < s.left) ? byClock : s.left,
-          ends, started: c?.first_used_at || null, trail: c?.stacked || undefined };
+          ends, started: c?.first_used_at || null, trail: c?.stacked || undefined, acct: acct[s.user] || undefined };
       }),
       hours, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK,
       login_fails: LOGIN_FAILS.get(String(zone)) || [], promo_router: PROMO_SEEN.get(String(zone)) || null });
