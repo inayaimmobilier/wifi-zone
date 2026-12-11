@@ -2163,6 +2163,8 @@ function supBody(m) {
     : /^audio\//.test(f.mime) ? `<audio controls preload="metadata" src="${esc(f.url)}" style="display:block;width:260px;max-width:100%;margin:4px 0"></audio>`
     : `<a href="${esc(f.url)}" target="_blank" rel="noopener" style="display:block;margin:4px 0;font-weight:700">Document : ${esc(f.name || 'PDF')} (${supKb(f.size || 0)})</a>`;
   if (m.kind === 'payreq' && m.meta) h += `<div class="muted" style="font-size:12.5px;margin-top:4px">Le client voit un bouton « Payer ${F(m.meta.price)} » pour ${esc(m.meta.label)}.</div>`;
+  if (m.kind === 'proof' && m.proof_dup) h += '<div style="margin-top:6px;font-weight:700;color:#C0392B">Cette capture a aussi été envoyée pour un autre achat</div>';
+  if (m.kind === 'proof' && m.pay_at) h += `<div class="muted" style="font-size:12.5px;margin-top:4px">Achat demandé le ${esc(dt(m.pay_at))} : le paiement doit dater d'après</div>`;
   if (m.kind === 'proof' && m.meta?.pay) h += m.pay_status === 'pending'
     ? `<div style="margin-top:6px;font-weight:700;color:#B7791F">À vérifier sur ton compte de paiement</div><div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="small ghost" data-supv="no" data-pid="${esc(m.meta.pay)}">Refuser</button><button type="button" class="small" data-supv="ok" data-pid="${esc(m.meta.pay)}">Valider le paiement</button></div>`
     : `<div style="margin-top:6px;font-weight:700;color:${m.pay_status === 'success' ? '#18876C' : '#C0392B'}">${m.pay_status === 'success' ? 'Paiement validé : code envoyé' : 'Paiement refusé'}</div>`;
@@ -2362,13 +2364,24 @@ async function loadWave(auto) {
   $('wpList').innerHTML = d.list.length ? d.list.map((p) => `<div class="wpi" style="display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)">
       ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-wpimg style="width:92px;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;flex:none">` : ''}
       <div style="flex:1;min-width:0"><b>${({ OM: 'Orange Money', MTN: 'MTN MoMo', MOOV: 'Moov Money' })[p.method] || 'Wave'} · ${esc(p.label)} · ${F(p.amount)}</b> ${ST[p.status] || esc(p.status)}<br>
-        <span class="muted">+${esc(p.phone)} · ${p.proof_at ? 'capture reçue ' + esc(dt(p.proof_at)) : 'sans capture · demandé ' + esc(dt(p.created_at)) + ' : vérifie ce numéro dans ton application'}${p.recharge ? ' · recharge de compte' : ''}</span>
+        <span class="muted">+${esc(p.phone)} · demandé le ${esc(dt(p.created_at))}${p.proof_at ? ' · capture reçue le ' + esc(dt(p.proof_at)) : ' · sans capture : vérifie ce numéro dans ton application'}${p.recharge ? ' · recharge de compte' : ''}</span>
+        ${p.status === 'pending' ? `<br><b>À retrouver dans ton application : ${F(p.amount)} reçus de +${esc(p.phone)} après ${esc(new Date(p.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }))}</b>` : ''}
+        ${wpHints(p).map((x) => `<br><span style="color:#C0392B;font-weight:700">⚠ ${esc(x)}</span>`).join('')}
         ${p.code ? `<br>Code donné : <span class="code" style="font-size:13px">${esc(p.code)}</span>` : ''}
         ${p.reviewed_by && p.status !== 'pending' ? `<br><span class="muted">par ${esc(p.reviewed_by)}${p.review_note ? ' · « ' + esc(p.review_note) + ' »' : ''}</span>` : ''}
         ${p.status === 'pending' ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button type="button" class="small" data-wpok="${p.id}">✓ Paiement reçu : valider</button><button type="button" class="small ghost" data-wpno="${p.id}">✕ Refuser</button></div>` : ''}
       </div></div>`).join('')
     : `<p class="empty">${WPF === '1' ? 'Aucun paiement par lien ces 30 derniers jours.' : 'Aucun paiement à vérifier.'}</p>`;
 }
+// demandes de paiement : doublons et indices de fraude (même capture, même numéro, même montant déjà validé)
+const wpHints = (p) => {
+    const hm = (x) => new Date(x).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const w = [];
+    (p.same_proof || []).forEach((y) => w.push('Même capture déjà envoyée pour un autre achat (' + dt(y.at) + ', +' + y.phone + ', ' + ({ success: 'validé', paid_no_stock: 'validé', failed: 'refusé', cancelled: 'annulé', pending: 'en attente' }[y.status] || y.status) + ')'));
+    if (p.near && p.near.length) w.push(p.near.length + ' paiement(s) de ' + p.amount + ' F déjà validé(s) à moins de 2 h (' + p.near.map((y) => hm(y.at) + ' +' + y.phone).join(', ') + ') : vérifie que ce sont des paiements différents dans ton application');
+    if (p.same_phone > 0) w.push((p.same_phone + 1) + ' demandes de ce numéro en 24 h');
+    return w;
+  };
 $('p-wavepay').addEventListener('click', async (e) => {
   const f = e.target.closest('[data-wpf]');
   if (f) { WPF = f.dataset.wpf; document.querySelectorAll('[data-wpf]').forEach((b) => b.classList.toggle('ghost', b !== f)); return loadWave(true).catch(oops); }

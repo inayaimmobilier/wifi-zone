@@ -1664,7 +1664,11 @@
     v.innerHTML = `${back()}${opsCard}<p class="note">Ouvre <b>Wave Business</b>, <b>Orange Money</b>, <b>MTN MoMo</b> ou <b>Moov Money</b> et vérifie que le paiement est bien arrivé (montant, numéro, heure) <b>avant</b> de valider : une capture peut être truquée.</p>
       <div class="list">${d.list.map((p, i) => `<div class="item" style="align-items:flex-start;cursor:default">
         ${p.proof ? `<img src="${esc(p.proof)}" alt="Capture" data-img="${i}" style="width:74px;height:120px;object-fit:cover;border-radius:10px;flex:none;cursor:zoom-in">` : ''}
-        <div class="tx"><b>${({ OM: '<i class="dot om"></i>Orange Money', MTN: '<i class="dot mtn"></i>MTN MoMo', MOOV: '<i class="dot moov"></i>Moov Money' })[p.method] || '<i class="dot wave"></i>Wave'} · ${esc(p.label)} · ${F(p.amount)}</b><span>+${esc(p.phone)} · ${p.proof_at ? dt(p.proof_at) : 'sans capture : vérifie ce numéro'}${p.recharge ? ' · recharge' : ''}</span>
+        <div class="tx"><b>${({ OM: '<i class="dot om"></i>Orange Money', MTN: '<i class="dot mtn"></i>MTN MoMo', MOOV: '<i class="dot moov"></i>Moov Money' })[p.method] || '<i class="dot wave"></i>Wave'} · ${esc(p.label)} · ${F(p.amount)}</b>
+          <span>+${esc(p.phone)}${p.recharge ? ' · recharge' : ''}</span>
+          <span style="white-space:normal">Demandé le ${dt(p.created_at)}${p.proof_at ? ' · capture le ' + dt(p.proof_at) : ' · sans capture : vérifie ce numéro'}</span>
+          <span style="font-weight:700;white-space:normal">À retrouver dans ton application : ${F(p.amount)} reçus de +${esc(p.phone)} après ${new Date(p.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+          ${payHints(p).map((x) => `<span style="color:var(--bad,#C0392B);font-weight:700;white-space:normal">⚠ ${esc(x)}</span>`).join('')}
           <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-ok="${p.id}">✓ Valider</button><button class="btn ghost sm" data-no="${p.id}">✕ Refuser</button></div></div></div>`).join('')
         || emptyBox('wallet', 'Aucun paiement à vérifier.')}</div>`;
     bindBack(v);
@@ -1706,6 +1710,15 @@
   const fileHtml = (f) => /^image\//.test(f.mime) ? `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img class="att" loading="lazy" alt="Photo" src="${esc(f.url)}"></a>`
     : /^audio\//.test(f.mime) ? `<audio controls preload="metadata" src="${esc(f.url)}"></audio>`
     : `<a class="doc" href="${esc(f.url)}" target="_blank" rel="noopener">📄<span>${esc(f.name || 'Document')}<small>${kbs(f.size || 0)} · ouvrir</small></span></a>`;
+  // demandes de paiement : doublons et indices de fraude (même capture, même numéro, même montant déjà validé)
+  const payHints = (p) => {
+    const hm = (x) => new Date(x).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const w = [];
+    (p.same_proof || []).forEach((y) => w.push('Même capture déjà envoyée pour un autre achat (' + dt(y.at) + ', +' + y.phone + ', ' + ({ success: 'validé', paid_no_stock: 'validé', failed: 'refusé', cancelled: 'annulé', pending: 'en attente' }[y.status] || y.status) + ')'));
+    if (p.near && p.near.length) w.push(p.near.length + ' paiement(s) de ' + p.amount + ' F déjà validé(s) à moins de 2 h (' + p.near.map((y) => hm(y.at) + ' +' + y.phone).join(', ') + ') : vérifie que ce sont des paiements différents dans ton application');
+    if (p.same_phone > 0) w.push((p.same_phone + 1) + ' demandes de ce numéro en 24 h');
+    return w;
+  };
   async function openMsg(id, base = '/support') {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '', team = base === '/team';
     let d;
@@ -1724,6 +1737,8 @@
         + (m.file && ['image', 'voice', 'file'].includes(m.kind) ? '' : `<span class="tx">${esc(body)}</span>`)
         + (m.file ? fileHtml(m.file) : '')
         + (m.kind === 'payreq' && m.meta ? `<div class="payq">Le client voit un bouton « Payer ${F(m.meta.price)} » pour ${esc(m.meta.label)}.</div>` : '')
+        + (m.kind === 'proof' && m.proof_dup ? '<div class="pst no">⚠ Cette capture a aussi été envoyée pour un autre achat</div>' : '')
+        + (m.kind === 'proof' && m.pay_at ? `<div class="pst" style="color:var(--muted)">Achat demandé à ${new Date(m.pay_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} : le paiement doit dater d’après</div>` : '')
         + (m.kind === 'proof' ? (m.pay_status === 'pending' && adm && m.meta?.pay ? `<div class="pst wait">À vérifier sur ton compte ${esc({ WAVE: 'Wave', OM: 'Orange Money', MTN: 'MTN', MOOV: 'Moov' }[m.meta.method] || '')}</div><div class="pv"><button type="button" class="no" data-pv="no" data-pid="${esc(m.meta.pay)}">Refuser</button><button type="button" data-pv="ok" data-pid="${esc(m.meta.pay)}">✓ Valider</button></div>`
           : `<div class="pst ${m.pay_status === 'success' ? 'ok' : m.pay_status === 'failed' ? 'no' : 'wait'}">${m.pay_status === 'success' ? '✓ Paiement validé : le code est envoyé' : m.pay_status === 'failed' ? 'Paiement refusé' : 'En attente de vérification'}</div>`) : '')
         + (m.code ? `<div class="cd">${esc(m.code)}<button type="button" data-cp="${esc(m.code)}">Copier</button></div>` : '')

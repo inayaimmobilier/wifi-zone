@@ -283,6 +283,9 @@ const migrated = (async () => {
     'create index if not exists support_files_thread on support_files(thread_id)',
     // achat fait depuis la conversation : la capture et le code y arrivent
     'alter table payments add column if not exists thread_id bigint',
+    // empreinte de la capture de paiement : une même capture ne sert jamais deux fois
+    'alter table payments add column if not exists proof_hash text',
+    'create index if not exists payments_proof_hash on payments(zone_id, proof_hash) where proof_hash is not null',
     'alter table zones add column if not exists support_admin boolean not null default true',
     // Commandes à distance (déconnecter, tout déconnecter, redémarrer) : exécutées par le routeur à sa synchro
     `create table if not exists router_commands (
@@ -975,12 +978,13 @@ async function payCheck(b) {
 // Un seul achat en attente par client (même numéro, même compte ou même appareil) : il patiente jusqu'à la validation,
 // ou annule s'il n'a pas payé. Paiement vérifié par le gérant : 24 h ; Wave automatique / CinetPay : 15 min.
 const OP_OF = { WAVE: 'wave', OM: 'orange', MTN: 'mtn', MOOV: 'moov' };
-async function pendingOf(z, tel, account, mac) {
+// un seul achat en attente par numéro, compte Wi-Fi, appareil ET compte Mon Wi-Fi (changer de numéro ne suffit pas)
+async function pendingOf(z, tel, account, mac, clientId) {
   const { rows: [x] } = await db.query(`select p.ref, p.method, p.manual, p.pricing_label as label, p.amount, p.proof_at is not null as proof, p.provider_id, p.pricing_id, pr.pay_links, pr.price
       from payments p left join pricings pr on pr.id=p.pricing_id
-     where p.zone_id=$1 and p.status='pending' and (p.phone=$2 or ($3::int is not null and p.account_id=$3) or ($4::text is not null and p.mac=$4))
+     where p.zone_id=$1 and p.status='pending' and (p.phone=$2 or ($3::int is not null and p.account_id=$3) or ($4::text is not null and p.mac=$4) or ($5::bigint is not null and p.client_id=$5))
        and ((p.manual and p.created_at > now() - interval '24 hours') or (not p.manual and p.created_at > now() - interval '15 minutes'))
-     order by p.created_at desc limit 1`, [z.id, tel, account?.id || null, mac || null]);
+     order by p.created_at desc limit 1`, [z.id, tel, account?.id || null, mac || null, clientId || null]);
   if (!x) return null;
   const op = OP_OF[x.method] || null;
   const url = x.manual && op && LINK_OPS[op] ? payLink(z, { price: x.price, pay_links: x.pay_links }, op) : null;
@@ -1000,7 +1004,7 @@ app.post('/api/pay', payLimiter, async (req, res) => {
   let z, p, tel, account;
   try { ({ z, p, tel, account } = await payCheck(req.body || {})); }
   catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
-  try { const pd = await pendingOf(z, tel, account, payMac(req.body?.mac)); if (pd) return pendingErr(res, pd); } catch (e) { console.error('pendingOf', e.message); }
+  try { const pd = await pendingOf(z, tel, account, payMac(req.body?.mac), (await idAuth(req).catch(() => null))?.id); if (pd) return pendingErr(res, pd); } catch (e) { console.error('pendingOf', e.message); }
   // opérateur choisi dans l'application : il doit être activé par le gérant (page d'achat du portail : au moins un)
   const ops = payOps(z), op = String(req.body?.op || '');
   if (op ? !(CP_OPS.includes(op) && ops[op]) : !CP_OPS.some((k) => ops[k])) return res.status(403).json({ error: 'Ce moyen de paiement est désactivé : choisis-en un autre.' });
@@ -1066,7 +1070,7 @@ app.get('/api/payment/:key', limiter(60_000, 60, 3000), async (req, res) => {
 app.post('/api/pay/wave', payLimiter, async (req, res) => {
   try {
     const { z, p, tel, account } = await payCheck(req.body || {});
-    const pd = await pendingOf(z, tel, account, payMac(req.body?.mac));
+    const pd = await pendingOf(z, tel, account, payMac(req.body?.mac), (await idAuth(req).catch(() => null))?.id);
     if (pd) return pendingErr(res, pd);
     const op = MAN_OPS[req.body?.op] ? req.body.op : 'wave', L = MAN_OPS[op];
     // Wave automatique : le client paie dans Wave, Wave nous prévient, le code s'affiche tout seul
@@ -1126,7 +1130,14 @@ app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {
   try {
     const img = String(req.body?.image || '');
     if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > 850_000) throw new Error('Capture invalide : choisis une image (capture d\'écran du paiement).');
-    const { rows: [p] } = await db.query(`update payments set proof=$2, proof_at=now() where ref=$1 and manual and status='pending' returning id, zone_id, pricing_label, amount, phone, method, thread_id`, [req.params.ref, img]);
+    // empreinte du contenu de l'image : la même capture renvoyée pour un autre achat est reconnue
+    const ph = crypto.createHash('sha256').update(Buffer.from(img.slice(img.indexOf(',') + 1), 'base64')).digest('hex');
+    const { rows: [mine] } = await db.query("select id, zone_id from payments where ref=$1 and manual and status='pending'", [req.params.ref]);
+    if (mine) {
+      const { rows: [used] } = await db.query(`select status, coalesce(proof_at, created_at) as at from payments where zone_id=$1 and proof_hash=$2 and id<>$3 and status in ('success','paid_no_stock') limit 1`, [mine.zone_id, ph, mine.id]);
+      if (used) throw new Error(`Cette capture a déjà servi pour un achat validé (${new Date(used.at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Abidjan' })}). Envoie la capture de TON nouveau paiement.`);
+    }
+    const { rows: [p] } = await db.query(`update payments set proof=$2, proof_at=now(), proof_hash=$3 where ref=$1 and manual and status='pending' returning id, zone_id, pricing_label, amount, phone, method, thread_id`, [req.params.ref, img, ph]);
     if (!p) throw new Error('Paiement introuvable ou déjà vérifié.');
     try {
       let t = p.thread_id ? (await db.query('select * from support_threads where id=$1', [p.thread_id])).rows[0] : null;
@@ -2520,7 +2531,10 @@ const SUP_MIME = { 'image/jpeg': 'image', 'image/png': 'image', 'image/webp': 'i
 const SUP_MAX = { image: 2.5e6, voice: 3e6, file: 5e6 };
 const SUP_MSG_COLS = `m.id, m.from_admin, m.author, m.body, m.code, m.created_at, m.kind, m.meta,
   case when f.id is not null then json_build_object('url', '/api/support/file/' || f.id || '/' || f.k, 'mime', f.mime, 'name', f.name, 'size', f.size, 'dur', f.dur) end as file,
-  case when m.kind='proof' then (select y.status from payments y where y.id::text = m.meta->>'pay') end as pay_status`;
+  case when m.kind='proof' then (select y.status from payments y where y.id::text = m.meta->>'pay') end as pay_status,
+  case when m.kind='proof' then (select y.created_at from payments y where y.id::text = m.meta->>'pay') end as pay_at,
+  case when m.kind='proof' then exists(select 1 from payments x join payments y on y.zone_id=x.zone_id and y.id<>x.id and y.proof_hash=x.proof_hash
+    where x.id::text = m.meta->>'pay' and x.proof_hash is not null) end as proof_dup`;
 const SUP_MSG_JOIN = 'left join support_files f on f.id=m.file_id';
 function supFile(b) {
   const m = /^data:([a-z0-9.+\/-]+)(;[a-z0-9=.+-]*)*;base64,([A-Za-z0-9+/=]+)$/i.exec(String(b.data || ''));
@@ -4047,7 +4061,18 @@ app.get('/api/admin/support', async (req, res) => { const r = await SUP.listWait
 const WAVE = {
   async list(zone, all) {
     const { rows } = await db.query(`select id, ref, method, pricing_label as label, amount, phone, status, created_at, proof_at, case when status='pending' then proof end as proof, review_note, reviewed_by, completed_at,
-        (account_id is not null) as recharge, (select code from tickets t where t.id=payments.ticket_id) as code
+        (account_id is not null) as recharge, (select code from tickets t where t.id=payments.ticket_id) as code,
+        -- même capture envoyée pour un autre achat
+        (select json_agg(json_build_object('status', y.status, 'at', coalesce(y.proof_at, y.created_at), 'phone', y.phone, 'label', y.pricing_label) order by y.created_at)
+           from payments y where y.zone_id=payments.zone_id and y.id<>payments.id and payments.proof_hash is not null and y.proof_hash=payments.proof_hash) as same_proof,
+        -- autres demandes du même numéro dans les 24 h (même demande faite plusieurs fois)
+        (select count(*)::int from payments y where y.zone_id=payments.zone_id and y.id<>payments.id and y.manual and y.phone=payments.phone
+            and y.created_at between payments.created_at - interval '24 hours' and payments.created_at + interval '24 hours') as same_phone,
+        -- paiements du même montant, même moyen, déjà validés à moins de 2 h : un seul vrai paiement pour plusieurs demandes ?
+        (select json_agg(json_build_object('at', coalesce(y.proof_at, y.created_at), 'phone', y.phone) order by y.created_at)
+           from payments y where y.zone_id=payments.zone_id and y.id<>payments.id and y.manual and y.status in ('success','paid_no_stock')
+            and y.amount=payments.amount and y.method is not distinct from payments.method
+            and abs(extract(epoch from coalesce(y.proof_at, y.created_at) - coalesce(payments.proof_at, payments.created_at))) < 7200) as near
       from payments where zone_id=$1 and manual and (proof_at is not null or status <> 'pending' or created_at > now() - interval '24 hours')
         and (${all ? "created_at > now() - interval '30 days'" : "status='pending'"})
       order by (status='pending') desc, coalesce(proof_at, created_at) desc limit 60`, [zone]).catch(() => ({ rows: [] }));
