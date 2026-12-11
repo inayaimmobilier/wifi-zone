@@ -467,7 +467,8 @@ $('tRefresh').onclick = () => refresh(true);
 $('netRe').onclick = () => refresh(true);
 function go(tab) {
   if (tab === 'data') { tab = 'home'; setTimeout(() => $('hData').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
-  if (tab === 'help') tab = 'me';
+  // Aide et Messages : la conversation avec le gérant s'ouvre directement (gratuite, même sans forfait)
+  if (tab === 'help' || tab === 'chat') { location.href = ($('mSup') && $('mSup').getAttribute('href')) || '/ecrire.html?zone=' + encodeURIComponent((ZONE && ZONE.id) || LS.get('mwZone') || ''); return; }
   TAB = tab;
   ['home', 'promos', 'buy', 'me'].forEach((k) => { $('t-' + k).hidden = k !== tab; });
   document.querySelectorAll('.bar [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));

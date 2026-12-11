@@ -115,6 +115,9 @@ const q = new URLSearchParams(location.search), zone = q.get('zone') || '';
 const el = (id) => document.getElementById(id);
 const KEY = 'sup:' + zone;
 const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
+// client connecté à Mon Wi-Fi (même téléphone) : la conversation est à son nom, sans le redemander
+const ID = LS.get('mwId'); let WHO = null; try { WHO = JSON.parse(LS.get('mwWho') || 'null'); } catch (e) {}
+const WHO_NAME = WHO ? ((WHO.first_name || '') + ' ' + (WHO.last_name || '')).trim() : '';
 let ZPAY = {}, token = LS.get(KEY), msgs = [], seen = false, typing = null, st = '', pending = [], zoneName = 'Service client', loopOn = false, unseenBelow = 0;
 if (history.length > 1) el('back').hidden = false;
 el('back').onclick = (e) => { if (window.mwHome) { e.preventDefault(); window.mwHome(); } };
@@ -202,7 +205,8 @@ function render(newIn) {
     if (dl !== lastDay) { const d = document.createElement('div'); d.className = 'day'; d.textContent = dl; L.appendChild(d); lastDay = dl; prev = null; }
     L.appendChild(bubble(m, prev)); prev = m;
   });
-  if (!token) L.appendChild(introCard());
+  if (!token && !(ID && WHO_NAME)) L.appendChild(introCard());
+  if (!token && ID && WHO_NAME) { const w = document.createElement('div'); w.className = 'sys'; w.textContent = 'Tu écris en tant que ' + WHO_NAME + '. Écris ton message en bas.'; L.appendChild(w); }
   if (typing) { const t = document.createElement('div'); t.className = 'typing'; t.innerHTML = '<i></i><i></i><i></i>'; L.appendChild(t); }
   if (stick || !newIn) toBottom(false);
   else { unseenBelow += newIn; el('newN').textContent = unseenBelow; el('newN').hidden = false; el('new').hidden = false; }
@@ -289,7 +293,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- envoi (le message s'affiche tout de suite, ✓ quand il est arrivé)
 async function post(payload) {
-  const r = await fetch('/api/support/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const r = await fetch('/api/support/send', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ID ? { 'X-Client': ID } : {}) }, body: JSON.stringify(payload) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(d.error || 'Envoi impossible. Réessaie.'); e.hard = r.status === 400; throw e; }
   return d;
@@ -345,12 +349,12 @@ box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey &&
 el('bar').onsubmit = (e) => {
   e.preventDefault();
   const body = box.value.trim(); if (!body) return box.focus();
-  if (!token) {
+  if (!token && !(ID && WHO_NAME)) {
     const n = (el('fName')?.value || '').trim();
     if (n.length < 2) { flash('Indique d’abord ton nom.'); el('fName')?.focus(); return; }
   }
   const m = { id: 'p' + Date.now(), from_admin: false, body, created_at: new Date().toISOString(), sending: true };
-  if (!token) { m.name = (el('fName')?.value || '').trim(); m.tel = (el('fTel')?.value || '').trim(); LS.set('supName', m.name); if (m.tel) LS.set('tel', m.tel); }
+  if (!token) { m.name = (el('fName')?.value || '').trim() || WHO_NAME; m.tel = (el('fTel')?.value || '').trim(); LS.set('supName', m.name); if (m.tel) LS.set('tel', m.tel); }
   pending.push(m); box.value = ''; grow(); barMode(); render(); toBottom(true); box.focus();
   deliver(m);
 };
@@ -477,6 +481,6 @@ function paySheet(x, again) {
   document.body.appendChild(sh);
 }
 barMode();
-if (zone) { render(); if (token) loop(); else setTimeout(() => el('fName')?.focus(), 200); }
+if (zone) { render(); if (token) loop(); else setTimeout(() => (el('fName') || box).focus(), 200); }
 </script><script src="/appback.js"></script>
 </body></html>
