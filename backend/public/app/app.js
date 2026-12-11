@@ -776,10 +776,27 @@
   VIEWS.plans = async (v) => {
     setTitle('Forfaits & prix', zoneObj().name);
     const st = await api(`/stats?${zq()}&days=7`);
-    v.innerHTML = `${back()}<div class="list">${(st.stock || []).map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
+    v.innerHTML = `${back()}<button class="btn mb-12" id="pnew">${I('plus')} Nouveau forfait</button><div class="list">${(st.stock || []).map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
       <span>${esc(p.uptime)}${p.data_mb ? ' · ' + (p.data_mb >= 1024 ? (p.data_mb / 1024).toString().replace('.', ',') + ' Go' : p.data_mb + ' Mo') : ''} · ${N(p.free)} en stock · ${N(p.sold)} vendus</span></div><div class="rt"><b>${F(p.price)}</b></div></div>`).join('')}</div>
-      <p class="note">Touche un forfait pour le modifier : nom, prix, appareil, temps de connexion, délai, débit, appareils en même temps, volume. Les forfaits s'affichent dans cet ordre sur le portail et dans Mon Wi-Fi : « Monter » ou « Descendre » pour les déplacer.<br>Pour créer un forfait (durée, volume, débit), utilise Plus › Tableau de bord complet › Forfaits.</p>`;
+      <p class="note">Touche un forfait pour le modifier : nom, prix, appareil, temps de connexion, délai, débit, appareils en même temps, volume. Les forfaits s'affichent dans cet ordre sur le portail et dans Mon Wi-Fi : « Monter » ou « Descendre » pour les déplacer.</p>`;
     bindBack(v);
+    // Créer un forfait : même formulaire que la modification. Ses codes sont créés puis envoyés au routeur à la synchro suivante.
+    $('#pnew', v).onclick = () => {
+      const blank = { label: '', price: '', category: 'smartphone', uptime: '1h', validity_s: null, rate_down_k: 3000, rate_up_k: 1000, shared_users: 1, data_mb: null };
+      sheet(`<h2>Nouveau forfait</h2><div class="sub">Il sera en vente dès que ses codes seront sur le routeur (synchro suivante, 1 à 2 minutes).</div>
+        ${planForm(blank)}<div class="stack"><button class="btn" data-c>Créer le forfait</button></div>`, (el, close) => {
+        $('#pv', el).placeholder = 'vide = même durée que le temps de connexion';
+        el.querySelector('.note')?.remove();   // la note sur les codes déjà existants ne concerne pas un nouveau forfait
+        $('[data-c]', el).onclick = async () => {
+          const b = planBody(el, { uptime: '' });
+          const body = { zoneId: S.zone, label: b.label, price: b.price, category: b.category, rate_down_k: b.rate_down_k, rate_up_k: b.rate_up_k,
+            shared_users: b.shared_users, duration: b.duration, unit: b.unit };
+          if (b.data_mb) body.data_mb = b.data_mb;
+          if (b.validity_h) body.validity_h = b.validity_h;
+          try { await api('/pricing', { body }); close(); toast('Forfait créé ✓ · ses codes partent au routeur à la prochaine synchro'); VIEWS.plans(v); } catch (x) { oops(x); }
+        };
+      });
+    };
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const p = st.stock[+it.dataset.i];
