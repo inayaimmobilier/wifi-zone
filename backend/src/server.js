@@ -1494,6 +1494,10 @@ app.get('/api/router/sync', async (req, res) => {
       ' :local i [/interface bridge host get $b on-interface];' +
       ' :if (($bc < 20) && ([:pick $i 0 5] = "ether") && ([:len [/ip dhcp-server lease find mac-address=$m]] = 0) && ([:len [/ip hotspot active find mac-address=$m]] = 0)) do={' +
       ' :set bc ($bc + 1); :set d ($d . "\\nb=" . $m . ";" . $i) } } } on-error={};' +
+      // autre serveur d'adresses (DHCP) sur le réseau des clients : Starlink ou un point d'accès branché à l'envers = internet sans code
+      ' :do { :local hi [/ip hotspot get [:pick [/ip hotspot find] 0] interface]; :local ra [/ip dhcp-server alert find where interface=$hi];' +
+      ' :if ([:len $ra] > 0) do={ :set d ($d . "\\nrgok=1"); :local ru [:tostr [/ip dhcp-server alert get [:pick $ra 0] unknown-server]];' +
+      ' :if ([:len $ru] > 0) do={ :set d ($d . "\\nrg=" . $ru) } } } on-error={};' +
       // voisins réseau (points d'accès qui s'annoncent : TP-Link Omada, Ubiquiti, MikroTik…) : mac ; ip ; nom ; plateforme ; modèle ; port
       ' :do { :local nc 0; :foreach x in=[/ip neighbor find] do={ :if ($nc < 20) do={ :set nc ($nc + 1); :local m ""; :local a ""; :local id ""; :local pf ""; :local bd ""; :local it "";' +
       ' :do { :set m [/ip neighbor get $x mac-address] } on-error={}; :do { :set a [/ip neighbor get $x address] } on-error={}; :do { :set id [/ip neighbor get $x identity] } on-error={};' +
@@ -1574,6 +1578,10 @@ app.get('/api/router/sync', async (req, res) => {
       ':log info "sync-tickets : suivi de la bande passante en direct installe" } } on-error={}');
     // Fréquence de synchro choisie dans le tableau de bord (le routeur règle lui-même son planificateur)
     const iv = SYNC_INTERVALS.includes(z.sync_interval_s) ? z.sync_interval_s : 30;
+    // Détection d'un serveur d'adresses étranger sur le réseau des clients (installée une fois, sans effet sur le trafic)
+    lines.push(':do { :local hi [/ip hotspot get [:pick [/ip hotspot find] 0] interface]; :if ([:len [/ip dhcp-server alert find where interface=$hi]] = 0) do={ ' +
+      '/ip dhcp-server alert add interface=$hi valid-server=[/interface get [find name=$hi] mac-address] alert-timeout=1h on-alert=":log warning \\"wz : serveur DHCP etranger sur le reseau des clients\\""; ' +
+      ':log info "sync-tickets : detection DHCP etranger installee" } } on-error={ :log warning "sync-tickets : detection DHCP etranger non installee" }');
     lines.push(`:do { :local s [/system scheduler find name="sync-tickets"]; :if ([/system scheduler get $s interval] != [:totime "${iv}s"]) do={ ` +
       `/system scheduler set $s interval=${iv}s; :log info "sync-tickets : synchro toutes les ${iv} s" } } on-error={}`);
     // Nom du Wi-Fi choisi dans le tableau de bord : appliqué seulement s'il a changé
@@ -2194,6 +2202,15 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
        ['0', '1', '2'].includes(kv.wan) ? kv.wan : null]);
     await autoEquip(z, nbs, leases).catch((e) => console.error('autoEquip', e.message));
+    // Autre serveur d'adresses sur le réseau des clients (vu par la détection du routeur, active seulement si rgok=1) :
+    // ses utilisateurs reçoivent internet sans passer par le hotspot, donc sans code
+    if (kv.rgok === '1') {
+      const rogue = [...new Set(String(kv.rg || '').toUpperCase().match(/([0-9A-F]{2}:){5}[0-9A-F]{2}/g) || [])].slice(0, 5);
+      if (rogue.length) await raise(z, 'rogue_dhcp', 'bad', `un autre appareil (${rogue.join(', ')}) distribue des adresses sur le réseau des clients : ` +
+        'les téléphones qui passent par lui ont internet SANS code. Vérifie le câblage : Starlink doit être branché dans le port 1 du MikroTik, ' +
+        'et chaque point d\'accès (TP-Link…) par un port LAN, en mode point d\'accès avec son DHCP désactivé.').catch(() => {});
+      else await clear(z, 'rogue_dhcp', 'plus aucun autre serveur d\'adresses sur le réseau des clients : tout repasse par le hotspot.').catch(() => {});
+    }
     // Bascule Starlink <-> 4G : le gérant est prévenu
     if (kv.wan === '2') await raise(z, 'failover', 'warn', 'Starlink n\'a plus internet : la zone fonctionne sur la 4G de secours (données mobiles).').catch(() => {});
     if (kv.wan === '1') await clear(z, 'failover', 'Starlink est revenu : la zone repasse sur Starlink.').catch(() => {});

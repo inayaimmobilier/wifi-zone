@@ -1348,7 +1348,7 @@ function renderHome() {
     // le routeur appelle-t-il encore le serveur ? (si oui, c'est la synchro qui échoue, pas le routeur)
     const c = ago(d.zone.last_call_at);
     if (c !== null && c <= 10) al.push(['bad', `Le routeur joint le serveur, mais la synchro échoue depuis ${dhm(m * 60)} : les codes, suspensions et coupures ne lui parviennent plus. Erreur : ${esc(d.zone.sync_error || 'inconnue')}`]);
-    else al.push(['bad', `Routeur muet depuis ${dhm(m * 60)} : il ne joint plus le serveur (courant, Starlink, internet, ou heure du routeur fausse). Les ventes continuent tant qu'il reste du stock, mais les codes ne lui parviennent plus.`]);
+    else al.push(['bad', `Routeur muet depuis ${dhm(m * 60)} : il ne joint plus le serveur (courant, Starlink, câble du port 1). Les codes ne lui parviennent plus. Si des téléphones ont internet malgré tout, le câble de Starlink est sans doute branché ailleurs que dans le port 1 du MikroTik (point d'accès TP-Link…) : tout le monde a alors internet sans code.`]);
   }
   else if (d.zone.sync_error && ago(d.zone.sync_error_at) <= 10) al.push(['bad', `Une étape de la synchro échoue : ${esc(d.zone.sync_error)}. Le reste de la synchro passe.`]);
   d.stock.filter((s) => s.active && s.free < 10).forEach((s) =>
