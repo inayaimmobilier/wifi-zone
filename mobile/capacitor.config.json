@@ -3,10 +3,13 @@
   "appName": "WiFi Pro",
   "webDir": "www",
   "server": {
-    "url": "https://wifi-zone-production.up.railway.app/app/",
+    "url": "https://smartconnection.app/app/",
     "cleartext": false,
     "androidScheme": "https",
-    "allowNavigation": ["wifi-zone-production.up.railway.app"],
+    "allowNavigation": [
+      "smartconnection.app",
+      "wifi-zone-production.up.railway.app"
+    ],
     "errorPath": "erreur.html"
   },
   "android": {

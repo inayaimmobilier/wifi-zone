@@ -15,7 +15,7 @@ import java.util.Map;
    Ici : dès qu'un Wi-Fi sans internet répond à notre serveur, l'application passe par ce Wi-Fi.
    Quand le Wi-Fi a internet (forfait actif, box), ou quand il ne répond pas, Android choisit lui-même comme d'habitude. */
 final class WifiZone {
-    static final String HEALTH = "https://wifi-zone-production.up.railway.app/api/health";
+    static final String HEALTH = "https://smartconnection.app/api/health";
 
     interface Listener { void onBound(); }
 

@@ -3,10 +3,15 @@
   "appName": "Mon Wi-Fi",
   "webDir": "www",
   "server": {
-    "url": "https://wifi-zone-production.up.railway.app/client/",
+    "url": "https://smartconnection.app/client/",
     "cleartext": false,
     "androidScheme": "https",
-    "allowNavigation": ["wifi-zone-production.up.railway.app", "*.cinetpay.com", "cinetpay.com"],
+    "allowNavigation": [
+      "smartconnection.app",
+      "wifi-zone-production.up.railway.app",
+      "*.cinetpay.com",
+      "cinetpay.com"
+    ],
     "errorPath": "erreur.html"
   },
   "android": {

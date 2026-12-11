@@ -2,7 +2,7 @@
   "name": "mon-wifi",
   "version": "1.0.0",
   "private": true,
-  "description": "Application Android Mon Wi-Fi (clients) — coquille Capacitor qui ouvre https://wifi-zone-production.up.railway.app/client/",
+  "description": "Application Android Mon Wi-Fi (clients) — coquille Capacitor qui ouvre https://smartconnection.app/client/",
   "scripts": {
     "sync": "cap sync android"
   },

@@ -6,8 +6,8 @@
 #     /import file-name=01b-suite-config.rsc
 # =====================================================================
 
-:global APIDOMAIN  "wifi-zone-production.up.railway.app"
-:global SITEDOMAIN "wifi-zone-production.up.railway.app"
+:global APIDOMAIN  "smartconnection.app"
+:global SITEDOMAIN "smartconnection.app"
 
 # On repart propre si une partie existe déjà
 :do { /system scheduler remove [find name=nettoyer-tickets] } on-error={}

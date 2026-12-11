@@ -27,7 +27,7 @@ public class MainActivity extends BridgeActivity {
     private long pendingId = -1;
     // Wi-Fi de la zone sans forfait : l'application passe par ce Wi-Fi (le serveur y est autorisé), pas par les données mobiles
     private WifiZone wifiZone;
-    private static final String START = "https://wifi-zone-production.up.railway.app/app/";
+    private static final String START = "https://smartconnection.app/app/";
     private File pendingApk = null;     // téléchargé, en attente de l'autorisation « installer des applications »
 
     private final BroadcastReceiver done = new BroadcastReceiver() {

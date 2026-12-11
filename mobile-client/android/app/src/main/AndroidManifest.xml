@@ -27,6 +27,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="smartconnection.app" android:pathPrefix="/client" />
                 <data android:scheme="https" android:host="wifi-zone-production.up.railway.app" android:pathPrefix="/client" />
             </intent-filter>
 

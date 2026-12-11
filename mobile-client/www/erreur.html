@@ -15,11 +15,11 @@
   <button onclick="go()">Réessayer</button>
   <p id="st" style="margin:16px 0 0;font-size:13px;opacity:.65">Nouvel essai automatique…</p>
 <script>
-  var URL0 = 'https://wifi-zone-production.up.railway.app/client/';
+  var URL0 = 'https://smartconnection.app/client/';
   function go() { location.replace(URL0); }
   // dès que le serveur répond (Wi-Fi de la zone ou données mobiles), l'application revient toute seule
   setInterval(function () {
-    fetch('https://wifi-zone-production.up.railway.app/api/health', { mode: 'no-cors', cache: 'no-store' }).then(go, function () {});
+    fetch('https://smartconnection.app/api/health', { mode: 'no-cors', cache: 'no-store' }).then(go, function () {});
   }, 4000);
 </script>
 </body></html>

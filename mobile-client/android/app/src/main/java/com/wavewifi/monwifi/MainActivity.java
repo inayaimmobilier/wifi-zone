@@ -27,7 +27,7 @@ public class MainActivity extends BridgeActivity {
     private long pendingId = -1;
     // Wi-Fi de la zone sans forfait : l'application passe par ce Wi-Fi (le serveur y est autorisé), pas par les données mobiles
     private WifiZone wifiZone;
-    private static final String START = "https://wifi-zone-production.up.railway.app/client/";
+    private static final String START = "https://smartconnection.app/client/";
     private File pendingApk = null;     // téléchargé, en attente de l'autorisation « installer des applications »
 
     private final BroadcastReceiver done = new BroadcastReceiver() {
@@ -161,7 +161,7 @@ public class MainActivity extends BridgeActivity {
     private void openLink(Intent i) {
         try {
             Uri u = i == null ? null : i.getData();
-            if (u == null || !"https".equals(u.getScheme()) || !"wifi-zone-production.up.railway.app".equals(u.getHost())
+            if (u == null || !"https".equals(u.getScheme()) || !("smartconnection.app".equals(u.getHost()) || "wifi-zone-production.up.railway.app".equals(u.getHost()))
                     || u.getPath() == null || !u.getPath().startsWith("/client")) return;
             final String url = u.toString();
             getBridge().getWebView().post(() -> getBridge().getWebView().loadUrl(url));
