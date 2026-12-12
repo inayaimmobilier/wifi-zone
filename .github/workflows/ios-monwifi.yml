@@ -1,0 +1,109 @@
+# Mon Wi-Fi pour iPhone, fabriqué sur un Mac de GitHub (gratuit pour un dépôt public).
+#  1) « Vérifier » : à chaque changement du projet iPhone, l'application est compilée (sans signature) pour
+#     s'assurer qu'elle se construit bien.
+#  2) « TestFlight » : lancé à la main (onglet Actions → Mon Wi-Fi iPhone → Run workflow), seulement quand les
+#     secrets Apple sont enregistrés dans GitHub. L'application est signée et envoyée sur App Store Connect.
+#     Secrets à créer (Settings → Secrets and variables → Actions) :
+#       APPLE_TEAM_ID        identifiant d'équipe (10 caractères, developer.apple.com → Membership)
+#       ASC_KEY_ID           identifiant de la clé API App Store Connect (rôle Admin)
+#       ASC_ISSUER_ID        identifiant de l'émetteur (même page que la clé)
+#       ASC_KEY_P8_BASE64    contenu du fichier AuthKey_XXXX.p8, encodé en base64
+name: Mon Wi-Fi iPhone
+
+on:
+  push:
+    branches: [main]
+    paths: ['mobile-client/**', '.github/workflows/ios-monwifi.yml']
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: 'Signer et envoyer sur TestFlight (secrets Apple requis)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-monwifi
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Vérifier (compilation sans signature)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: mobile-client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - name: Préparer le projet iPhone
+        run: npx cap sync ios
+      - name: Compiler pour le simulateur
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 40
+
+  testflight:
+    name: Signer et envoyer sur TestFlight
+    if: github.event_name == 'workflow_dispatch' && inputs.testflight
+    needs: build
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: mobile-client
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Secrets Apple présents ?
+        run: |
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v manquant (voir l'en-tête de ce fichier)"; exit 1; fi
+          done
+      - run: npm ci
+      - run: npx cap sync ios
+      - name: Clé API App Store Connect
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey.p8"
+      - name: Numéro de version (unique à chaque envoi)
+        run: |
+          cd ios/App
+          xcrun agvtool new-version -all "${{ github.run_number }}"
+      - name: Archiver (signature gérée par Apple)
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MonWiFi.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic archive | tail -n 40
+      - name: Envoyer sur App Store Connect (TestFlight)
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/MonWiFi.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Effacer la clé
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

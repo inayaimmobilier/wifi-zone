@@ -19,5 +19,11 @@
     "captureInput": true,
     "webContentsDebuggingEnabled": false,
     "backgroundColor": "#0E5A49"
+  },
+  "ios": {
+    "backgroundColor": "#0E5A49",
+    "contentInset": "never",
+    "scrollEnabled": true,
+    "limitsNavigationsToAppBoundDomains": false
   }
 }
