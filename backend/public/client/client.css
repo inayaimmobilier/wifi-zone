@@ -239,3 +239,9 @@ input:focus{border-color:var(--ink)}
 .news b{display:block;font:700 12px var(--f-disp);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .news p{margin:4px 0 2px;white-space:pre-line;font-weight:600}
 .news small{color:var(--muted);font-size:12px}
+
+/* annonce du paiement confirmé (code reçu) */
+.paid-banner{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;background:#e7f6ee;border:2px solid #1e8e5a;border-radius:16px;padding:14px 12px;color:#0f5132;animation:paidIn .5s ease-out}
+.paid-banner b{font-size:20px}
+.paid-banner span{font-size:14px}
+@keyframes paidIn{0%{transform:scale(.9);opacity:0}60%{transform:scale(1.03);opacity:1}100%{transform:scale(1)}}

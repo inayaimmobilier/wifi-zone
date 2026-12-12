@@ -78,7 +78,8 @@ const day = (d) => new Date(d).toISOString().slice(0, 10);
 const num = (v) => Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')) || 0;
 // paiements reçus (ventes marchand) entre deux dates
 async function received(mobile, sid, wallet, from) {
-  const d = await gql(mobile, HISTORY, { start: day(from), end: day(Date.now() + 86400e3), walletOpaqueId: wallet, limit: 100, includePending: false }, sid);
+  // jusqu'à 500 opérations depuis la plus ancienne demande en attente : rien n'est manqué quand beaucoup de clients paient en même temps
+  const d = await gql(mobile, HISTORY, { start: day(from), end: day(Date.now() + 86400e3), walletOpaqueId: wallet, limit: 500, includePending: false }, sid);
   const biz = ((d.me || {}).businessUser || {}).business;
   if (!biz) throw new WaveBizError('no-user', 'Session Wave Business expirée');
   return ((biz.walletHistory || {}).historyEntries || [])

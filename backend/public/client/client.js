@@ -694,15 +694,25 @@ function buySheet(o, op) {
       $('sErr').textContent = err.message; $('sErr').hidden = false; $('sPay').disabled = false; $('sPay').textContent = byLink(op) ? `Payer ${F(o.price)} avec ${NAME[op]}` : 'Payer ' + F(o.price); }
   };
 }
-// petit son + vibration quand le code (ou la recharge) arrive
+// son + vibration quand le code (ou la recharge) arrive. Le téléphone n'autorise le son qu'après un toucher :
+// le lecteur est préparé au 1er toucher dans l'application, puis réutilisé (sinon la notification restait muette).
+const SND = { ctx: null };
+function sndCtx() {
+  try { SND.ctx = SND.ctx || new (window.AudioContext || window.webkitAudioContext)(); if (SND.ctx.state === 'suspended') SND.ctx.resume(); } catch (e) {}
+  return SND.ctx;
+}
+['pointerdown', 'touchstart', 'keydown'].forEach((ev) => document.addEventListener(ev, sndCtx, { capture: true, passive: true }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && SND.ctx && SND.ctx.state === 'suspended') SND.ctx.resume().catch(() => {}); });
 function ding() {
-  try {
-    const c = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.16].forEach((t, i) => { const o = c.createOscillator(), g = c.createGain(), at = c.currentTime + t;
-      o.frequency.value = i ? 1320 : 990; g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.25, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.25);
-      o.connect(g); g.connect(c.destination); o.start(at); o.stop(at + 0.27); });
+  const c = sndCtx();
+  if (c) try {
+    // petite mélodie montante, jouée deux fois : bien audible
+    [0, 0.14, 0.28, 0.5, 0.64, 0.78].forEach((t, i) => { const o = c.createOscillator(), g = c.createGain(), at = c.currentTime + t;
+      o.type = 'triangle'; o.frequency.value = [880, 1175, 1568][i % 3];
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.6, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
+      o.connect(g); g.connect(c.destination); o.start(at); o.stop(at + 0.24); });
   } catch (e) {}
-  try { navigator.vibrate && navigator.vibrate([150, 80, 150]); } catch (e) {}
+  try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 300]); } catch (e) {}
 }
 // Achat déjà en attente : on le reprend (un seul à la fois), le client patiente ou l'annule s'il n'a pas payé
 async function cancelPay(ref) {
@@ -738,6 +748,16 @@ const MAN = { wave: ['Wave', 'W', 'background:#E3F8FD;color:#0A7FA0'], orange: [
   mtn: ['MTN MoMo', 'MTN', 'background:#FFF8D6;color:#7A5C00'], moov: ['Moov Money', 'MV', 'background:#E3EEFA;color:#0066B3'] };
 function waveSheet(w, err) {
   const [n, ic, st] = MAN[w.op] || MAN.wave;
+  // paiement validé pendant que cet écran est ouvert (Wave Business vérifie tout seul, ou le gérant) : on passe à l'annonce du code
+  clearTimeout(waveSheet.t);
+  const watch = async () => {
+    if (!document.getElementById('sProof')) return;   // écran fermé ou remplacé
+    let d = null; try { d = await api('/payment/' + encodeURIComponent(w.ref)); } catch (e) {}
+    if (d && (d.status === 'success' || d.status === 'paid_no_stock')) { LS.set('mwWave', null); return paidSheet(w.ref, 1); }
+    if (d && d.status === 'cancelled') { LS.set('mwWave', null); closeSheet(); return; }
+    waveSheet.t = setTimeout(watch, document.hidden ? 15000 : 4000);
+  };
+  waveSheet.t = setTimeout(watch, 4000);
   const num = String(w.num || '').replace(/\D/g, '');
   sheet(`<div class="ok-ic" style="${st}">${ic}</div><h3 class="center">Paiement ${n} · ${F(w.amount)}</h3>
     <p class="center small muted">${esc(w.label)}</p>
@@ -812,11 +832,15 @@ async function paidSheet(ref, n = 0) {
       } catch (e) { toast(e.message); return paidSheet(ref, n); }
     } else if (d.code) {
       rememberCode(d.code);
-      sheet(`<div class="ok-ic">✓</div><h3 class="center">Voici ton code</h3><p class="center small muted">${esc(d.label)} · ${F(d.amount)}</p>
+      sheet(`<div class="paid-banner"><div class="ok-ic" style="margin:0 auto 6px">✓</div><b>Paiement confirmé</b><span>${esc(d.label)} · ${F(d.amount)}${d.manual ? ' · vérifié automatiquement' : ''}</span></div>
+        <h3 class="center" style="margin-top:14px">Voici ton code Wi-Fi</h3>
         <div class="bigcode code">${esc(d.code)}</div>
-        <a class="btn" href="http://login.wifi/login?username=${encodeURIComponent(d.code)}&password=${encodeURIComponent(d.code)}" style="text-decoration:none">Me connecter au Wi-Fi</a>
+        <p class="center small muted" style="margin:0 0 10px">Il est rangé dans « Mes codes ». Le temps démarre seulement à ta 1ʳᵉ connexion.</p>
+        <a class="btn" href="http://login.wifi/login?username=${encodeURIComponent(d.code)}&password=${encodeURIComponent(d.code)}" style="text-decoration:none">Me connecter maintenant</a>
+        <button class="btn alt" id="sUse">Suivre ce code dans l’application</button>
         <button class="btn alt" id="sCopy">Copier le code</button>
-        <button class="btn alt" id="sUse" style="background:none">Suivre ce code dans l’application</button>`);
+        <button class="btn alt" id="sLaterUse" style="background:none">Plus tard (je le garde pour après)</button>`);
+      $('sLaterUse').onclick = () => { closeSheet(); toast('Code gardé dans « Mes codes »'); refresh(); };
       $('sCopy').onclick = () => { navigator.clipboard?.writeText(d.code).then(() => toast('Code copié'), () => toast(d.code)); };
       $('sUse').onclick = async () => {
         try { const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code: d.code }) }); TOKEN = r.token; LS.set('mwToken', TOKEN); closeSheet(); await refresh(true); go('home'); }

@@ -256,6 +256,8 @@ const migrated = (async () => {
     'alter table site_rules add column if not exists app text',
     // Wave Business connecté (session chiffrée) : vérification automatique des paiements par lien
     'alter table zones add column if not exists wavebiz jsonb',
+    // téléphones du gérant qui sonnent à chaque vente (WiFi Pro, application ouverte ou fermée) : clé de lecture seule du flux
+    `create table if not exists alert_devices (id serial primary key, token_hash text not null unique, created_at timestamptz not null default now(), last_at timestamptz)`,
     'alter table payments add column if not exists wave_tx text',
     'create unique index if not exists payments_wave_tx on payments(wave_tx) where wave_tx is not null',   // application (Wave, Orange Money…) : groupe d'adresses
     // Wave était ouverte d'office par la configuration de départ du routeur : elle passe dans la liste blanche de chaque zone
@@ -4309,6 +4311,42 @@ app.post('/api/admin/paylinks', async (req, res) => {
     res.json({ ok: true, saved: done.length });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+// ---------------------------------------------------------------- ALERTES DE VENTE (WiFi Pro, téléphone du gérant)
+// L'application installe une clé propre au téléphone : elle ne sert QU'À lire le flux des ventes (pas de gestion).
+// Le service Android interroge ce flux toutes les 15 s, même application fermée, et sonne à chaque événement.
+const alertHash = (t) => crypto.createHash('sha256').update('alert:' + String(t)).digest('hex');
+app.post('/api/admin/alerts/device', async (_, res) => {
+  const t = crypto.randomBytes(24).toString('base64url');
+  await db.query('insert into alert_devices(token_hash) values($1)', [alertHash(t)]);
+  res.json({ token: t });
+});
+app.post('/api/alerts/off', express.json({ limit: '2kb' }), async (req, res) => {
+  await db.query('delete from alert_devices where token_hash=$1', [alertHash(req.body?.t || '')]).catch(() => {});
+  res.json({ ok: true });
+});
+const METHOD_NAME = { WAVE: 'Wave', OM: 'Orange Money', MTN: 'MTN MoMo', MOOV: 'Moov Money', PAPIER: 'Ticket papier', MONEROO: 'Moneroo' };
+app.get('/api/alerts/feed', limiter(60_000, 30, 400), async (req, res) => {
+  const { rows: [d] } = await db.query('update alert_devices set last_at=now() where token_hash=$1 returning id', [alertHash(req.query.t || '')]).catch(() => ({ rows: [] }));
+  if (!d) return res.status(401).json({ error: 'Alerte désactivée' });
+  const now = new Date(), since = new Date(String(req.query.since || ''));
+  if (isNaN(since) || now - since > 6 * 3600e3) return res.json({ now: now.toISOString(), events: [] });   // 1er appel : rien d'ancien
+  const { rows } = await db.query(`
+    select p.id, 'sale' as kind, p.completed_at as at, p.amount, p.pricing_label as label, p.method, p.reviewed_by, p.status, z.name as zone, r.name as seller
+      from payments p join zones z on z.id=p.zone_id left join resellers r on r.id=p.reseller_id
+     where p.status in ('success','paid_no_stock') and p.completed_at > $1 and p.completed_at <= $2
+    union all
+    select p.id, 'wait', p.created_at, p.amount, p.pricing_label, p.method, null, p.status, z.name, null
+      from payments p join zones z on z.id=p.zone_id
+     where p.manual and p.status='pending' and p.created_at > $1 and p.created_at <= $2
+     order by at limit 30`, [since, now]);
+  const F0 = (n) => Number(n || 0).toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ') + ' F';
+  res.json({ now: now.toISOString(), events: rows.map((e) => e.kind === 'sale'
+    ? { id: e.id + ':s', title: `💰 Vente ${F0(e.amount)} · ${e.label || ''}`,
+        body: [METHOD_NAME[e.method] || e.method || 'Paiement', e.reviewed_by === 'Wave Business (auto)' ? 'vérifié automatiquement' : e.reviewed_by ? 'validé par ' + e.reviewed_by : null,
+          e.seller ? 'vendeur ' + e.seller : null, e.status === 'paid_no_stock' ? '⚠️ plus de code en stock' : null, e.zone].filter(Boolean).join(' · ') }
+    : { id: e.id + ':w', title: `🔔 Un client attend son ticket · ${F0(e.amount)}`, body: `${e.label || ''} · ${METHOD_NAME[e.method] || 'Wave'} · à vérifier · ${e.zone}` }) });
+});
+
 // ---------------------------------------------------------------- WAVE BUSINESS CONNECTÉ
 // Connexion en 3 étapes comme sur business.wave.com : numéro -> code secret -> code SMS. Le code secret reste en
 // mémoire 10 minutes au plus (jamais en base) ; seule la session Wave est gardée, chiffrée.
@@ -4382,7 +4420,7 @@ async function wbCheck() {
       // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
       if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;
       let got;
-      try { got = await wavebiz.received(w.mobile, sid, w.wallet, pend.length ? new Date(pend[0].created_at) - 86400e3 : Date.now() - 86400e3); }
+      try { got = await wavebiz.received(w.mobile, sid, w.wallet, pend.length ? new Date(pend[0].created_at) - 15 * 60e3 : Date.now() - 3600e3); }
       catch (e) {
         if (e.code === 'no-user') await off('Session Wave Business expirée');
         else await db.query("update zones set wavebiz = wavebiz || jsonb_build_object('err', $2::text) where id=$1", [z.id, e.message]);
@@ -4394,8 +4432,8 @@ async function wbCheck() {
         const usedSet = new Set(used.map((u) => u.wave_tx));
         for (const p of pend) {
           const tel = String(p.phone || '').replace(/\D/g, '').slice(-10);
-          const g = got.find((x) => !usedSet.has(x.tx) && x.mobile.slice(-10) === tel && x.amount >= Number(p.amount)
-            && x.at >= new Date(new Date(p.created_at) - 10 * 60e3));
+          const g = got.filter((x) => !usedSet.has(x.tx) && x.mobile.slice(-10) === tel && x.amount >= Number(p.amount)
+            && x.at >= new Date(new Date(p.created_at) - 10 * 60e3)).sort((a, b) => a.at - b.at)[0];
           if (!g) continue;
           const { rowCount } = await db.query('update payments set wave_tx=$2 where id=$1 and wave_tx is null and status=$3', [p.id, g.tx, 'pending']).catch(() => ({ rowCount: 0 }));
           if (!rowCount) continue;

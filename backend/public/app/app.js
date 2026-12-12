@@ -207,6 +207,7 @@
     };
   }
   async function logout(msg, remote) {
+    if (ALERTS()) { ALERTS().disable().catch(() => {}); }   // plus d'alertes de vente après la déconnexion
     if (remote) { try { await api(S.role === 'admin' ? '/logout' : '/logout', { body: {} }); } catch (e) {} }
     store.set('wp_admin', null); store.set('wp_rs', null); store.set('wp_role', null); store.set('rtok', null);
     S.role = null; S.token = null; S.me = null; showLogin(msg);
@@ -622,6 +623,7 @@
           ${it('livebw', 'gauge', 'Bande passante en direct', 'Qui utilise internet maintenant, appareil par appareil')}
           ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}</div>
         <div class="sec-title">Administration</div><div class="list">
+          ${it('alerts', 'bell', 'Alertes de vente', 'Le téléphone sonne à chaque vente, même application fermée')}
           ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
           ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
           ${it('full', 'globe', 'Tableau de bord complet', 'Équipements, portail, réglages avancés')}</div>
@@ -2103,7 +2105,42 @@
     clearInterval(S.timer);
     S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub && document.activeElement?.id !== 'lq') render(true); }, 10_000);
     if (store.get(PIN_KEY)) lockScreen();
+    if (S.role === 'admin') alertsAuto();
   }
+  // ---------- alertes de vente (application Android) : service qui sonne à chaque vente, même application fermée
+  function ALERTS() { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.WZAlerts; }
+  async function alertsOn() {
+    const P = ALERTS(); if (!P) throw new Error('Mets à jour l’application WiFi Pro (version 1.9) pour recevoir les alertes sonores.');
+    const { token } = await api('/alerts/device', { body: {} });
+    store.set('wp_alerts_off', null);
+    return P.enable({ token });
+  }
+  async function alertsOff() {
+    const P = ALERTS(); store.set('wp_alerts_off', '1');
+    if (P) await P.disable().catch(() => {});
+  }
+  // gérant : activées d'office sur son téléphone (sauf s'il les a coupées)
+  async function alertsAuto() {
+    const P = ALERTS(); if (!P || store.get('wp_alerts_off')) return;
+    try { const st = await P.status(); if (!st.enabled) await alertsOn(); } catch (e) {}
+  }
+  VIEWS.alerts = async (v) => {
+    setTitle('Alertes de vente', zoneObj().name);
+    const P = ALERTS();
+    const st = P ? await P.status().catch(() => ({})) : null;
+    v.innerHTML = `<div class="card"><h3>${I('bell')} Sonnerie à chaque vente</h3>
+      <p class="muted" style="margin-top:0">Ton téléphone sonne et vibre à chaque vente (Wave, Orange, MTN, Moov, tickets papier, vendeurs) et quand un client attend son ticket,
+        <b>même quand WiFi Pro est fermée</b>. Une petite notification « Alertes de vente actives » reste dans la barre du haut : c’est elle qui garde l’écoute allumée.</p>
+      ${!P ? '<p class="err">Cette fonction demande l’application WiFi Pro 1.9 (Plus → Mise à jour), pas le navigateur.</p>'
+        : `<p><b>État :</b> ${st.enabled ? '<span style="color:#1e8e5a">activées</span>' : 'coupées'}${st.enabled && !st.notifications ? ' · <span class="err">notifications refusées : autorise-les dans les réglages Android de WiFi Pro</span>' : ''}</p>
+        <button class="btn" id="alT">${st.enabled ? 'Couper les alertes' : 'Activer les alertes'}</button>`}
+      <p class="muted small" style="margin-top:12px">Si les alertes s’arrêtent au bout d’un moment : Réglages Android → Applications → WiFi Pro → Batterie → <b>Non restreinte</b>.
+        Pour changer la sonnerie : Réglages Android → Notifications → WiFi Pro → « Ventes et paiements ».</p></div>`;
+    if ($('#alT', v)) $('#alT', v).onclick = async () => {
+      try { if (st.enabled) { await alertsOff(); toast('Alertes coupées'); } else { await alertsOn(); toast('Alertes activées ✓'); } VIEWS.alerts(v); }
+      catch (e) { oops(e); }
+    };
+  };
   // bouton « retour » d'Android : ferme la feuille ouverte, puis revient au menu
   // Bouton « retour » : ferme la fenêtre ouverte, puis revient à l'écran précédent (sous-menu -> Plus -> accueil).
   // Renvoie false quand il n'y a plus rien à fermer (l'application passe alors en arrière-plan).

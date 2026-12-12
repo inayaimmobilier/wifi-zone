@@ -52,6 +52,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(UpdatePlugin.class);   // barre de progression de la mise à jour
+        registerPlugin(AlertsPlugin.class);   // alertes de vente (sonnerie, application fermée)
         super.onCreate(savedInstanceState);
         wifiZone = new WifiZone(this, () -> runOnUiThread(() -> {
             try {   // l'écran « Pas de connexion » était affiché : on recharge l'application tout de suite
