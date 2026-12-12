@@ -245,3 +245,45 @@ input:focus{border-color:var(--ink)}
 .paid-banner b{font-size:20px}
 .paid-banner span{font-size:14px}
 @keyframes paidIn{0%{transform:scale(.9);opacity:0}60%{transform:scale(1.03);opacity:1}100%{transform:scale(1)}}
+
+/* ===== Accueil simplifié (inspiré des applications de paiement : une action principale, le reste discret) ===== */
+.hero{border-radius:20px;background:linear-gradient(145deg,color-mix(in srgb,var(--brand) 82%,#2fbf8f) 0%,var(--brand) 55%,var(--brand2) 100%);
+  box-shadow:0 10px 28px -14px color-mix(in srgb,var(--brand) 70%,transparent)}
+.hero::after{content:"";position:absolute;right:-60px;top:-70px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.14),transparent 70%);pointer-events:none}
+.buycta{display:flex;align-items:center;gap:14px;width:100%;margin:16px 0 10px;padding:14px 16px;min-height:76px;border:0;border-radius:18px;text-align:left;cursor:pointer;
+  background:linear-gradient(135deg,#FFC24D,var(--accent));color:var(--on-accent);box-shadow:0 10px 22px -10px color-mix(in srgb,var(--accent) 80%,#000);
+  animation:ctaIn .5s ease-out}
+.buycta .bi{width:46px;height:46px;border-radius:14px;background:var(--ink);color:var(--accent);display:grid;place-items:center;flex:none}
+.buycta .bi svg,.buycta .ba svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.buycta .bt{flex:1;display:flex;flex-direction:column;gap:2px}
+.buycta .bt b{font:700 21px/1.1 var(--f-disp);letter-spacing:.03em;text-transform:uppercase}
+.buycta .bt small{font-size:13px;font-weight:600;opacity:.78}
+.buycta .ba{opacity:.7}
+.buycta:active{transform:scale(.985)}
+.buycta:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+@keyframes ctaIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.buycta{animation:none}}
+.redeem{display:flex;flex-direction:column;justify-content:center;width:100%;margin:0;padding:10px 12px;text-align:left;min-height:var(--pds-tap,44px);border:1.5px dashed color-mix(in srgb,var(--brand) 45%,var(--line));border-radius:14px;
+  background:transparent;color:var(--brand-ink);font:700 15px var(--f-disp);letter-spacing:.02em;cursor:pointer}
+.redeem:active{background:var(--soft)}
+/* Mes données : une ligne discrète, détails au toucher */
+.dmini{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 14px}
+.dmini summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;font-size:14.5px;color:var(--muted)}
+.dmini summary::-webkit-details-marker{display:none}
+.dmini summary b{color:var(--ink)}
+.dmini .di{width:30px;height:30px;border-radius:9px;background:var(--soft);color:var(--brand-ink);display:grid;place-items:center;flex:none}
+.dmini .di svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.dmini .dm{margin-left:auto;font-weight:700;font-size:13px;color:var(--brand-ink)}
+.dmini .dm::after{content:" ›";display:inline-block;transition:transform .2s}
+.dmini[open] .dm::after{transform:rotate(90deg)}
+.dmini[open]{padding-bottom:12px}
+.dmini .stat b{font-size:24px}
+.hduo{display:grid;grid-template-columns:1.15fr 1fr;gap:10px;margin:0 0 4px}
+.hcodes{display:flex;align-items:center;gap:10px;padding:10px 12px;min-height:62px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);text-align:left;cursor:pointer;
+  box-shadow:0 2px 0 var(--line)}
+.hcodes .ci{width:38px;height:38px;border-radius:11px;background:color-mix(in srgb,var(--brand) 14%,var(--card));color:var(--brand-ink);display:grid;place-items:center;flex:none}
+.hcodes .ci svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.hcodes b,.redeem b{display:block;font:700 16px/1.15 var(--f-disp);letter-spacing:.02em}
+.hcodes small,.redeem small{display:block;font:600 12.5px var(--f-body);color:var(--muted);margin-top:2px}
+.redeem{min-height:62px}
+.hcodes:active,.redeem:active{transform:scale(.98)}

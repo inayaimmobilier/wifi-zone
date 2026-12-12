@@ -466,7 +466,7 @@ async function refresh(full) {
 $('tRefresh').onclick = () => refresh(true);
 $('netRe').onclick = () => refresh(true);
 function go(tab) {
-  if (tab === 'data') { tab = 'home'; setTimeout(() => $('hData').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
+  if (tab === 'data') { tab = 'home'; $('hData').open = true; setTimeout(() => $('hData').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
   // Aide et Messages : la conversation avec le gérant s'ouvre directement (gratuite, même sans forfait)
   if (tab === 'help' || tab === 'chat') { location.href = ($('mSup') && $('mSup').getAttribute('href')) || '/ecrire.html?zone=' + encodeURIComponent((ZONE && ZONE.id) || LS.get('mwZone') || ''); return; }
   TAB = tab;
@@ -527,7 +527,7 @@ function render() {
   const limit = !acct && m.data_mb ? m.data_mb * 1048576 : acct && m.ext_min_mb ? m.ext_min_mb * 1048576 : 0;
   const max = Math.max(1, ...m.days.map((d) => d.b));
   const today = m.days.length ? m.days[m.days.length - 1].day : '';
-  $('hData').innerHTML = `<h3>Mes données</h3>
+  $('hData').innerHTML = `<summary><span class="di"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span>Données utilisées : <b>${bytes(m.data_b)}</b></span><span class="dm">Détails</span></summary>
     <div class="stat"><b>${bytes(m.data_b)}</b><small>${limit ? (acct ? 'seuil de prolongation ' : 'sur ') + bytes(limit) : acct ? 'depuis le début du délai' : 'utilisées avec ce code'}</small></div>
     ${limit ? `<div class="mbar"><div style="width:${Math.min(100, Math.round(m.data_b / limit * 100))}%"></div></div>` : ''}
     <div class="chart" aria-label="Données des 7 derniers jours">${m.days.map((d) => `<div class="${d.day === today ? 'today' : ''}" title="${bytes(d.b)}">
@@ -537,7 +537,9 @@ function render() {
   $('hPays').hidden = !(acct && m.payments.length);
   if (acct) $('hPays').innerHTML = `<h3>Mes recharges</h3>` + m.payments.slice(0, 5).map((p) => `<div class="pay"><div><b>${esc(p.label)}</b><small>${esc(dt(p.completed_at))}</small></div><b>${p.method === 'CODE' ? 'code' : F(p.amount)}</b></div>`).join('');
   $('hRedeem').hidden = $('bRedeem').hidden = false;
-  $('hRedeem').textContent = $('bRedeem').textContent = acct ? 'J’ai un code : l’ajouter à mon compte' : canStack() ? 'J’ai un nouveau code : ajouter son temps au mien' : 'J’ai un nouveau code';
+  $('bRedeem').textContent = acct ? 'J’ai un code : l’ajouter à mon compte' : canStack() ? 'J’ai un nouveau code : ajouter son temps au mien' : 'J’ai un nouveau code';
+  $('hRedeem').innerHTML = '<b>+ J’ai un code</b><small>' + (acct ? 'l’ajouter à mon compte' : canStack() ? 'ajouter son temps' : 'le saisir') + '</small>';
+  { let n = 0; try { n = JSON.parse(LS.get('mwCodes') || '[]').length; } catch (e) {} $('hCodesN').textContent = n ? n + ' code' + (n > 1 ? 's' : '') + ' gardé' + (n > 1 ? 's' : '') : 'Tous mes tickets'; }
   renderFeed(); renderBuy(); renderMe();
 }
 
@@ -617,6 +619,7 @@ document.addEventListener('click', (e) => { if (e.target.closest('[data-redeem]'
 function renderBuy() {
   const acct = ME.kind === 'acct', offers = FEED?.offers || [];
   $('bTtl').textContent = acct ? 'Recharger mon compte' : 'Acheter un code';
+  if ($('hBuyT')) $('hBuyT').textContent = acct ? 'Recharger mon compte' : (window.__mwHas ? 'Acheter ou recharger' : 'Acheter un code');
   $('bLead').textContent = acct ? 'Le temps s’ajoute à ton crédit. Paie par Mobile Money, c’est immédiat.' : 'Paie par Mobile Money : ton nouveau code s’affiche tout de suite ici.';
   $('bList').innerHTML = offers.length ? offers.map((o) => `<button type="button" class="offer" data-offer="${o.id}" ${o.available || ZONE.support_phone ? '' : 'disabled'}>
       <span class="ic">${ICON[o.category] || 'WI-FI'}</span>
@@ -944,6 +947,8 @@ function myCodeSheet(c) {
   };
 }
 $('mCodesList').addEventListener('click', (e) => { if (e.target.closest('[data-acct]') && ME && ME.hs_pw) { location.href = acctLink(ME); return; } const b = e.target.closest('[data-mycode]'); if (!b) return; const c = CODES.find((x) => x.code === b.dataset.mycode); if (c) myCodeSheet(c); });
+// accueil : « Mes codes » ouvre directement la liste dans Mon compte
+$('hCodes').onclick = () => { go('me'); if (!codesOpen) $('mCodesBtn').click(); setTimeout(() => $('mCodes').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); };
 $('mCodesBtn').onclick = () => {
   codesOpen = !codesOpen;
   $('mCodesList').hidden = !codesOpen; $('mCodesBtn').setAttribute('aria-expanded', String(codesOpen));

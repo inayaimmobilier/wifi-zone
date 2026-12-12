@@ -120,17 +120,17 @@
       <div class="hfoot" id="hFoot"></div>
       <a class="btn" id="hGo" style="display:none;text-align:center;text-decoration:none;margin:14px 0 0;background:var(--on-brand);color:var(--brand)">Me connecter au Wi-Fi</a>
     </div>
-    <nav class="acts">
-      <button type="button" data-go="buy"><span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Recharger</button>
-      <button type="button" data-go="data"><span><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>Mes données</button>
-      <button type="button" data-go="promos"><span><svg viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H8a2.5 2.5 0 1 1 0-5c3 0 4 5 4 5zm0 0h4a2.5 2.5 0 1 0 0-5c-3 0-4 5-4 5z"/></svg></span>Promos</button>
-      <button type="button" data-go="help"><span><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4.5A9 9 0 0 1 21 12zM8 12h.01M12 12h.01M16 12h.01"/></svg></span>Aide</button>
-    </nav>
+    <!-- une seule action principale, bien visible (les messages et les promos sont dans la barre du bas) -->
+    <button type="button" class="buycta" data-go="buy"><span class="bi"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+      <span class="bt"><b id="hBuyT">Acheter un code</b><small>Wave · Orange · MTN · Moov</small></span><span class="ba"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span></button>
+    <div class="hduo">
+      <button type="button" class="hcodes" id="hCodes"><span class="ci"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v2M14 11v2M14 16v2"/></svg></span><span><b>Mes codes</b><small id="hCodesN">Tous mes tickets</small></span></button>
+      <button type="button" class="redeem" id="hRedeem" data-redeem hidden>Ajouter un code</button>
+    </div>
     <div id="hNews"></div>
     <div id="hBan"></div>
     <div class="note" id="hNote" hidden></div>
-    <button type="button" class="btn alt" id="hRedeem" data-redeem hidden style="margin:0 0 14px">J’ai un code : l’ajouter à mon compte</button>
-    <div class="card" id="hData"></div>
+    <details class="dmini" id="hData"></details>
     <div class="shead"><h2>Promos &amp; nouveautés</h2><button type="button" class="link" data-go="promos">Tout voir</button></div>
     <div class="rail" id="hRail"></div>
     <div class="card" id="hPays" hidden></div>
