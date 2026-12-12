@@ -778,6 +778,14 @@ const appVersion = () => crypto.createHash('sha256')
   .update(fs.readFileSync(path.join(APP_DIR, 'app.js'))).update(fs.readFileSync(path.join(APP_DIR, 'app.css')))
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'tokens.css'))).digest('hex').slice(0, 10);
 const APP_V = appVersion();
+// Ancienne adresse Railway (…up.railway.app) : les PAGES ouvertes dans un navigateur passent sur le nom de domaine.
+// Les appels /api (routeurs, paiements, anciennes applications) continuent de fonctionner sur les deux adresses.
+const CANON = (() => { try { const h = new URL(PUBLIC_URL).host; return /\.up\.railway\.app$/i.test(h) ? null : h; } catch (e) { return null; } })();
+app.use((req, res, next) => {
+  if (!CANON || (req.method !== 'GET' && req.method !== 'HEAD') || !/\.up\.railway\.app$/i.test(req.hostname || '')
+    || req.path.startsWith('/api/') || req.path.startsWith('/.well-known/')) return next();
+  res.redirect(301, 'https://' + CANON + req.originalUrl);
+});
 app.get(['/app', '/app/', '/app/index.html'], (req, res) => {
   if (req.path === '/app') return res.redirect(301, '/app/');
   const html = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8')
