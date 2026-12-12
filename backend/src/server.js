@@ -260,7 +260,6 @@ const migrated = (async () => {
        select z.id, h, 'allow', 'Application de paiement', 'Wave' from zones z cross join unnest(array['wave.com','pay.wave.com','sendwave.com']) h
         where not z.wave_seeded on conflict (zone_id, host) do nothing`,
     'update zones set wave_seeded=true where not wave_seeded',
-    'alter table zones add column if not exists moneroo_seeded boolean not null default false',
     // « Écrire au gérant » : conversations des clients (sans forfait), réponses du gérant
     `create table if not exists support_threads (
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, token_hash text not null unique,
@@ -460,14 +459,8 @@ const migrated = (async () => {
         and o.starts_at + make_interval(secs => p.validity_s) > now()`,
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
-  // Moneroo branché : sa page de paiement doit s'ouvrir avant la connexion (portail du routeur). Une seule fois par zone :
-  // le gérant peut ensuite la retirer de la liste blanche.
-  if (moneroo.configured()) {
-    await db.query(`insert into site_rules(zone_id, host, kind, note, app)
-        select z.id, h, 'allow', 'Application de paiement', 'Moneroo' from zones z cross join unnest(array['moneroo.io','checkout.moneroo.io','api.moneroo.io']) h
-         where not z.moneroo_seeded on conflict (zone_id, host) do nothing`).catch((e) => console.error('moneroo hôtes', e.message));
-    await db.query('update zones set moneroo_seeded=true where not moneroo_seeded').catch(() => {});
-  }
+  // Moneroo : ses adresses sont désormais intégrées (toujours ouvertes, voie rapide) : plus dans la liste blanche
+  await db.query("delete from site_rules where app='Moneroo' and note='Application de paiement'").catch(() => {});
 })().catch((e) => console.error('migration', e.message));
 const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
@@ -1848,11 +1841,18 @@ function normSite(v) {
 }
 const PAY_ALWAYS = ['cinetpay.com', 'cinetpay.co', 'cinetpay.net'];
 const PAY_ALWAYS_IP = ['cinetpay.com', 'checkout.cinetpay.com', 'api-checkout.cinetpay.com', 'api.cinetpay.co', 'api.cinetpay.net'];
+// Adresses de paiement : toujours ouvertes avant connexion (le gérant ne peut pas les retirer) et en VOIE RAPIDE :
+// leur trafic sort du partage du débit du village (TOTAL-VILLAGE) et passe dans une file prioritaire à part,
+// pour que la page de paiement s'ouvre vite même quand le réseau est chargé.
+const PAY_APPS = /^(wave|orange money|mtn( momo)?|moov( money)?|moneroo|cinetpay)$/i;
+// Moneroo : checkout., js. (module de paiement), api. (données du paiement) ; axazara.com : logos des opérateurs
+const payHostsBuiltIn = () => [...PAY_ALWAYS, ...(moneroo.configured() ? ['moneroo.io', 'axazara.com'] : []), ...(moneroo.configured() || wave.configured() ? ['wave.com'] : [])];
+const isPayRule = (r) => r.kind === 'allow' && (r.note === 'Application de paiement' || PAY_APPS.test(String(r.app || '').trim()));
 async function sitesScript(zoneId) {
-  const { rows } = await db.query('select id, host, kind from site_rules where zone_id=$1 order by kind, host', [zoneId]);
+  const { rows } = await db.query('select id, host, kind, note, app from site_rules where zone_id=$1 order by kind, host', [zoneId]);
   const cmds = [
     // retraits une ligne à la fois : une ligne déjà disparue (synchro précédente encore en cours) ne bloque pas les autres
-    ...['/ip hotspot walled-garden', '/ip hotspot walled-garden ip', '/ip dns static', '/ip firewall address-list', '/ip firewall filter', '/ip firewall nat']
+    ...['/ip hotspot walled-garden', '/ip hotspot walled-garden ip', '/ip dns static', '/ip firewall address-list', '/ip firewall filter', '/ip firewall nat', '/ip firewall mangle']
       .map((m) => `:foreach i in=[${m} find where comment="wz-site"] do={ :do { ${m} remove $i } on-error={} }`),
     // adresses apprises par le DNS pour les applications autorisées : effacées à chaque changement, sinon une
     // application retirée resterait ouverte jusqu'à 24 h (elles sont réapprises aussitôt pour celles qui restent)
@@ -1870,7 +1870,10 @@ async function sitesScript(zoneId) {
     cmds.push(`/ip hotspot walled-garden add action=allow dst-host="*.${h}" comment="wz-pay"`, `/ip hotspot walled-garden add action=allow dst-host="${h}" comment="wz-pay"`);
   }
   for (const h of PAY_ALWAYS_IP) cmds.push(`/ip hotspot walled-garden ip add action=accept dst-host="${h}" comment="wz-pay"`);
-  const allow = rows.filter((r) => r.kind === 'allow'), block = rows.filter((r) => r.kind === 'block');
+  const block = rows.filter((r) => r.kind === 'block');
+  // adresses de paiement (intégrées + applications de paiement de la liste blanche) : liste wz-pay-fast ; les autres : wz-site-allow
+  const pay = new Set([...payHostsBuiltIn(), ...rows.filter(isPayRule).map((r) => r.host).filter((h) => SITE_RE.test(h))]);
+  const allow = [...rows.filter((r) => r.kind === 'allow' && !pay.has(r.host)), ...[...pay].sort().map((host) => ({ host }))];
   // règles EN TÊTE du pare-feu (avant « connexions établies acceptées »), après les règles dynamiques du hotspot
   const top = (r) => `:do { :local f [/ip firewall filter find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall filter add ${r} place-before=[:pick $f 0] } else={ /ip firewall filter add ${r} } }`;
   const names = allow.filter((r) => SITE_RE.test(r.host));
@@ -1889,8 +1892,18 @@ async function sitesScript(zoneId) {
       // HTTPS : le walled garden ne connaît que des noms exacts. Les applications (Wave, Orange Money…) appellent
       // beaucoup de sous-domaines (api., cdn.…) : le DNS du routeur ajoute chaque adresse demandée pour ce domaine
       // ET ses sous-domaines à la liste wz-site-allow, autorisée avant connexion.
-      `:do { /ip dns static add name="${h}" match-subdomain=yes type=FWD forward-to=1.1.1.1 address-list=wz-site-allow comment="wz-site" } on-error={ :log warning "sync-tickets : sous-domaines de ${h} non suivis (RouterOS trop ancien ?)" }`);
+      `:do { /ip dns static add name="${h}" match-subdomain=yes type=FWD forward-to=1.1.1.1 address-list=${pay.has(h) ? 'wz-pay-fast' : 'wz-site-allow'} comment="wz-site" } on-error={ :log warning "sync-tickets : sous-domaines de ${h} non suivis (RouterOS trop ancien ?)" }`);
   }
+  // voie rapide du paiement : ouverte avant connexion, marquée, puis file prioritaire placée AVANT le partage du village
+  // (une file simple prend le paquet : TOTAL-VILLAGE ne le ralentit plus). Les clients connectés gardent leur propre file.
+  const topM = (r) => `:do { :local f [/ip firewall mangle find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall mangle add ${r} place-before=[:pick $f 0] } else={ /ip firewall mangle add ${r} } }`;
+  cmds.push(
+    ':do { /ip firewall address-list remove [find list=wz-pay-fast] } on-error={}',
+    ':do { /ip hotspot walled-garden ip add action=accept dst-address-list=wz-pay-fast comment="wz-site" } on-error={ :log warning "sync-tickets : paiement non autorise avant connexion" }',
+    topM('chain=prerouting in-interface=HOTSPOT dst-address-list=wz-pay-fast action=mark-packet new-packet-mark=wz-pay passthrough=no comment="wz-site"'),
+    topM('chain=forward out-interface=HOTSPOT src-address-list=wz-pay-fast action=mark-packet new-packet-mark=wz-pay passthrough=no comment="wz-site"'),
+    ':do { /queue simple remove [find name="wz-paiement"] } on-error={}',
+    ':do { :local v [/queue simple find name="TOTAL-VILLAGE"]; :if ([:len $v]>0) do={ /queue simple add name="wz-paiement" target=[/queue simple get $v target] packet-marks=wz-pay priority=1/1 queue=default-small/default-small comment="wz-site : paiement prioritaire" place-before=$v } else={ /queue simple add name="wz-paiement" target=HOTSPOT packet-marks=wz-pay priority=1/1 queue=default-small/default-small comment="wz-site : paiement prioritaire" } } on-error={ :log warning "sync-tickets : file prioritaire du paiement non creee" }');
   if (names.length) cmds.push(':do { /ip hotspot walled-garden ip add action=accept dst-address-list=wz-site-allow comment="wz-site" } on-error={ :log warning "sync-tickets : liste wz-site-allow non autorisee avant connexion" }');
   if (block.length) {
     cmds.push(top('chain=forward dst-address-list=wz-site-block action=reject reject-with=icmp-admin-prohibited comment="wz-site"'));
@@ -3739,11 +3752,6 @@ app.post('/api/admin/zones', async (req, res) => {
     await db.query(`insert into site_rules(zone_id, host, kind, note, app) select $1, h, 'allow', 'Application de paiement', 'Wave'
        from unnest(array['wave.com','pay.wave.com','sendwave.com']) h on conflict (zone_id, host) do nothing`, [z.id]).catch(() => {});
     await db.query('update zones set wave_seeded=true where id=$1', [z.id]).catch(() => {});
-    if (moneroo.configured()) {
-      await db.query(`insert into site_rules(zone_id, host, kind, note, app) select $1, h, 'allow', 'Application de paiement', 'Moneroo'
-         from unnest(array['moneroo.io','checkout.moneroo.io','api.moneroo.io']) h on conflict (zone_id, host) do nothing`, [z.id]).catch(() => {});
-      await db.query('update zones set moneroo_seeded=true where id=$1', [z.id]).catch(() => {});
-    }
     res.json({ id: z.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
