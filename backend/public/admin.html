@@ -737,6 +737,13 @@ th:first-child,th:last-child{border-radius:0}
           Garde <b>Wave</b> et <b>Orange Money</b> dans « Sites autorisés » : sans forfait, le client doit pouvoir ouvrir son application de paiement.</p>
         <button type="button" id="wpSave">Enregistrer</button> <span id="wpMsg" class="muted"></span>
       </div>
+      <div class="card" id="wbCard"><h3>Wave Business connecté (vérification automatique)</h3>
+        <p class="note" style="margin-top:0">Connecte ton compte <b>Wave Business</b> : la plateforme lit tes paiements reçus et valide toute seule un paiement par lien
+          quand elle trouve, dans Wave, un paiement du <b>même numéro</b>, du <b>bon montant</b>, reçu après la demande. Plus besoin d’attendre ta vérification.
+          Ton code secret n’est jamais enregistré ; seule la session Wave est gardée (chiffrée). Si Wave te déconnecte, tu reçois une alerte et la vérification à la main reprend.</p>
+        <p class="note" style="margin-top:0;color:#9a5b00">Ce n’est pas un service officiel de Wave : il passe par le portail web business.wave.com et peut s’arrêter si Wave le modifie.</p>
+        <div id="wbBody"></div>
+      </div>
       <div class="card" id="wpLinks"><h3>Lien de paiement de chaque forfait</h3>
         <p class="note" style="margin-top:0">Crée un lien par forfait dans <b>Wave Business</b> et dans <b>Orange Money</b> (montant fixé = prix du forfait), puis colle-les ici.
           Un forfait avec un lien Orange Money se paie par ce lien (capture + validation) au lieu de CinetPay. Laisse vide si tu n'en as pas.</p>
@@ -2355,8 +2362,40 @@ $('p-support').addEventListener('keydown', (e) => { if (e.target.id === 'supTxt'
 // ---------------------------------------------------------------- paiements Wave (lien Wave Business + capture)
 const WP_OPS = [['orange', 'Orange Money'], ['mtn', 'MTN MoMo'], ['moov', 'Moov Money'], ['wave', 'Wave']];
 let WPF = '0';
+async function loadWaveBiz() {
+  const zid = ZID, b = $('wbBody'); if (!b) return;
+  let w; try { w = await api('/wavebiz?zone=' + encodeURIComponent(zid)); } catch (e) { return; }
+  if (zid !== ZID) return;
+  const field = (id, label, ph, type) => `<label for="${id}" style="display:block;margin:0 0 6px;font-weight:600">${label}</label><input id="${id}" placeholder="${ph}" inputmode="numeric" autocomplete="off" type="${type || 'text'}" style="max-width:260px">`;
+  if (w.connected) {
+    b.innerHTML = `<p><span class="chip">Connecté</span> <b>${esc(w.business || 'Wave Business')}</b> · +${esc(w.mobile)}<br>
+      <span class="muted">Dernière vérification : ${w.ok_at ? new Date(w.ok_at).toLocaleString('fr-FR') : 'en cours…'} · ${w.matched || 0} paiement(s) validé(s) automatiquement${w.err ? ' · <span style="color:#b00">' + esc(w.err) + '</span>' : ''}</span></p>
+      <button type="button" class="ghost" id="wbOff">Déconnecter</button>`;
+    $('wbOff').onclick = async () => { if (!confirm('Déconnecter Wave Business ? Les paiements Wave seront à valider à la main.')) return; try { await api('/wavebiz?zone=' + encodeURIComponent(zid), { method: 'DELETE' }); loadWaveBiz(); } catch (e) { oops(e); } };
+    return;
+  }
+  const warn = w.err ? `<p style="color:#b00;margin:0 0 8px">${esc(w.err)} : reconnecte le compte.</p>` : '';
+  const step = w.step || 'mobile';
+  b.innerHTML = warn + (step === 'mobile' ? field('wbIn', 'Numéro du compte Wave Business', '07 07 00 00 00')
+    : step === 'pin' ? field('wbIn', 'Code secret Wave (4 chiffres)', '••••', 'password')
+    : field('wbIn', 'Code reçu par SMS', '123456')) +
+    `<div style="margin-top:10px"><button type="button" id="wbGo">${step === 'mobile' ? 'Continuer' : step === 'pin' ? 'Valider le code secret' : 'Connecter'}</button>
+     ${step !== 'mobile' ? '<button type="button" class="ghost" id="wbBack">Recommencer</button>' : ''} <span id="wbMsg" class="muted"></span></div>`;
+  if ($('wbBack')) $('wbBack').onclick = async () => { await api('/wavebiz?zone=' + encodeURIComponent(zid), { method: 'DELETE' }).catch(() => {}); loadWaveBiz(); };
+  $('wbIn').onkeydown = (e) => { if (e.key === 'Enter') $('wbGo').click(); };
+  $('wbGo').onclick = async () => {
+    const v = $('wbIn').value.trim(); $('wbGo').disabled = true; $('wbMsg').textContent = 'Un instant…';
+    try {
+      const k = step === 'mobile' ? 'start' : step === 'pin' ? 'pin' : 'sms';
+      await api('/wavebiz/' + k, { method: 'POST', body: JSON.stringify({ zone: zid, [k === 'start' ? 'mobile' : k === 'pin' ? 'pin' : 'code']: v }) });
+      await loadWaveBiz();
+    } catch (e) { $('wbGo').disabled = false; $('wbMsg').textContent = ''; oops(e); }
+  };
+  if (step !== 'mobile') $('wbIn').focus();
+}
 async function loadWave(auto) {
   const zid = ZID, z = ZONES.find((x) => x.id === zid) || {};
+  if (!auto) loadWaveBiz();
   if (!auto) {
     const ops = { orange: true, mtn: true, moov: true, wave: true, ...(z.pay_ops || {}) };
     const nums = z.pay_nums || {};
