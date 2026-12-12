@@ -390,6 +390,9 @@ const migrated = (async () => {
        token_hash text primary key, client_id bigint not null references clients(id) on delete cascade,
        created_at timestamptz not null default now(), seen_at timestamptz, expires_at timestamptz not null)`,
     'alter table tickets add column if not exists client_id bigint',
+    // ticket papier confié à un vendeur : vendu par lui à sa 1re connexion (son solde est débité à ce moment-là)
+    'alter table tickets add column if not exists holder_rs integer references resellers(id) on delete set null',
+    'create index if not exists tickets_holder on tickets(holder_rs) where holder_rs is not null',
     'alter table payments add column if not exists client_id bigint',
     'alter table support_threads add column if not exists client_id bigint',
     'create index if not exists tickets_client on tickets(client_id) where client_id is not null',
@@ -1658,11 +1661,15 @@ app.get('/api/router/ack', async (req, res) => {
 // Tickets papier : vendus en espèces par un revendeur, on ne le sait qu'à leur 1re connexion.
 // Chaque ticket papier utilisé et pas encore compté devient une vente « PAPIER » (date = 1re connexion).
 async function countPaperSales(zoneId) {
+  // tickets confiés à un vendeur : vente à son nom, solde débité de (prix - sa commission), part du grossiste créditée
+  const { rows: held } = await db.query(`select t.id from tickets t where t.channel='paper' and t.first_used_at is not null
+      and t.payment_id is null and t.holder_rs is not null and ($1::uuid is null or t.zone_id=$1) limit 500`, [zoneId]);
+  for (const { id } of held) await paperSaleByReseller(id).catch((e) => console.error('vente papier vendeur', e.message));
   await db.query(`
     with x as (
       select t.id, t.zone_id, t.pricing_id, p.label, p.price, t.first_used_at
         from tickets t join pricings p on p.id=t.pricing_id
-       where t.channel='paper' and t.first_used_at is not null and t.payment_id is null
+       where t.channel='paper' and t.first_used_at is not null and t.payment_id is null and t.holder_rs is null
          and ($1::uuid is null or t.zone_id=$1)
        for update of t skip locked),
     ins as (
@@ -1671,6 +1678,37 @@ async function countPaperSales(zoneId) {
       returning id, ticket_id)
     update tickets t set status='sold', sold_at=coalesce(t.first_used_at, now()), payment_id=ins.id
       from ins where t.id=ins.ticket_id`, [zoneId]);
+}
+
+async function paperSaleByReseller(ticketId) {
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [t] } = await c.query(`select t.id, t.zone_id, t.pricing_id, t.code, t.first_used_at, t.holder_rs, p.label, p.price
+        from tickets t join pricings p on p.id=t.pricing_id
+       where t.id=$1 and t.payment_id is null and t.first_used_at is not null and t.holder_rs is not null for update of t skip locked`, [ticketId]);
+    if (!t) { await c.query('rollback'); return; }
+    const { rows: [me] } = await c.query('select id, name, commission_pct, parent_id from resellers where id=$1 for update', [t.holder_rs]);
+    if (!me) { await c.query('rollback'); return; }
+    const { rows: [parent] } = me.parent_id ? await c.query('select id, commission_pct from resellers where id=$1 for update', [me.parent_id]) : { rows: [] };
+    const cost = costOf(t.price, me.commission_pct), commission = t.price - cost;
+    const parentShare = parent ? Math.max(0, cost - costOf(t.price, parent.commission_pct)) : 0;
+    const { rows: [pay] } = await c.query(
+      `insert into payments(zone_id,pricing_id,pricing_label,amount,phone,method,status,ticket_id,reseller_id,commission,parent_commission,created_at,completed_at)
+       values($1,$2,$3,$4,'','PAPIER','success',$5,$6,$7,$8,$9,$9) returning id`,
+      [t.zone_id, t.pricing_id, t.label, t.price, t.id, me.id, commission, parentShare, t.first_used_at]);
+    await c.query("update tickets set status='sold', sold_at=coalesce(first_used_at, now()), payment_id=$2 where id=$1", [t.id, pay.id]);
+    const { rows: [b] } = await c.query('update resellers set balance=balance-$2 where id=$1 returning balance', [me.id, cost]);
+    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note,created_at) values($1,'vente',$2,$3,$4,$5,$6)`,
+      [me.id, -cost, b.balance, pay.id, `Ticket papier ${t.code} · ${t.label}`, t.first_used_at]);
+    if (parentShare > 0) {
+      const { rows: [pb] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [parent.id, parentShare]);
+      await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note,created_at) values($1,'commission',$2,$3,$4,$5,$6)`,
+        [parent.id, parentShare, pb.balance, pay.id, `ticket papier de ${me.name} · ${t.label}`, t.first_used_at]);
+    }
+    await c.query('commit');
+  } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
+  finally { c.release(); }
 }
 
 // Fin du délai d'utilisation (t = tickets, p = pricings, a = accounts)
@@ -3438,6 +3476,30 @@ app.post('/api/reseller/subs/:id/credit', needPerm('subs'), async (req, res) => 
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Tickets papier confiés à ce vendeur : ses lots (en main / vendus) et leurs codes, pour les vendre en espèces
+app.get('/api/reseller/paper', async (req, res) => {
+  try {
+    const { rows: [me] } = await db.query('select commission_pct from resellers where id=$1', [req.rs.id]);
+    const { rows } = await db.query(`
+      select t.lot, p.label, p.price, min(t.created_at) as created_at, count(*)::int as qty,
+             count(*) filter (where t.first_used_at is not null)::int as used,
+             count(*) filter (where t.status in ('free','sold'))::int as on_router
+        from tickets t join pricings p on p.id=t.pricing_id
+       where t.zone_id=$1 and t.channel='paper' and t.holder_rs=$2
+       group by t.lot, p.label, p.price order by min(t.created_at) desc limit 100`, [req.rs.zone_id, req.rs.id]);
+    res.set('Cache-Control', 'no-store').json({ lots: rows.map((l) => ({ ...l, cost: costOf(l.price, me?.commission_pct || 0) })) });
+  } catch (e) { console.error('reseller/paper', e.message); res.status(400).json({ error: 'Requête invalide' }); }
+});
+app.get('/api/reseller/paper/:lot', async (req, res) => {
+  const { rows } = await db.query(`
+    select t.code, t.first_used_at, t.disabled, t.status, p.label, p.price, z.name as zone, z.support_phone, z.ssid
+      from tickets t join pricings p on p.id=t.pricing_id join zones z on z.id=t.zone_id
+     where t.lot=$1 and t.channel='paper' and t.zone_id=$2 and t.holder_rs=$3 order by t.id`, [req.params.lot, req.rs.zone_id, req.rs.id]);
+  if (!rows.length) return res.status(404).json({ error: 'Lot inconnu' });
+  res.set('Cache-Control', 'no-store').json({ lot: req.params.lot, zone: rows[0].zone, support: rows[0].support_phone, ssid: rows[0].ssid || rows[0].zone,
+    label: rows[0].label, price: rows[0].price,
+    codes: rows.map((r) => ({ code: r.code, used: r.first_used_at, disabled: r.disabled, ready: r.status === 'free' || r.status === 'sold' })) });
+});
 app.post('/api/reseller/logout', async (req, res) => {
   const tok = (req.get('Authorization') || '').replace(/^Bearer /, '');
   await db.query('delete from reseller_sessions where token_hash=$1', [sha(tok)]).catch(() => {});
@@ -5421,6 +5483,9 @@ app.post('/api/admin/paper', async (req, res) => {
   try {
     const { rows: [p] } = await db.query('select * from pricings where id=$1 and zone_id=$2', [pricingId, zoneId]);
     if (!p) return res.status(404).json({ error: 'Forfait inconnu' });
+    // lot confié à un vendeur de la zone (vide = gardé par le gérant)
+    const holder = await paperHolder(zoneId, req.body.resellerId);
+    if (holder === false) return res.status(400).json({ error: 'Vendeur inconnu dans cette zone' });
     // Délai d'utilisation propre à ce lot (vide = celui du forfait)
     const v = req.body.validity_h === undefined || req.body.validity_h === null || req.body.validity_h === '' ? null : validityS(req.body.validity_h);
     const d = new Date();
@@ -5428,8 +5493,8 @@ app.post('/api/admin/paper', async (req, res) => {
     let made = 0;
     for (let tries = 0; made < qty && tries < qty * 3; tries++) {
       const r = await db.query(
-        `insert into tickets(zone_id,pricing_id,code,channel,lot,validity_s) values($1,$2,$3,'paper',$4,$5) on conflict do nothing`,
-        [zoneId, p.id, newCode(), lot, v]);
+        `insert into tickets(zone_id,pricing_id,code,channel,lot,validity_s,holder_rs) values($1,$2,$3,'paper',$4,$5,$6) on conflict do nothing`,
+        [zoneId, p.id, newCode(), lot, v, holder]);
       made += r.rowCount;
     }
     res.json({ lot, qty: made });
@@ -5439,15 +5504,40 @@ app.post('/api/admin/paper', async (req, res) => {
   }
 });
 
-app.get('/api/admin/paper', async (req, res) => {
-  const { rows } = await db.query(`
+// vendeur à qui confier un lot : null = le gérant, false = inconnu dans cette zone
+async function paperHolder(zoneId, rsId) {
+  if (rsId === undefined || rsId === null || rsId === '') return null;
+  const { rows: [r] } = await db.query('select id from resellers where id=$1 and zone_id=$2', [parseInt(rsId, 10) || 0, zoneId]);
+  return r ? r.id : false;
+}
+// Lots papier : qui les a en main, combien sont déjà vendus (utilisés) et pour combien
+const PAPER_LOTS = `
     select t.lot, p.label, p.price, min(t.created_at) as created_at, count(*)::int as qty,
-           count(*) filter (where t.status in ('free','sold'))::int as on_router
+           count(*) filter (where t.status in ('free','sold'))::int as on_router,
+           count(*) filter (where t.first_used_at is not null)::int as used,
+           count(*) filter (where t.disabled)::int as disabled,
+           -- vendeur qui a les tickets encore en main (ceux déjà vendus restent comptés à celui qui les a vendus)
+           case when count(*) filter (where t.first_used_at is null) > 0 then min(t.holder_rs) filter (where t.first_used_at is null) else min(t.holder_rs) end as holder_id,
+           count(*) filter (where t.first_used_at is not null and t.holder_rs is not null)::int as used_rs
       from tickets t join pricings p on p.id=t.pricing_id
-     where t.zone_id=$1 and t.channel='paper'
-     group by t.lot, p.label, p.price order by min(t.created_at) desc limit 50`, [req.query.zone])
+     where t.zone_id=$1 and t.channel='paper'`;
+app.get('/api/admin/paper', async (req, res) => {
+  const { rows } = await db.query(`${PAPER_LOTS}
+     group by t.lot, p.label, p.price order by min(t.created_at) desc limit 100`, [req.query.zone])
     .catch(() => ({ rows: [] }));
   res.json(rows);
+});
+// Confier (ou reprendre) un lot : seuls les tickets pas encore utilisés changent de main ; les ventes déjà faites restent au vendeur d'origine
+app.put('/api/admin/paper/:lot/holder', async (req, res) => {
+  try {
+    const zone = String(req.body?.zone || '');
+    if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+    const holder = await paperHolder(zone, req.body?.resellerId);
+    if (holder === false) return res.status(400).json({ error: 'Vendeur inconnu dans cette zone' });
+    const { rowCount } = await db.query(`update tickets set holder_rs=$3 where zone_id=$1 and lot=$2 and channel='paper' and first_used_at is null`,
+      [zone, req.params.lot, holder]);
+    res.json({ moved: rowCount });
+  } catch (e) { console.error('paper/holder', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 
 app.get('/api/admin/paper/:lot', async (req, res) => {

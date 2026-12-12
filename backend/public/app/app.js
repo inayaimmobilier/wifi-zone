@@ -635,6 +635,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="list">
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
+          ${it('rpaper', 'ticket', 'Tickets papier', 'Lots confiés par le gérant : codes à vendre en espèces')}
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
           ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
@@ -1420,6 +1421,39 @@
     };
   };
   let rDays = 30;
+  // ---------- Tickets papier confiés à ce vendeur par le gérant : vendus en espèces, comptés à leur 1re connexion
+  VIEWS.rpaper = async (v) => {
+    setTitle('Tickets papier', S.me?.name);
+    const d = await api('/paper');
+    const tot = d.lots.reduce((a, l) => ({ hand: a.hand + l.qty - l.used, used: a.used + l.used, owe: a.owe + (l.qty - l.used) * l.cost }), { hand: 0, used: 0, owe: 0 });
+    v.innerHTML = `${back()}<p class="note">Le gérant t'a confié ces tickets. Vends-les en espèces : chaque ticket est compté comme vendu par toi à sa <b>1re connexion</b>, et ton solde est débité du prix moins ta commission.</p>
+      ${d.lots.length ? `<div class="kpis"><div class="kpi"><small>En main</small><b>${N(tot.hand)}</b><span>tickets à vendre</span></div><div class="kpi"><small>Vendus</small><b>${N(tot.used)}</b><span>déjà utilisés</span></div></div>` : ''}
+      <div class="list">${d.lots.map((l, i) => `<div class="item" data-i="${i}"><div class="av">${I('ticket')}</div><div class="tx"><b>${esc(l.label)} · ${F(l.price)}</b>
+        <span>${l.qty - l.used} en main · ${l.used} vendu${l.used > 1 ? 's' : ''} sur ${l.qty} · reçu ${dt(l.created_at)}</span><span class="note">Tu paies ${F(l.cost)} par ticket vendu (commission ${F(l.price - l.cost)})</span></div>
+        <span class="chev">${I('chev')}</span></div>`).join('') || emptyBox('ticket', 'Aucun ticket papier ne t’a été confié pour l’instant.')}</div>`;
+    bindBack(v);
+    $('.list', v).onclick = async (e) => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      const l = d.lots[+it.dataset.i];
+      let k; try { k = await api('/paper/' + encodeURIComponent(l.lot)); } catch (x) { oops(x); return; }
+      const hand = k.codes.filter((c) => !c.used && !c.disabled);
+      const msg = (c) => `Votre code Wi-Fi ${k.zone} : ${c} (${k.label}). Connectez-vous au Wi-Fi « ${k.ssid} » puis tapez ce code.`;
+      sheet(`<h2>${esc(k.label)} · ${F(k.price)}</h2><div class="sub">Lot ${esc(k.lot)} · ${hand.length} en main · ${k.codes.length - hand.length} vendus ou suspendus</div>
+        ${hand.length ? '<div class="stack"><button class="btn soft" data-all>Copier les ' + hand.length + ' codes en main</button></div>' : ''}
+        <div class="list mt-8">${k.codes.map((c, i) => `<div class="item" data-k="${i}" ${c.used || c.disabled ? 'style="opacity:.6"' : ''}><div class="tx"><b class="code">${esc(c.code)}</b>
+          <span>${c.disabled ? 'Suspendu' : c.used ? 'Vendu · 1re connexion ' + dt(c.used) : c.ready ? 'En main · pas encore utilisé' : 'En route vers le routeur'}</span></div></div>`).join('')}</div>`, (el) => {
+        if ($('[data-all]', el)) $('[data-all]', el).onclick = () => copy(hand.map((c) => c.code).join('\n'));
+        $('.list', el).onclick = (e2) => {
+          const r = e2.target.closest('[data-k]'); if (!r) return; const c = k.codes[+r.dataset.k];
+          if (c.used || c.disabled) return;
+          sheet(`<h2 class="code fs-26">${esc(c.code)}</h2><div class="sub">${esc(k.label)} · ${F(k.price)} · à encaisser en espèces</div>
+            <div class="stack"><div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div></div>`, (el2) => {
+            $('[data-c]', el2).onclick = () => copy(msg(c.code)); $('[data-w]', el2).onclick = () => shareWA(msg(c.code), '');
+          });
+        };
+      });
+    };
+  };
   VIEWS.rcodes = async (v) => {
     setTitle('Mes codes', S.me?.name);
     const d = await api('/codes?days=' + rDays);

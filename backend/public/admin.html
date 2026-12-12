@@ -480,6 +480,7 @@ th:first-child,th:last-child{border-radius:0}
             <label>Forfait<select id="pPricing" aria-label="Forfait"></select></label>
             <label>Nombre de tickets<input id="pQty" type="number" min="1" max="400" value="40"></label>
             <label>Délai d'utilisation (heures)<input id="pVal" type="number" min="0.25" step="0.25" placeholder="vide = celui du forfait"></label>
+            <label>Confier à<select id="pHolder" aria-label="Confier le lot à"><option value="">Moi (gérant)</option></select></label>
             <div class="formact"><button id="pMake" type="button">Créer le lot</button>
               <span class="muted" style="font-size:13px">40 tickets par page A4 · codes réservés au papier, jamais vendus en ligne.</span></div>
           </div>
@@ -487,7 +488,8 @@ th:first-child,th:last-child{border-radius:0}
         <div class="card" style="margin-top:16px">
           <h3>Lots créés</h3>
           <div class="scroll" style="margin-top:10px"><table id="lots"></table></div>
-          <p class="note">Les codes partent sur le routeur de CETTE zone en quelques secondes. Quand le lot est « prêt », imprime, découpe et confie les tickets aux revendeurs.</p>
+          <p class="note">Les codes partent sur le routeur de CETTE zone en quelques secondes. Quand le lot est « prêt », imprime, découpe et confie les tickets aux revendeurs.<br>
+            Lot confié à un vendeur : ses codes apparaissent dans son application WiFi Pro (« Tickets papier »). Chaque ticket est compté comme <b>vendu par lui</b> à sa 1re connexion : son solde est débité du prix moins sa commission. Changer de vendeur ne déplace que les tickets pas encore utilisés.</p>
         </div>
       </div>
 
@@ -1827,13 +1829,17 @@ $('cPrint').onclick = () => {
       <td>${r.disabled ? 'Suspendu' : r.first_used_at ? 'Utilisé' : r.status === 'sold' ? 'Vendu' : r.status === 'free' ? 'Disponible' : 'En route'}</td><td>${esc(r.phone || '')}</td></tr>`).join('')}</table>`);
   w.document.close(); w.focus(); w.print();
 };
+let PRS = [];   // vendeurs de la zone, à qui confier les lots papier
+const holderOpts = (sel) => '<option value="">Moi (gérant)</option>' + PRS.map((r) => `<option value="${r.id}" ${String(sel) === String(r.id) ? 'selected' : ''}>${esc(r.name)}${r.active === false ? ' (suspendu)' : ''}</option>`).join('');
 async function loadLots(zid) {
-  const lots = await api('/paper?zone=' + encodeURIComponent(zid)).catch(() => []);
+  const [lots, rs] = await Promise.all([api('/paper?zone=' + encodeURIComponent(zid)).catch(() => []), api('/resellers?zone=' + encodeURIComponent(zid)).catch(() => [])]);
   if (zid !== ZID) return;
+  PRS = rs; const keep = $('pHolder').value; $('pHolder').innerHTML = holderOpts(keep);
   $('cvN2').textContent = lots.length ? '· ' + lots.length : '';
-  $('lots').innerHTML = lots.length ? `<tr><th>Créé le</th><th>Lot</th><th>Forfait</th><th class="n">Tickets</th><th class="n">Valeur</th><th>Routeur</th><th></th></tr>` +
+  $('lots').innerHTML = lots.length ? `<tr><th>Créé le</th><th>Lot</th><th>Forfait</th><th class="n">Tickets</th><th class="n">Vendus</th><th class="n">Valeur</th><th>Chez</th><th>Routeur</th><th></th></tr>` +
     lots.map((l) => `<tr><td>${dt(l.created_at)}</td><td class="muted">${esc(l.lot)}</td><td>${esc(l.label)}</td>
-      <td class="n">${l.qty}</td><td class="n">${F(l.qty * l.price)}</td>
+      <td class="n">${l.qty}</td><td class="n">${l.used}${l.used ? ' · ' + F(l.used * l.price) : ''}</td><td class="n">${F(l.qty * l.price)}</td>
+      <td>${l.used >= l.qty - l.disabled && l.used ? esc((PRS.find((r) => r.id === l.holder_id) || {}).name || 'Gérant') : `<select data-hold="${esc(l.lot)}" aria-label="Confier ce lot à" style="min-width:130px">${holderOpts(l.holder_id)}</select>`}</td>
       <td>${l.on_router === l.qty ? '<span class="chip success">prêt</span>' : `<span class="chip pending">${l.on_router}/${l.qty}</span>`}</td>
       <td><a href="tickets-papier.html?lot=${encodeURIComponent(l.lot)}" target="_blank"><button class="small" type="button">Imprimer</button></a>
         <button class="small ghost" type="button" data-lot="${esc(l.lot)}">Voir les codes</button></td></tr>`).join('')
@@ -1841,14 +1847,23 @@ async function loadLots(zid) {
 }
 $('lots').addEventListener('click', (e) => { const b = e.target.closest('[data-lot]'); if (!b) return;
   cFilter = 'paper'; $('cq').value = b.dataset.lot; codesView('codes'); loadCodes().catch(oops); $('codesCard').scrollIntoView({ behavior:'smooth' }); });
+$('lots').addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-hold]'); if (!sel) return;
+  const who = sel.value ? sel.selectedOptions[0].textContent : 'toi (gérant)';
+  if (!confirm(`Confier les tickets pas encore utilisés du lot ${sel.dataset.hold} à ${who} ?\nLes tickets déjà vendus restent comptés à celui qui les a vendus.`)) { loadLots(ZID); return; }
+  try { const r = await api('/paper/' + encodeURIComponent(sel.dataset.hold) + '/holder', { method: 'PUT', body: JSON.stringify({ zone: ZID, resellerId: sel.value || null }) });
+    alert(`${r.moved} ticket(s) confié(s) à ${who}.`); } catch (err) { oops(err); }
+  loadLots(ZID);
+});
 $('pMake').onclick = async () => {
   const qty = parseInt($('pQty').value, 10);
   const label = $('pPricing').selectedOptions[0]?.textContent || '';
   const z = ZONES.find((x) => x.id === ZID);
-  if (!confirm(`Créer ${qty} tickets papier « ${label} » pour la zone ${z?.name} ?\nIls seront ajoutés à SON routeur et valables dès qu'on les tape.`)) return;
+  const who = $('pHolder').value ? $('pHolder').selectedOptions[0].textContent : '';
+  if (!confirm(`Créer ${qty} tickets papier « ${label} » pour la zone ${z?.name}${who ? ', confiés à ' + who : ''} ?\nIls seront ajoutés à SON routeur et valables dès qu'on les tape.`)) return;
   $('pMake').disabled = true;
   try {
-    const r = await api('/paper', { method:'POST', body: JSON.stringify({ zoneId: ZID, pricingId: parseInt($('pPricing').value, 10), qty, validity_h: $('pVal').value || undefined }) });
+    const r = await api('/paper', { method:'POST', body: JSON.stringify({ zoneId: ZID, pricingId: parseInt($('pPricing').value, 10), qty, validity_h: $('pVal').value || undefined, resellerId: $('pHolder').value || undefined }) });
     alert(`Lot ${r.lot} créé (${r.qty} tickets).\nAttends la prochaine synchro du routeur puis clique « Imprimer ».`);
     loadPage();
   } catch (err) { oops(err); }
