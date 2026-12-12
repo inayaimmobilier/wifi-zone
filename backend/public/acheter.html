@@ -220,13 +220,14 @@ function copyBtn(id, text, done) {
 const LINK_HELP = '<li>Touche « Copier le lien », puis ouvre <b>Chrome</b> (ou ton navigateur) et colle-le dans la barre d\'adresse : Wave s\'ouvre, paie <b>';
 // Wave automatique dans la fenêtre du portail : lien à coller dans Chrome, le code s'affiche ici dès que Wave confirme
 function autoCaptive(d) {
+  const N = esc(d.name || 'Wave');
   el('payCard').hidden = true; el('man').hidden = false;
-  el('man').innerHTML = '<div class="big">Paiement Wave · ' + fcfa(d.amount) + '</div><p class="center muted" style="margin:0">' + esc(chosen ? chosen.label : '') + '</p>' +
-    '<p class="center" style="margin:8px 0;font-size:14px">Cette fenêtre Wi-Fi ne peut pas ouvrir l\'application Wave.</p>' +
+  el('man').innerHTML = '<div class="big">Paiement ' + N + ' · ' + fcfa(d.amount) + '</div><p class="center muted" style="margin:0">' + esc(chosen ? chosen.label : '') + '</p>' +
+    '<p class="center" style="margin:8px 0;font-size:14px">Cette fenêtre Wi-Fi ne peut pas ouvrir l\'application ' + N + '.</p>' +
     '<ol class="steps">' + LINK_HELP + fcfa(d.amount) + '</b>.</li><li>Reviens ici : ton code s\'affiche tout seul.</li></ol>' +
     '<button class="btn" type="button" id="mLink" style="background:' + COLS.wave + '">Copier le lien</button>' +
-    '<p class="center" style="margin:8px 0 0"><a href="' + esc(d.url) + '" style="font-size:13px;color:var(--muted)">Essayer d\'ouvrir Wave ici</a></p>' +
-    '<p class="center muted" id="mSt" style="margin:10px 0 0">En attente du paiement Wave…</p>';
+    '<p class="center" style="margin:8px 0 0"><a href="' + esc(d.url) + '" style="font-size:13px;color:var(--muted)">Essayer d\'ouvrir ' + N + ' ici</a></p>' +
+    '<p class="center muted" id="mSt" style="margin:10px 0 0">En attente du paiement ' + N + '…</p>';
   copyBtn('mLink', d.url, 'Lien copié ✓ : colle-le dans Chrome');
   manPoll({ ref: d.ref, auto: true });
 }
@@ -277,7 +278,7 @@ async function manPoll(m) {
   try {
     const d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json());
     if (d.status === 'success' || d.status === 'paid_no_stock') { manSave(null); location.href = 'ticket.html?r=' + encodeURIComponent(m.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : ''); return; }
-    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = m.auto ? 'Paiement Wave annulé ou expiré : recommence.' : 'Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
+    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = m.auto ? 'Paiement annulé ou expiré : recommence.' : 'Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
   } catch (e) {}
   manT = setTimeout(() => manPoll(m), 5000);
 }
@@ -325,9 +326,10 @@ el('pay').onclick = async () => {
       const d = await r.json();
       if (r.status === 409 && d.pending) return resumePending(d.pending);
       if (!r.ok) throw new Error(d.error || 'Erreur');
-      if (d.auto) {   // Wave automatique : la page Wave s'ouvre, puis la page du ticket affiche le code dès que Wave confirme
+      if (d.auto) {   // paiement automatique (Wave, ou Moneroo) : la page de paiement s'ouvre, puis la page du ticket affiche le code dès la confirmation
         try { localStorage.setItem('lastPayment', d.ref); } catch (e) {}
-        if (CAPTIVE) { autoCaptive(d); el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price); return; }
+        // fenêtre Wi-Fi du téléphone : elle ne peut pas ouvrir l'application Wave (Orange, MTN, Moov : la page de paiement s'ouvre ici)
+        if (CAPTIVE && (d.op || OP) === 'wave') { autoCaptive(d); el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price); return; }
         location.href = d.url;
         return;
       }

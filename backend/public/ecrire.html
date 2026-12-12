@@ -491,7 +491,7 @@ function paySheet(x, again) {
         step.innerHTML = '<p></p>'; step.querySelector('p').textContent = pd.proof ? 'Ta capture est déjà envoyée (' + pd.label + ' · ' + pd.amount + ' F) : le gérant la vérifie, ton code arrivera ici.' : d.error; return;
       }
       if (!r.ok) throw new Error(d.error || 'Paiement indisponible');
-      if (d.auto) { step.innerHTML = '<a class="go" target="_blank" rel="noopener">Payer ' + d.amount + ' F avec Wave</a><p>Ton code arrivera tout seul dans cette conversation après le paiement.</p>'; step.querySelector('a').href = d.url; return; }
+      if (d.auto) { step.innerHTML = '<a class="go" target="_blank" rel="noopener">Payer ' + d.amount + ' F avec ' + (d.name || OPN[op]) + '</a><p>Ton code arrivera tout seul dans cette conversation après le paiement.</p>'; step.querySelector('a').href = d.url; return; }
       LS.set('supPay:' + zone, d.ref);
       manualSteps(d.ref, d.url, d.num, d.amount, d.name || OPN[op], '');
     } catch (er) { step.innerHTML = '<p></p>'; step.querySelector('p').textContent = er.message; }

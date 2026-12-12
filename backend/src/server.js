@@ -23,6 +23,7 @@ const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
 const cinetpay = require('./cinetpay');
 const wave = require('./wave');
+const moneroo = require('./moneroo');
 const { createZone, COUNTRIES } = require('./defaults');
 const { syncScript, portalPage, hotspotFiles, HEX } = require('./router-files');
 // Empreinte des pages du hotspot d'une zone : si elle change, le routeur retélécharge son portail
@@ -259,6 +260,7 @@ const migrated = (async () => {
        select z.id, h, 'allow', 'Application de paiement', 'Wave' from zones z cross join unnest(array['wave.com','pay.wave.com','sendwave.com']) h
         where not z.wave_seeded on conflict (zone_id, host) do nothing`,
     'update zones set wave_seeded=true where not wave_seeded',
+    'alter table zones add column if not exists moneroo_seeded boolean not null default false',
     // « Écrire au gérant » : conversations des clients (sans forfait), réponses du gérant
     `create table if not exists support_threads (
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, token_hash text not null unique,
@@ -458,6 +460,14 @@ const migrated = (async () => {
         and o.starts_at + make_interval(secs => p.validity_s) > now()`,
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
+  // Moneroo branché : sa page de paiement doit s'ouvrir avant la connexion (portail du routeur). Une seule fois par zone :
+  // le gérant peut ensuite la retirer de la liste blanche.
+  if (moneroo.configured()) {
+    await db.query(`insert into site_rules(zone_id, host, kind, note, app)
+        select z.id, h, 'allow', 'Application de paiement', 'Moneroo' from zones z cross join unnest(array['moneroo.io','checkout.moneroo.io','api.moneroo.io']) h
+         where not z.moneroo_seeded on conflict (zone_id, host) do nothing`).catch((e) => console.error('moneroo hôtes', e.message));
+    await db.query('update zones set moneroo_seeded=true where not moneroo_seeded').catch(() => {});
+  }
 })().catch((e) => console.error('migration', e.message));
 const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
@@ -602,8 +612,15 @@ async function finalize(paymentId) {
   if (!p || p.status !== 'pending' || !p.ref || p.manual) return;
   // paiement Wave automatique (session Wave Checkout « cos-… ») : on demande l'état à Wave
   const isWave = String(p.provider_id || '').startsWith('cos-');
-  const st = isWave ? await wave.getStatus(p.provider_id) : await cinetpay.getStatus(p.ref);
+  // paiement Moneroo (référence « MR… ») : état vérifié auprès de Moneroo (montant et devise compris)
+  const isMnr = p.ref.startsWith('MR');
+  if (isMnr && !p.provider_id) return;
+  const st = isMnr ? await moneroo.getStatus(p.provider_id, p.amount) : isWave ? await wave.getStatus(p.provider_id) : await cinetpay.getStatus(p.ref);
   if (isWave) st.method = 'WAVE';
+  if (isMnr) {
+    if (st.mismatch) console.error('moneroo : montant ou devise différents pour', p.ref);
+    st.method = st.method || p.method || 'MONEROO';
+  }
   if (st.state === 'success' && p.account_id) {
     await creditPayment(paymentId, st.method);
   } else if (st.state === 'success') {
@@ -655,6 +672,23 @@ app.post('/api/wave/webhook', express.raw({ type: '*/*', limit: '100kb' }), asyn
 });
 app.get('/api/wave/webhook', (_, res) => res.status(200).send('ok'));
 
+// ======================================================= NOTIFICATION MONEROO (webhook)
+// Signature vérifiée sur le corps brut ; l'état est ensuite redemandé à Moneroo (montant, devise) avant de donner le code.
+// Réponse rapide (Moneroo attend 3 s au plus) : 200 si la signature est bonne, 403 sinon.
+app.post('/api/moneroo/webhook', express.raw({ type: '*/*', limit: '100kb' }), async (req, res) => {
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+  if (!moneroo.verify(req.headers, raw)) return res.status(403).json({ error: 'signature invalide' });
+  res.status(200).json({ ok: true });
+  try {
+    const ev = JSON.parse(raw.toString('utf8') || '{}'), d = ev.data || {};
+    if (!String(ev.event || '').startsWith('payment.') || !d.id) return;
+    const ref = String((d.metadata || {}).ref || '');
+    const { rows: [p] } = await db.query("select id from payments where provider_id=$1 or (ref=$2 and ref like 'MR%') limit 1", [String(d.id), ref]);
+    if (p) await finalize(p.id);
+  } catch (e) { console.error('moneroo webhook', e.message); }   // la page du ticket redemande l'état à Moneroo toutes les 3 s
+});
+app.get('/api/moneroo/webhook', (_, res) => res.status(200).send('ok'));
+
 // Le logo du portail peut peser jusqu'à ~90 Ko : limite plus large pour ces seules adresses
 app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }));
 app.use(/^\/api\/admin\/ads/, express.json({ limit: '300kb' }));   // image de la publicité (150 Ko après réduction)
@@ -704,7 +738,7 @@ ${rows.map((z) => `<a class="offer" href="acheter.html?zone=${z.id}"><span>${esc
 </div></body></html>`);
   } catch (e) { res.status(500).send('Erreur'); }
 });
-app.get('/api/health', (_, res) => res.json({ status: 'ok', paiement: cinetpay.isSandbox() ? 'bac a sable' : 'production', wave: wave.configured() ? 'automatique' : 'manuel' }));
+app.get('/api/health', (_, res) => res.json({ status: 'ok', paiement: cinetpay.isSandbox() ? 'bac a sable' : 'production', wave: wave.configured() ? 'automatique' : 'manuel', moneroo: moneroo.configured() ? 'actif' : 'absent' }));
 
 // ============================================================ API PUBLIQUE CLIENT
 // Tous les clients d'une zone sortent sur internet par la MÊME adresse (celle du routeur) : une limite « par adresse »
@@ -769,9 +803,11 @@ function cleanLinks(b) {
 // wave_on : Wave activé (les forfaits qui ont leur propre lien sont payables même sans lien général)
 // cp : Orange / MTN / Moov passent par CinetPay (en production) ; sinon par transfert au numéro du gérant (nums)
 const clientPay = (z) => {
-  const o = payOps(z), n = payNums(z), cp = !cinetpay.isSandbox();
-  const via = (k) => !!(o[k] && (cp || n[k]));
-  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (wave.configured() || z.wave_link || n.wave)), wave_on: o.wave, wave_auto: !!(o.wave && wave.configured()),
+  // Moneroo branché : Wave, Orange, MTN et Moov passent tous par lui (payé = code tout de suite), plus par CinetPay
+  const mn = moneroo.configured(), o = payOps(z), n = payNums(z), cp = !cinetpay.isSandbox() && !mn;
+  const via = (k) => !!(o[k] && (cp || mn || n[k]));
+  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (mn || wave.configured() || z.wave_link || n.wave)), wave_on: o.wave, wave_auto: !!(o.wave && (mn || wave.configured())),
+    auto: mn ? { wave: !!o.wave, orange: !!o.orange, mtn: !!o.mtn, moov: !!o.moov } : { wave: !!(o.wave && wave.configured()) },
     on: { wave: o.wave, orange: o.orange, mtn: o.mtn, moov: o.moov }, nums: Object.fromEntries(Object.entries(n).filter(([k]) => o[k])), cp };
 };
 // pour l'application : quels forfaits ont un lien (jamais l'adresse elle-même avant le paiement)
@@ -1095,6 +1131,26 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
         console.error('wave checkout', e.message);
         await db.query("update payments set status='failed', completed_at=now() where id=$1", [pay.id]);
         if (!z.wave_link && !payNums(z).wave && !(p.pay_links || {}).wave) throw new PayError(502, 'Wave ne répond pas : réessaie dans un instant ou choisis un autre moyen.');
+        // sinon : paiement par lien ou par numéro, vérifié par le gérant
+      }
+    }
+    // Moneroo : Wave, Orange Money, MTN ou Moov, confirmé automatiquement (pas de capture, pas de validation du gérant)
+    if (moneroo.configured() && moneroo.supports(op) && payOps(z)[op] && !captive) {
+      const ref = 'MR' + crypto.randomBytes(12).toString('hex').toUpperCase();
+      const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(req.body.login || '') ? req.body.login : null;
+      const { rows: [pay] } = await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac,method)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`, [z.id, p.id, account ? 'Recharge ' + p.label : p.label, p.price, tel, ref, loginUrl, account?.id || null, payMac(req.body.mac), L.method]);
+      await payOwner(req, ref); await payThread(req, ref, z.id);
+      const back = req.body.back === 'client' ? `${PUBLIC_URL}/client/?paid=${ref}` : `${PUBLIC_URL}/ticket.html?r=${ref}`;
+      try {
+        const m = await moneroo.createPayment({ amount: p.price, ref, op, phone: tel, returnUrl: back,
+          description: `${account ? 'Recharge ' : ''}Wi-Fi ${p.label} - ${z.name}`, email: `client${tel || 'wifi'}@${new URL(PUBLIC_URL).hostname}` });
+        await db.query('update payments set provider_id=$2 where id=$1', [pay.id, m.id]);
+        return res.json({ ref, url: m.url, auto: true, amount: p.price, op, name: L.name });
+      } catch (e) {
+        console.error('moneroo', e.message);
+        await db.query("update payments set status='failed', completed_at=now() where id=$1", [pay.id]);
+        if (!payNums(z)[op] && !(LINK_OPS[op] && payLink(z, p, op))) throw new PayError(502, `${L.name} ne répond pas : réessaie dans un instant ou choisis un autre moyen.`);
         // sinon : paiement par lien ou par numéro, vérifié par le gérant
       }
     }
@@ -3683,6 +3739,11 @@ app.post('/api/admin/zones', async (req, res) => {
     await db.query(`insert into site_rules(zone_id, host, kind, note, app) select $1, h, 'allow', 'Application de paiement', 'Wave'
        from unnest(array['wave.com','pay.wave.com','sendwave.com']) h on conflict (zone_id, host) do nothing`, [z.id]).catch(() => {});
     await db.query('update zones set wave_seeded=true where id=$1', [z.id]).catch(() => {});
+    if (moneroo.configured()) {
+      await db.query(`insert into site_rules(zone_id, host, kind, note, app) select $1, h, 'allow', 'Application de paiement', 'Moneroo'
+         from unnest(array['moneroo.io','checkout.moneroo.io','api.moneroo.io']) h on conflict (zone_id, host) do nothing`, [z.id]).catch(() => {});
+      await db.query('update zones set moneroo_seeded=true where id=$1', [z.id]).catch(() => {});
+    }
     res.json({ id: z.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });

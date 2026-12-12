@@ -646,6 +646,8 @@ function buySheet(o, op) {
   const byLink = (k) => k === 'wave' || !!lk[k] || pay.cp === false;
   const NAME = { wave: 'Wave', orange: 'Orange Money', mtn: 'MTN MoMo', moov: 'Moov Money' };
   const COL = { wave: ['#1DC8F1', '#062a33'], orange: ['#FF7900', '#fff'], mtn: ['#FFCB05', '#222'], moov: ['#0066B3', '#fff'] };
+  // paiement confirmé automatiquement (Wave Checkout, ou Moneroo pour les 4 opérateurs)
+  const isAuto = (k) => !!((pay.auto || {})[k] || (k === 'wave' && pay.wave_auto));
   if (!op) op = ops.find(([k]) => k === LS.get('mwOp')) ? LS.get('mwOp') : (ops[0] || [])[0];
   sheet(`<h3>${esc(o.label)} · ${F(o.price)}</h3>
     <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : canStack() ? ' · s’ajoute au temps de ton code ' + esc(ME.code) : ' · nouveau code'}</p>
@@ -653,8 +655,8 @@ function buySheet(o, op) {
     <div class="ops">${ops.map(([k, n, c, t]) => `<button type="button" class="op ${k === op ? 'on' : ''}" data-op="${k}"><span class="opl" style="background:${c}">${t}</span>${n}</button>`).join('')}</div>
     <label for="sTel">${byLink(op) ? 'Ton numéro ' + NAME[op] : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
     <p class="err" id="sErr" hidden></p>
-    ${op === 'wave' && pay.wave_auto ? `<p class="small muted" style="margin:10px 0 0">Ton application Wave s’ouvre avec le montant. Paie, puis reviens ici : ton ${acct ? 'crédit' : 'code'} s’affiche tout seul.</p>
-      <button class="btn" id="sPay" style="background:${COL.wave[0]};color:${COL.wave[1]}">Payer ${F(o.price)} avec Wave</button>`
+    ${isAuto(op) ? `<p class="small muted" style="margin:10px 0 0">La page de paiement ${NAME[op]} s’ouvre avec le montant. Paie, puis reviens ici : ton ${acct ? 'crédit' : 'code'} s’affiche tout seul.</p>
+      <button class="btn" id="sPay" style="background:${COL[op][0]};color:${COL[op][1]}">Payer ${F(o.price)} avec ${NAME[op]}</button>`
       : byLink(op) ? `<p class="small muted" style="margin:10px 0 0">${lk[op] || (op === 'wave' && !(pay.nums || {}).wave) ? `Ton application ${NAME[op]} s’ouvre avec le montant.` : `Tu envoies ${F(o.price)} par ${NAME[op]} au numéro du gérant (affiché à l’étape suivante).`} Ensuite, envoie ici la capture du paiement : le gérant vérifie et ton ${acct ? 'crédit' : 'code'} s’affiche ici.</p>
       <button class="btn" id="sPay" style="background:${COL[op][0]};color:${COL[op][1]}">Payer ${F(o.price)} avec ${NAME[op]}</button>`
       : `<button class="btn" id="sPay">Payer ${F(o.price)}</button>`}`
@@ -673,7 +675,7 @@ function buySheet(o, op) {
     try {
       if (byLink(op)) {
         const r = await api('/pay/wave', { method: 'POST', body: JSON.stringify(body) });
-        if (r.auto) {   // Wave automatique : Wave confirme le paiement, le code s'affiche sans le gérant
+        if (r.auto) {   // paiement automatique (Wave ou Moneroo) : l'opérateur confirme le paiement, le code s'affiche sans le gérant
           LS.set('mwWaveAuto', JSON.stringify({ ref: r.ref, t: Date.now() }));
           paidSheet(r.ref); openOut(r.url);
           return;
