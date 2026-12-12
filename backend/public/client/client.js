@@ -520,7 +520,7 @@ function render() {
   // ---- message utile
   let note = '';
   if (acct && m.ext_min_mb && m.ext_h && !m.ext_at && !m.expired) note = `Si tu utilises moins de ${mo(m.ext_min_mb)} avant la fin de ton délai, il est prolongé de ${dhm(m.ext_h * 3600)} automatiquement.`;
-  if (!isApp) note = (note ? note + '<br>' : '') + (isIOS ? 'Installe Mon Wi-Fi : touche le bouton Partager de Safari, puis « Sur l’écran d’accueil ».'
+  if (!isApp) note = (note ? note + '<br>' : '') + (isIOS ? '<button type="button" class="link" data-iosinst>Installer Mon Wi-Fi sur mon iPhone</button> : sans App Store, en 3 gestes.'
     : '<a class="link" href="/client/MonWiFi.apk">Télécharge l’application Android</a> pour l’avoir toujours sous la main.');
   $('hNote').innerHTML = note; $('hNote').hidden = !note;
   // ---- données
@@ -1038,3 +1038,18 @@ else if (TOKEN) { start(); if (idle()) lockShow(); } else {
   showLogin(); if (idle()) lockShow();
   const p = sessionStorage.getItem('mwPaid'); if (p) { sessionStorage.removeItem('mwPaid'); paidSheet(p); }
 }
+
+// iPhone : installation sur l'écran d'accueil (Safari), sans App Store
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-iosinst]')) return;
+  const share = '<svg viewBox="0 0 24 24" style="width:22px;height:22px;vertical-align:-5px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 15V3M8 7l4-4 4 4M5 11v9h14v-9"/></svg>';
+  const safari = /Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
+  sheet(`<h3 class="center">Installer Mon Wi-Fi sur l’iPhone</h3>
+    ${safari ? '' : '<p class="err">Ouvre d’abord cette page dans <b>Safari</b> : seul Safari peut l’installer.</p>'}
+    <ol class="steps"><li>En bas de Safari, touche le bouton <b>Partager</b> ${share}</li>
+      <li>Fais défiler et touche <b>« Sur l’écran d’accueil »</b>.</li>
+      <li>Touche <b>« Ajouter »</b> : l’icône Mon Wi-Fi apparaît sur ton écran, comme une application.</li></ol>
+    <p class="center small muted">Ouvre ensuite Mon Wi-Fi depuis cette icône : tes codes et ton compte y sont gardés.</p>
+    <button class="btn" id="iosOk">J’ai compris</button>`);
+  $('iosOk').onclick = closeSheet;
+});

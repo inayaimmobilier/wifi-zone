@@ -3795,6 +3795,8 @@ app.get('/api/admin/journal', async (req, res) => {
 });
 // l'historique est gardé 2 ans
 setInterval(() => db.query("delete from journal where at < now() - interval '2 years'").catch(() => {}), 24 * 3600e3);
+// captures de reçu : effacées au bout de 6 mois (page Confidentialité) ; l'empreinte reste pour refuser une capture déjà utilisée
+setInterval(() => db.query("update payments set proof=null where proof is not null and coalesce(proof_at, created_at) < now() - interval '6 months'").catch(() => {}), 24 * 3600e3);
 
 app.use('/api/admin', (req, res, next) => {
   if (req.method !== 'GET') res.on('finish', () => {
