@@ -20,8 +20,11 @@ const BY_CODE = { wave_ci: 'WAVE', orange_ci: 'OM', mtn_ci: 'MTN', moov_ci: 'MOO
 console.log(`Moneroo : ${KEY ? 'paiement automatique activé (clé ' + KEY.length + ' caractères)' : 'clé absente'}` +
   `${KEY ? ', notification ' + (SECRET ? 'protégée par secret' : 'SANS secret : vérification par interrogation de Moneroo seulement') : ''}`);
 
+// opérateurs confiés à Moneroo (MONEROO_OPS, ex. « orange,mtn,moov,wave ») : par défaut Orange, MTN, Moov.
+// Wave reste sur le lien de paiement Wave Business (ou l'API Wave Checkout quand elle est activée).
+const OPS = new Set((clean(process.env.MONEROO_OPS) || 'orange,mtn,moov').toLowerCase().split(/[\s,;]+/).filter((k) => METHODS[k]));
 const configured = () => !!KEY;
-const supports = (op) => !!METHODS[op];
+const supports = (op) => configured() && OPS.has(op);
 
 async function call(method, path, body) {
   const r = await fetch(BASE + path, {

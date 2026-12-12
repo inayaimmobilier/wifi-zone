@@ -798,9 +798,10 @@ function cleanLinks(b) {
 const clientPay = (z) => {
   // Moneroo branché : Wave, Orange, MTN et Moov passent tous par lui (payé = code tout de suite), plus par CinetPay
   const mn = moneroo.configured(), o = payOps(z), n = payNums(z), cp = !cinetpay.isSandbox() && !mn;
-  const via = (k) => !!(o[k] && (cp || mn || n[k]));
-  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (mn || wave.configured() || z.wave_link || n.wave)), wave_on: o.wave, wave_auto: !!(o.wave && (mn || wave.configured())),
-    auto: mn ? { wave: !!o.wave, orange: !!o.orange, mtn: !!o.mtn, moov: !!o.moov } : { wave: !!(o.wave && wave.configured()) },
+  const via = (k) => !!(o[k] && (cp || moneroo.supports(k) || n[k]));
+  // auto : opérateurs confirmés sans le gérant (Wave Checkout pour Wave ; Moneroo pour les opérateurs qui lui sont confiés)
+  const auto = {}; for (const k of ['wave', 'orange', 'mtn', 'moov']) auto[k] = !!(o[k] && ((k === 'wave' && wave.configured()) || moneroo.supports(k)));
+  return { orange: via('orange'), mtn: via('mtn'), moov: via('moov'), wave: !!(o.wave && (auto.wave || z.wave_link || n.wave)), wave_on: o.wave, wave_auto: auto.wave, auto,
     on: { wave: o.wave, orange: o.orange, mtn: o.mtn, moov: o.moov }, nums: Object.fromEntries(Object.entries(n).filter(([k]) => o[k])), cp };
 };
 // pour l'application : quels forfaits ont un lien (jamais l'adresse elle-même avant le paiement)
@@ -1128,7 +1129,7 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
       }
     }
     // Moneroo : Wave, Orange Money, MTN ou Moov, confirmé automatiquement (pas de capture, pas de validation du gérant)
-    if (moneroo.configured() && moneroo.supports(op) && payOps(z)[op] && !captive) {
+    if (moneroo.supports(op) && payOps(z)[op] && !captive) {
       const ref = 'MR' + crypto.randomBytes(12).toString('hex').toUpperCase();
       const loginUrl = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(req.body.login || '') ? req.body.login : null;
       const { rows: [pay] } = await db.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,ref,login_url,account_id,mac,method)
