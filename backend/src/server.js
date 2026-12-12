@@ -465,6 +465,65 @@ const migrated = (async () => {
       where p.id=o.pricing_id and o.shared and o.active and o.starts_at is not null and p.validity_s > 0
         and o.ends_at is distinct from o.starts_at + make_interval(secs => p.validity_s)
         and o.starts_at + make_interval(secs => p.validity_s) > now()`,
+    // ---- HISTORIQUE de toutes les opérations (ventes, paiements, codes, revendeurs, connexions, actions du gérant…)
+    // Écrit par la base elle-même (déclencheurs) : rien n'y échappe, quel que soit le chemin du code.
+    `create table if not exists journal (id bigserial primary key, at timestamptz not null default now(), zone_id uuid,
+       cat text not null, actor text, action text not null, detail text, amount integer, ref text)`,
+    'create index if not exists journal_zone_at on journal(zone_id, id desc)',
+    `create or replace function journal_pay() returns trigger language plpgsql as $$
+     declare who text; act text; code text;
+     begin
+       if tg_op = 'UPDATE' and new.status is not distinct from old.status then return new; end if;
+       select name into who from resellers where id = new.reseller_id;
+       select t.code into code from tickets t where t.id = new.ticket_id;
+       act := case new.status when 'success' then 'Vente' when 'paid_no_stock' then 'Payé, mais plus de code en stock'
+              when 'failed' then 'Paiement échoué' when 'cancelled' then 'Paiement annulé' else 'Demande de paiement' end;
+       who := coalesce(case when new.status in ('success','paid_no_stock') then new.reviewed_by end,
+                       case when who is not null then 'Revendeur ' || who end, 'Client');
+       insert into journal(zone_id, cat, actor, action, detail, amount, ref)
+       values (new.zone_id, case when new.status in ('success','paid_no_stock') then 'vente' else 'paiement' end, who, act,
+               concat_ws(' · ', new.pricing_label, case new.method when 'WAVE' then 'Wave' when 'OM' then 'Orange Money' when 'MTN' then 'MTN MoMo' when 'MOOV' then 'Moov Money' when 'PAPIER' then 'Ticket papier' when 'ESPECES' then 'Espèces' when 'REVENDEUR' then 'Vente revendeur' else new.method end, new.phone, case when code is not null then 'code ' || code end), new.amount, new.ref);
+       return new;
+     end $$`,
+    'drop trigger if exists journal_pay on payments; create trigger journal_pay after insert or update of status on payments for each row execute function journal_pay()',
+    `create or replace function journal_ticket() returns trigger language plpgsql as $$
+     begin
+       if old.first_used_at is null and new.first_used_at is not null then
+         insert into journal(zone_id, cat, actor, action, detail)
+         values (new.zone_id, 'code', 'Client', 'Code utilisé (1re connexion)', concat_ws(' · ', new.code, (select label from pricings where id = new.pricing_id)));
+       end if;
+       return new;
+     end $$`,
+    'drop trigger if exists journal_ticket on tickets; create trigger journal_ticket after update of first_used_at on tickets for each row execute function journal_ticket()',
+    `create or replace function journal_rsmove() returns trigger language plpgsql as $$
+     declare r record;
+     begin
+       if new.payment_id is not null then return new; end if;   -- les ventes sont déjà dans l'historique
+       select name, zone_id into r from resellers where id = new.reseller_id;
+       insert into journal(zone_id, cat, actor, action, detail, amount)
+       values (r.zone_id, 'revendeur', 'Revendeur ' || r.name, 'Solde revendeur : ' || case new.kind when 'credit' then 'crédit' when 'debit' then 'débit' else new.kind end, concat_ws(' · ', new.note, 'nouveau solde ' || new.balance_after || ' F'), new.amount);
+       return new;
+     end $$`,
+    'drop trigger if exists journal_rsmove on reseller_moves; create trigger journal_rsmove after insert on reseller_moves for each row execute function journal_rsmove()',
+    `create or replace function journal_misc() returns trigger language plpgsql as $$
+     begin
+       if tg_table_name = 'admin_sessions' then
+         insert into journal(cat, actor, action, detail) values ('connexion', 'Gérant', 'Connexion du gérant', new.device);
+       elsif tg_table_name = 'reseller_sessions' then
+         insert into journal(zone_id, cat, actor, action) select zone_id, 'connexion', 'Revendeur ' || name, 'Connexion du revendeur' from resellers where id = new.reseller_id;
+       elsif tg_table_name = 'clients' then
+         insert into journal(zone_id, cat, actor, action, detail) values (new.zone_id, 'client', 'Client', 'Nouveau client Mon Wi-Fi', concat_ws(' ', new.first_name, new.last_name, new.phone));
+       elsif tg_table_name = 'accounts' then
+         insert into journal(zone_id, cat, actor, action, detail) values (new.zone_id, 'client', null, 'Compte client créé', concat_ws(' · ', new.login, new.name, new.phone));
+       elsif tg_table_name = 'router_commands' then
+         insert into journal(zone_id, cat, actor, action, detail) values (new.zone_id, 'routeur', null, 'Commande envoyée au routeur', coalesce(new.label, new.kind));
+       elsif tg_table_name = 'alerts' then
+         insert into journal(zone_id, cat, actor, action, detail) values (new.zone_id, 'alerte', 'Système', 'Alerte', new.message);
+       end if;
+       return new;
+     end $$`,
+    ...['admin_sessions', 'reseller_sessions', 'clients', 'accounts', 'router_commands', 'alerts'].map((t) =>
+      `drop trigger if exists journal_misc on ${t}; create trigger journal_misc after insert on ${t} for each row execute function journal_misc()`),
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
   // Moneroo : ses adresses sont désormais intégrées (toujours ouvertes, voie rapide) : plus dans la liste blanche
@@ -3291,6 +3350,7 @@ async function reseller(req, res, next) {
   next();
 }
 app.use('/api/reseller', (req, res, next) => (req.path === '/login' ? next() : reseller(req, res, next)));
+app.use('/api/reseller', (req, res, next) => journalHook('reseller')(req, res, next));   // historique (fonction définie plus bas)
 // Refus propre quand le gérant n'a pas donné le droit
 const needPerm = (k, msg) => (req, res, next) => (rsPerms(req.rs)[k] ? next() : res.status(403).json({ error: msg || "Le gérant ne t'a pas donné ce droit." }));
 
@@ -3640,6 +3700,7 @@ app.post('/api/auth/login', rateLimit({ windowMs: 15 * 60_000, max: 30 }), async
   res.json({ role: 'reseller', token });
 });
 app.use('/api/admin', adminLimiter, admin);
+app.use('/api/admin', (req, res, next) => journalHook('admin')(req, res, next));   // historique des actions du gérant
 // Déconnexion de cet appareil / de tous les appareils du gérant
 app.post('/api/admin/logout', async (req, res) => {
   if (req.adminToken) await db.query('delete from admin_sessions where token_hash=$1', [req.adminToken]).catch(() => {});
@@ -3655,6 +3716,86 @@ app.post('/api/admin/sessions/revoke', async (req, res) => {
 });
 // Toute modification réussie dans le tableau de bord réveille le routeur concerné (ou tous si la zone n'est pas connue)
 const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+// ---------------------------------------------------------------- HISTORIQUE : actions du gérant et des revendeurs
+const J_WHAT = { zones: 'Zone', equipments: 'Équipement', commands: 'Commande routeur', devices: 'Accès libre', paylinks: 'Liens de paiement',
+  alerts: 'Alertes', wavebiz: 'Wave Business', wave: 'Paiement par lien', support: 'Messages clients', 'team-announce': 'Annonce à l’équipe',
+  news: 'Annonce clients', sites: 'Sites autorisés / interdits', 'bw-limits': 'Bande passante', ads: 'Publicité', promos: 'Promo gratuite',
+  sell: 'Vente au comptoir', clients: 'Client Mon Wi-Fi', accounts: 'Compte client', resellers: 'Revendeur', resolve: 'Paiement', recheck: 'Paiement',
+  pricing: 'Forfait', paper: 'Tickets papier', tickets: 'Codes', codes: 'Codes', recharge: 'Recharge de compte', subs: 'Détaillant',
+  sessions: 'Appareils connectés', logout: 'Déconnexion' };
+const J_SKIP = /\/(typing|preview|login)$|^\/alerts\/device$|^\/support\/[^/]+$/;
+const J_HIDE = /pass|pin|secret|token|key|image|proof|otp|sid|video|data|html|file/i;
+const J_KEY = { name: 'nom', phone: 'numéro', mobile: 'numéro', login: 'identifiant', amount: 'montant', note: 'note', label: 'nom', price: 'prix',
+  code: 'code', codes: 'codes', action: 'décision', reason: 'motif', days: 'jours', hours: 'heures', count: 'nombre', qty: 'quantité', mac: 'appareil',
+  host: 'site', title: 'titre', text: 'texte', message: 'message', active: 'actif', disabled: 'suspendu', commission_pct: 'commission %', kind: 'type', ip: 'adresse' };
+async function jDetail(path, b) {
+  const out = [];
+  if (b && b.pricingId) {
+    const { rows: [p] } = await db.query('select label from pricings where id=$1', [Number(b.pricingId) || 0]).catch(() => ({ rows: [] }));
+    if (p) out.push('forfait : ' + p.label);
+  }
+  for (const [k, v] of Object.entries(b || {})) {
+    if (['zone', 'zoneId', 'pricingId'].includes(k) || J_HIDE.test(k) || (k === 'code' && /wavebiz/.test(path))) continue;
+    if (v == null || v === '' || typeof v === 'object') continue;
+    out.push((J_KEY[k] || k) + ' : ' + (typeof v === 'boolean' ? (v ? 'oui' : 'non') : String(v).slice(0, 60)));
+    if (out.length >= 6) break;
+  }
+  return out.join(' · ').slice(0, 300) || null;
+}
+function jAction(method, path) {
+  const seg = path.split('/').filter(Boolean), what = J_WHAT[seg[0]] || seg[0], last = seg[seg.length - 1];
+  if (seg[0] === 'wave' || seg[0] === 'resolve' || seg[0] === 'recheck') return 'Paiement par lien : vérification';
+  if (seg[0] === 'clients' && last === 'pin') return 'Client Mon Wi-Fi : code PIN réinitialisé';
+  if (seg[0] === 'sell' || (seg[0] === 'support' && last === 'sell')) return 'Vente au comptoir';
+  if (seg[0] === 'logout') return 'Déconnexion';
+  const verb = { DELETE: 'Suppression', PUT: 'Modification', PATCH: 'Modification' }[method]
+    || ({ disable: 'Suspension / réactivation', delete: 'Suppression', validity: 'Durée modifiée', credit: 'Crédit', extend: 'Prolongation', recharge: 'Recharge',
+      revoke: 'Déconnexion à distance', move: 'Déplacement', holder: 'Attribution', reply: 'Réponse', upload: 'Fichier envoyé', sell: 'Vente', payreq: 'Demande de paiement',
+      'send-code': 'Code envoyé', send: 'Envoi', test: 'Test', detect: 'Détection', token: 'Nouvelle clé', telegram: 'Telegram', report: 'Rapport',
+      portal: 'Portail', branches: 'Branches', start: 'Connexion (étape 1)', pin: 'Connexion (étape 2)', sms: 'Connexion (code SMS)', video: 'Vidéo', pin_: '' }[last])
+    || (seg.length > 1 && /^[\w-]{1,40}$/.test(seg[1]) && !J_WHAT[last] ? 'Action' : 'Création / enregistrement');
+  return verb.toLowerCase() === String(what).toLowerCase() ? what : `${what} : ${verb.toLowerCase()}`;
+}
+function journalHook(role) {
+  return (req, res, next) => {
+    if (req.method === 'GET' || J_SKIP.test(req.path)) return next();
+    const path = req.path;   // chemin sans « /api/admin » (Express le remet en entier après la réponse)
+    res.on('finish', async () => {
+      if (res.statusCode >= 400) return;
+      try {
+        const b = req.body || {};
+        let zone = req.query.zone || b.zoneId || b.zone || (/^\/zones\//.test(path) && (UUID_IN.exec(path) || [])[0]) || null;
+        let actor = 'Gérant';
+        if (role === 'reseller') { actor = req.rs ? 'Revendeur ' + req.rs.name : 'Revendeur'; zone = req.rs?.zone_id || zone; }
+        else if (req.adminToken) {
+          const { rows: [d] } = await db.query('select device from admin_sessions where token_hash=$1', [req.adminToken]);
+          actor = 'Gérant (WiFi Pro' + (d?.device ? ' · ' + String(d.device).slice(0, 40) : '') + ')';
+        } else actor = 'Gérant (tableau de bord)';
+        if (typeof zone !== 'string' || !UUID_IN.test(zone)) zone = null;
+        let detail = await jDetail(path, b);
+        if (req.method === 'POST' && /^\/wave\/[^/]+$/.test(path)) detail = [b.action === 'ok' ? 'validé' : b.action === 'no' ? 'refusé' : b.action, b.note].filter(Boolean).join(' · ');
+        await db.query('insert into journal(zone_id, cat, actor, action, detail) values($1,$2,$3,$4,$5)',
+          [zone, 'action', actor, jAction(req.method, path), detail]);
+      } catch (e) { console.error('journal', e.message); }
+    });
+    next();
+  };
+}
+// historique : liste filtrable, la plus récente d'abord (pagination par « before »)
+app.get('/api/admin/journal', async (req, res) => {
+  const zone = req.query.zone, cat = String(req.query.cat || ''), q = String(req.query.q || '').trim().slice(0, 60);
+  const before = Number(req.query.before) || null, limit = Math.min(Number(req.query.limit) || 80, 200);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || '') ? req.query.day : null;
+  const { rows } = await db.query(`select id, at, zone_id, cat, actor, action, detail, amount, ref from journal
+     where (zone_id = $1 or zone_id is null) and ($2 = '' or cat = $2) and ($3::bigint is null or id < $3)
+       and ($4 = '' or concat_ws(' ', actor, action, detail, ref) ilike '%' || $4 || '%')
+       and ($6::date is null or (at at time zone 'UTC')::date = $6::date)
+     order by id desc limit $5`, [UUID_IN.test(zone || '') ? zone : null, cat, before, q, limit, day]);
+  res.set('Cache-Control', 'no-store').json(rows);
+});
+// l'historique est gardé 2 ans
+setInterval(() => db.query("delete from journal where at < now() - interval '2 years'").catch(() => {}), 24 * 3600e3);
+
 app.use('/api/admin', (req, res, next) => {
   if (req.method !== 'GET') res.on('finish', () => {
     if (res.statusCode >= 400) return;

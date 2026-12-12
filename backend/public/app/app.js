@@ -623,7 +623,8 @@
           ${it('livebw', 'gauge', 'Bande passante en direct', 'Qui utilise internet maintenant, appareil par appareil')}
           ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}</div>
         <div class="sec-title">Administration</div><div class="list">
-          ${it('alerts', 'bell', 'Alertes de vente', 'Le téléphone sonne à chaque vente, même application fermée')}
+          ${it('journal', 'clock', 'Historique', 'Toutes les opérations : ventes, paiements, codes, actions, connexions')}
+          ${it('salealerts', 'bell', 'Alertes de vente', 'Le téléphone sonne à chaque vente, même application fermée')}
           ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
           ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
           ${it('full', 'globe', 'Tableau de bord complet', 'Équipements, portail, réglages avancés')}</div>
@@ -893,6 +894,30 @@
     };
   };
 
+  // ---------- historique de toutes les opérations
+  const JCAT = { vente: ['Vente', 'b-ok'], paiement: ['Paiement', 'b-warn'], code: ['Code', 'b-br'], action: ['Action', 'b-mu'], revendeur: ['Revendeur', 'b-br'],
+    connexion: ['Connexion', 'b-mu'], client: ['Client', 'b-br'], routeur: ['Routeur', 'b-mu'], alerte: ['Alerte', 'b-bad'] };
+  const JS = { cat: '', q: '', rows: [], end: false };
+  VIEWS.journal = async (v, more) => {
+    setTitle('Historique', zoneObj().name);
+    const p = new URLSearchParams({ cat: JS.cat, q: JS.q, limit: 60 });
+    if (more && JS.rows.length) p.set('before', JS.rows[JS.rows.length - 1].id);
+    const rows = await api('/journal?' + zq() + '&' + p);
+    JS.rows = more ? JS.rows.concat(rows) : rows; JS.end = rows.length < 60;
+    const dd = (d) => new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    v.innerHTML = `${back()}<p class="note">Tout ce qui se passe sur la plateforme, le plus récent en haut.</p>
+      <select class="in mb-10" id="jc"><option value="">Toutes les opérations</option>${Object.entries(JCAT).map(([k, [l]]) => `<option value="${k}" ${JS.cat === k ? 'selected' : ''}>${l}s</option>`).join('')}</select>
+      <input class="in mb-10" id="jq" type="search" placeholder="Chercher : code, numéro, nom, référence…" value="${esc(JS.q)}">
+      <div class="list">${JS.rows.map((r) => { const [l, b] = JCAT[r.cat] || [r.cat, 'b-mu'];
+        return `<div class="item"><div class="tx"><b>${esc(r.action)} <span class="badge ${b}">${esc(l)}</span></b>
+          <span>${esc([r.actor, r.detail].filter(Boolean).join(' · '))}</span></div>
+          <div class="rt">${r.amount != null ? `<b>${esc(Number(r.amount).toLocaleString('fr-FR'))} F</b><br>` : ''}<span class="note">${dd(r.at)}</span></div></div>`; }).join('') || emptyBox('clock', 'Aucune opération pour ces critères.')}</div>
+      ${JS.end ? '' : '<button class="btn alt" id="jm" style="margin-top:10px">Voir plus ancien</button>'}`;
+    bindBack(v);
+    $('#jc', v).onchange = (e) => { JS.cat = e.target.value; VIEWS.journal(v).catch(oops); };
+    let t0 = 0; $('#jq', v).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { JS.q = e.target.value; VIEWS.journal(v).then(() => { const i = $('#jq', v); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }).catch(oops); }, 400); };
+    if ($('#jm', v)) $('#jm', v).onclick = () => VIEWS.journal(v, true).catch(oops);
+  };
   VIEWS.alerts = async (v) => {
     setTitle('Alertes', zoneObj().name);
     const live = await api(`/live?${zq()}`);
@@ -2124,7 +2149,7 @@
     const P = ALERTS(); if (!P || store.get('wp_alerts_off')) return;
     try { const st = await P.status(); if (!st.enabled) await alertsOn(); } catch (e) {}
   }
-  VIEWS.alerts = async (v) => {
+  VIEWS.salealerts = async (v) => {
     setTitle('Alertes de vente', zoneObj().name);
     const P = ALERTS();
     const st = P ? await P.status().catch(() => ({})) : null;
@@ -2137,7 +2162,7 @@
       <p class="muted small" style="margin-top:12px">Si les alertes s’arrêtent au bout d’un moment : Réglages Android → Applications → WiFi Pro → Batterie → <b>Non restreinte</b>.
         Pour changer la sonnerie : Réglages Android → Notifications → WiFi Pro → « Ventes et paiements ».</p></div>`;
     if ($('#alT', v)) $('#alT', v).onclick = async () => {
-      try { if (st.enabled) { await alertsOff(); toast('Alertes coupées'); } else { await alertsOn(); toast('Alertes activées ✓'); } VIEWS.alerts(v); }
+      try { if (st.enabled) { await alertsOff(); toast('Alertes coupées'); } else { await alertsOn(); toast('Alertes activées ✓'); } VIEWS.salealerts(v); }
       catch (e) { oops(e); }
     };
   };

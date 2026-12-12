@@ -724,6 +724,23 @@ th:first-child,th:last-child{border-radius:0}
       </div>
     </section>
 
+    <section class="page" id="p-journal">
+      <div class="pagehead"><h2>Historique des opérations</h2></div>
+      <div class="card">
+        <p class="note" style="margin-top:0">Tout ce qui se passe sur la plateforme : ventes, demandes et validations de paiement, codes utilisés, actions du gérant et des revendeurs,
+          connexions, nouveaux clients, commandes envoyées au routeur, alertes. Les plus récentes en haut.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+          <select id="jCat" style="max-width:220px"><option value="">Toutes les opérations</option><option value="vente">Ventes</option><option value="paiement">Paiements (demandes, échecs, annulations)</option>
+            <option value="code">Codes utilisés</option><option value="action">Actions du gérant / revendeurs</option><option value="revendeur">Soldes revendeurs</option>
+            <option value="connexion">Connexions</option><option value="client">Clients</option><option value="routeur">Routeur</option><option value="alerte">Alertes</option></select>
+          <input id="jDay" type="date" style="max-width:170px" title="Jour">
+          <input id="jQ" placeholder="Chercher : code, numéro, nom, référence…" style="flex:1;min-width:200px" autocomplete="off">
+        </div>
+        <div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th>Qui</th><th>Opération</th><th>Détail</th><th style="text-align:right">Montant</th></tr></thead><tbody id="jBody"></tbody></table></div>
+        <p class="center" style="margin-top:10px"><button type="button" class="ghost" id="jMore" hidden>Voir plus ancien</button></p>
+      </div>
+    </section>
+
     <section class="page" id="p-wavepay">
       <div class="pagehead"><h2>Paiements par lien</h2></div>
       <div class="card" id="wpOps"><h3>Moyens de paiement (application Mon Wi-Fi et portail)</h3>
@@ -1141,7 +1158,7 @@ const PAGES = [
   ['#','Ventes'], ['sales','wallet','Ventes'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
-  ['#','Administration'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'],
+  ['#','Administration'], ['journal','activity','Historique'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'],
 ];
 // Icônes au trait (même style partout)
 const ICO = {
@@ -1330,6 +1347,7 @@ async function loadPage(auto) {
     if (PAGE === 'devices') await loadDevices();
     if (PAGE === 'sites') await loadSites();
     if (PAGE === 'support') await loadSupport();
+    if (PAGE === 'journal' && (!auto || (!J.more && !document.activeElement?.closest('#p-journal')))) await loadJournal();
     if (PAGE === 'wavepay' && (!auto || !document.activeElement?.closest('#wpOps'))) await loadWave(auto);
     if (PAGE === 'usage') await loadUsage();
     if (PAGE === 'promos' && (!auto || !document.activeElement?.closest('#prForm'))) await loadPromos();
@@ -2393,6 +2411,29 @@ async function loadWaveBiz() {
   };
   if (step !== 'mobile') $('wbIn').focus();
 }
+// ---------------------------------------------------------------- HISTORIQUE
+const J = { rows: [], more: false };
+const J_CAT = { vente: ['Vente', '#1e8e5a'], paiement: ['Paiement', '#b07800'], code: ['Code', '#2563eb'], action: ['Action', '#6b21a8'], revendeur: ['Revendeur', '#0e7490'],
+  connexion: ['Connexion', '#475569'], client: ['Client', '#be185d'], routeur: ['Routeur', '#334155'], alerte: ['Alerte', '#b91c1c'] };
+async function loadJournal(older) {
+  const p = new URLSearchParams({ zone: ZID, cat: $('jCat').value, q: $('jQ').value.trim(), day: $('jDay').value, limit: 100 });
+  if (older && J.rows.length) p.set('before', J.rows[J.rows.length - 1].id);
+  const rows = await api('/journal?' + p);
+  J.rows = older ? J.rows.concat(rows) : rows; J.more = !!older;
+  $('jMore').hidden = rows.length < 100;
+  $('jBody').innerHTML = J.rows.length ? J.rows.map((r) => { const [l, c] = J_CAT[r.cat] || [r.cat, '#555'];
+    return `<tr><td class="muted" style="white-space:nowrap">${new Date(r.at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+      <td><span class="chip" style="background:${c}1a;color:${c}">${esc(l)}</span></td><td>${esc(r.actor || '—')}</td><td><b>${esc(r.action)}</b></td>
+      <td class="muted" style="max-width:380px">${esc(r.detail || '')}${r.ref ? ' <span style="opacity:.6">· réf. ' + esc(r.ref) + '</span>' : ''}</td>
+      <td style="text-align:right;white-space:nowrap">${r.amount != null ? F(r.amount) : ''}</td></tr>`; }).join('')
+    : '<tr><td colspan="6" class="muted center">Aucune opération pour ces critères.</td></tr>';
+}
+{ let t; const go = () => loadJournal().catch(oops);
+  document.addEventListener('DOMContentLoaded', () => {
+    $('jCat').onchange = go; $('jDay').onchange = go;
+    $('jQ').oninput = () => { clearTimeout(t); t = setTimeout(go, 350); };
+    $('jMore').onclick = () => loadJournal(true).catch(oops);
+  }); }
 async function loadWave(auto) {
   const zid = ZID, z = ZONES.find((x) => x.id === zid) || {};
   if (!auto) loadWaveBiz();
