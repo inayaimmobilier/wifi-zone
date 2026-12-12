@@ -256,6 +256,7 @@ const migrated = (async () => {
     'alter table site_rules add column if not exists app text',
     // Wave Business connecté (session chiffrée) : vérification automatique des paiements par lien
     'alter table zones add column if not exists wavebiz jsonb',
+    'alter table payments add column if not exists pay_phone text',
     // téléphones du gérant qui sonnent à chaque vente (WiFi Pro, application ouverte ou fermée) : clé de lecture seule du flux
     `create table if not exists alert_devices (id serial primary key, token_hash text not null unique, created_at timestamptz not null default now(), last_at timestamptz)`,
     'alter table payments add column if not exists wave_tx text',
@@ -1186,6 +1187,15 @@ app.post('/api/pay/:ref/cancel', limiter(10 * 60_000, 20, 400), async (req, res)
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 const proofLimit = rateLimit({ windowMs: 10 * 60_000, max: 20, keyGenerator: (req) => 'pf:' + String(req.params.ref || '') });
+// le client a payé depuis un autre numéro Wave que celui saisi : il l'indique, la vérification automatique le prend en compte
+app.post('/api/pay/wave/:ref/payer', proofLimit, async (req, res) => {
+  let m = String(req.body?.phone || '').replace(/\D/g, '');
+  if (m.length === 13 && m.startsWith('225')) m = m.slice(3);
+  if (!/^0\d{9}$/.test(m)) return res.status(400).json({ error: 'Numéro invalide : 10 chiffres, ex. 07 01 02 03 04' });
+  const { rowCount } = await db.query("update payments set pay_phone=$2 where ref=$1 and manual and status='pending'", [req.params.ref, m]);
+  if (!rowCount) return res.status(404).json({ error: 'Paiement introuvable ou déjà vérifié.' });
+  res.json({ ok: true });
+});
 app.post('/api/pay/wave/:ref/proof', proofLimit, async (req, res) => {
   try {
     const img = String(req.body?.image || '');
@@ -4352,7 +4362,7 @@ app.get('/api/alerts/feed', limiter(60_000, 30, 400), async (req, res) => {
 // mémoire 10 minutes au plus (jamais en base) ; seule la session Wave est gardée, chiffrée.
 const WB_PENDING = new Map();   // zone -> { mobile, deviceId, pin, tokenId, exp }
 const wbView = (w) => (w && w.mobile ? { mobile: w.mobile, business: w.business || null, connected: !!w.sid, at: w.at || null,
-  ok_at: w.ok_at || null, err: w.err || null, matched: w.matched || 0 } : { connected: false });
+  ok_at: w.ok_at || null, err: w.err || null, matched: w.matched || 0, seen: w.seen ?? null, pending: w.pending ?? null, unmatched: w.unmatched || [] } : { connected: false });
 const wbZone = async (zone) => { const { rows: [z] } = await db.query('select id, wavebiz from zones where id=$1', [zone]).catch(() => ({ rows: [] })); return z; };
 const wbErr = (e) => (e instanceof wavebiz.WaveBizError ? e.message : 'Wave Business ne répond pas : réessaie dans un instant');
 app.get('/api/admin/wavebiz', async (req, res) => {
@@ -4415,7 +4425,7 @@ async function wbCheck() {
         notify(`⚠️ Wave Business déconnecté — ${z.name}\n${msg}\nReconnecte-le dans le tableau de bord → Paiements par lien : en attendant, valide les paiements Wave à la main.`, z.id).catch(() => {});
       };
       if (!sid) { await off('Session illisible (mot de passe gérant changé ?)'); continue; }
-      const { rows: pend } = await db.query(`select id, amount, phone, created_at from payments where zone_id=$1 and manual and status='pending'
+      const { rows: pend } = await db.query(`select id, amount, phone, pay_phone, created_at from payments where zone_id=$1 and manual and status='pending'
           and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id]);
       // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
       if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;
@@ -4431,8 +4441,9 @@ async function wbCheck() {
         const { rows: used } = await db.query('select wave_tx from payments where wave_tx = any($1)', [got.map((g) => g.tx)]);
         const usedSet = new Set(used.map((u) => u.wave_tx));
         for (const p of pend) {
-          const tel = String(p.phone || '').replace(/\D/g, '').slice(-10);
-          const g = got.filter((x) => !usedSet.has(x.tx) && x.mobile.slice(-10) === tel && x.amount >= Number(p.amount)
+          // numéro saisi à l'achat, ou numéro Wave indiqué ensuite par le client (« j'ai payé avec un autre numéro »)
+          const tels = [p.phone, p.pay_phone].map((v) => String(v || '').replace(/\D/g, '').slice(-10)).filter((v) => v.length === 10);
+          const g = got.filter((x) => !usedSet.has(x.tx) && tels.includes(x.mobile.slice(-10)) && x.amount >= Number(p.amount)
             && x.at >= new Date(new Date(p.created_at) - 10 * 60e3)).sort((a, b) => a.at - b.at)[0];
           if (!g) continue;
           const { rowCount } = await db.query('update payments set wave_tx=$2 where id=$1 and wave_tx is null and status=$3', [p.id, g.tx, 'pending']).catch(() => ({ rowCount: 0 }));
@@ -4441,8 +4452,12 @@ async function wbCheck() {
           try { await WAVE.review(z.id, p.id, { action: 'ok' }, 'Wave Business (auto)'); matched++; }
           catch (e) { console.error('wavebiz valider', e.message); }
         }
+        // diagnostic pour le gérant : paiements Wave reçus qui ne correspondent à aucune demande
+        w.unmatched = got.filter((x) => !usedSet.has(x.tx) && x.at > Date.now() - 6 * 3600e3).slice(0, 5)
+          .map((x) => ({ at: x.at, amount: x.amount, tel: '…' + x.mobile.slice(-4) }));
       }
-      await db.query("update zones set wavebiz = wavebiz || jsonb_build_object('ok_at', now()::text, 'err', null::text, 'matched', coalesce((wavebiz->>'matched')::int,0) + $2) where id=$1", [z.id, matched]);
+      await db.query("update zones set wavebiz = wavebiz || jsonb_build_object('ok_at', now()::text, 'err', null::text, 'matched', coalesce((wavebiz->>'matched')::int,0) + $2, 'seen', $3::int, 'pending', $4::int, 'unmatched', $5::jsonb) where id=$1",
+        [z.id, matched, got.length, pend.length, JSON.stringify(w.unmatched || [])]);
     }
   } catch (e) { console.error('wavebiz', e.message); }
   finally { wbBusy = false; }

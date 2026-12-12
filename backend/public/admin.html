@@ -2369,7 +2369,7 @@ async function loadWaveBiz() {
   const field = (id, label, ph, type) => `<label for="${id}" style="display:block;margin:0 0 6px;font-weight:600">${label}</label><input id="${id}" placeholder="${ph}" inputmode="numeric" autocomplete="off" type="${type || 'text'}" style="max-width:260px">`;
   if (w.connected) {
     b.innerHTML = `<p><span class="chip">Connecté</span> <b>${esc(w.business || 'Wave Business')}</b> · +${esc(w.mobile)}<br>
-      <span class="muted">Dernière vérification : ${w.ok_at ? new Date(w.ok_at).toLocaleString('fr-FR') : 'en cours…'} · ${w.matched || 0} paiement(s) validé(s) automatiquement${w.err ? ' · <span style="color:#b00">' + esc(w.err) + '</span>' : ''}</span></p>
+      <span class="muted">Dernière vérification : ${w.ok_at ? new Date(w.ok_at).toLocaleString('fr-FR') : 'en cours…'} · ${w.matched || 0} paiement(s) validé(s) automatiquement${w.err ? ' · <span style="color:#b00">' + esc(w.err) + '</span>' : ''}</span>${w.seen != null ? `<br><span class="muted">Lu dans Wave : ${w.seen} paiement(s) reçu(s) · ${w.pending} demande(s) en attente</span>` : ''}${(w.unmatched || []).length ? `<br><span class="muted">Reçus sans demande correspondante (à valider à la main si c’est un client) : ${w.unmatched.map((u) => esc(new Date(u.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + u.amount + ' F · ' + u.tel)).join(' ; ')}</span>` : ''}</p>
       <button type="button" class="ghost" id="wbOff">Déconnecter</button>`;
     $('wbOff').onclick = async () => { if (!confirm('Déconnecter Wave Business ? Les paiements Wave seront à valider à la main.')) return; try { await api('/wavebiz?zone=' + encodeURIComponent(zid), { method: 'DELETE' }); loadWaveBiz(); } catch (e) { oops(e); } };
     return;

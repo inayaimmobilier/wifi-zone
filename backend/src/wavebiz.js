@@ -79,7 +79,13 @@ const num = (v) => Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')) ||
 // paiements reçus (ventes marchand) entre deux dates
 async function received(mobile, sid, wallet, from) {
   // jusqu'à 500 opérations depuis la plus ancienne demande en attente : rien n'est manqué quand beaucoup de clients paient en même temps
-  const d = await gql(mobile, HISTORY, { start: day(from), end: day(Date.now() + 86400e3), walletOpaqueId: wallet, limit: 500, includePending: false }, sid);
+  const vars = { start: day(from), end: day(Date.now() + 86400e3), walletOpaqueId: wallet, limit: 300, includePending: false };
+  let d;
+  try { d = await gql(mobile, HISTORY, vars, sid); }
+  catch (e) {   // Wave refuse une grande liste : on revient à 100 (le réglage qui a fonctionné)
+    if (e.code === 'no-user') throw e;
+    d = await gql(mobile, HISTORY, { ...vars, limit: 100 }, sid);
+  }
   const biz = ((d.me || {}).businessUser || {}).business;
   if (!biz) throw new WaveBizError('no-user', 'Session Wave Business expirée');
   return ((biz.walletHistory || {}).historyEntries || [])

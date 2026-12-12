@@ -767,11 +767,21 @@ function waveSheet(w, err) {
     <label class="btn" for="sProof" style="margin-top:12px">Envoyer la capture du paiement</label>
     <input id="sProof" type="file" accept="image/*" hidden>
     <p class="err" id="sErr" ${err ? '' : 'hidden'}>${esc(err || '')}</p>
+    ${w.op === 'wave' || !w.op ? `<button class="btn alt" type="button" id="sOther" style="background:none;font-size:14px;min-height:40px">J’ai payé avec un autre numéro Wave${w.payer ? ' (' + esc(w.payer) + ')' : ''}</button>` : ''}
     <button class="btn alt" type="button" id="sLater" style="background:none">Plus tard</button>
     <button class="btn alt" type="button" id="sDrop" style="background:none;color:var(--muted);font-size:14px;min-height:40px;margin-top:0">Annuler ce paiement ${n}</button>`);
   if ($('sWave')) $('sWave').onclick = (e) => { e.preventDefault(); openOut(w.url); };
   if ($('sNum')) $('sNum').onclick = (e) => { e.preventDefault(); navigator.clipboard?.writeText(num).then(() => toast('Numéro copié'), () => toast(num)); };
   $('sLater').onclick = () => { closeSheet(); toast('Tu pourras envoyer la capture en revenant dans l’application.'); };
+  if ($('sOther')) $('sOther').onclick = async () => {
+    const v = prompt('Numéro Wave avec lequel tu as payé (10 chiffres) :', w.payer || '');
+    if (!v) return;
+    try {
+      await api(`/pay/wave/${encodeURIComponent(w.ref)}/payer`, { method: 'POST', body: JSON.stringify({ phone: v }) });
+      w = { ...w, payer: v.replace(/\D/g, '').slice(-10) }; LS.set('mwWave', JSON.stringify(w));
+      toast('Numéro enregistré : la vérification continue ✓'); waveSheet(w);
+    } catch (e) { waveSheet(w, e.message); }
+  };
   $('sDrop').onclick = async () => {
     if (!confirm(`Annuler ce paiement ${n} ? Ne le fais que si tu n’as pas payé.`)) return;
     try { if (await cancelPay(w.ref)) { closeSheet(); toast('Achat annulé : tu peux en faire un autre.'); } } catch (e) { waveSheet(w, e.message); }
