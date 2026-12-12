@@ -565,8 +565,20 @@ if (SITE && ZONE) (function () {
   var ios = /iphone|ipad|ipod/i.test(navigator.userAgent), and = /android/i.test(navigator.userAgent);
   byId('mwGet').href = and ? SITE + '/client/MonWiFi.apk' : SITE + '/client/?zone=' + ZONE;
   byId('mwGet').textContent = and ? 'Télécharger' : 'Ouvrir';
-  byId('mwHow').textContent = ios ? 'iPhone : ouvre ' + SITE.replace(/^https?:\/\//, '') + '/client dans Safari, puis Partager → « Sur l’écran d’accueil ».'
+  // fenêtre Wi-Fi de l'iPhone : elle n'ouvre pas Safari. On la quitte avec « Annuler » → « Utiliser sans Internet » :
+  // le Wi-Fi reste connecté et Safari atteint le serveur (autorisé sans forfait).
+  var cna = ios && !/safari/i.test(navigator.userAgent), addr = SITE.replace(/^https?:\/\//, '') + '/client';
+  byId('mwHow').textContent = cna ? 'iPhone : touche « Annuler » en haut à droite, puis « Utiliser sans Internet ». Ouvre Safari et tape ' + addr + ', puis Partager → « Sur l’écran d’accueil ».'
+    : ios ? 'iPhone : ouvre ' + addr + ' dans Safari, puis Partager → « Sur l’écran d’accueil ».'
     : and ? 'Android : après le téléchargement, ouvre le fichier pour l’installer.' : '';
+  if (cna) {   // dans cette fenêtre, le bouton copie l'adresse (à coller dans Safari)
+    byId('mwGet').textContent = 'Copier l’adresse';
+    byId('mwGet').onclick = function (e) {
+      e.preventDefault(); var u = SITE + '/client/?zone=' + ZONE, b = byId('mwGet');
+      try { var t = document.createElement('textarea'); t.value = u; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t); b.textContent = 'Adresse copiée ✓'; }
+      catch (x) { b.textContent = addr; }
+    };
+  }
   byId('mwApp').style.display = 'flex';
   // « Écrire au gérant » : messagerie de la plateforme, ouverte même sans forfait
   byId('lnk-sup').href = byId('wa-sup').href = SITE + '/ecrire.html?zone=' + ZONE + '&mac=' + MAC;

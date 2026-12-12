@@ -217,14 +217,20 @@ function copyBtn(id, text, done) {
     function fallback() { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy') ? ok() : (b.textContent = text); } catch (e) { b.textContent = text; } t.remove(); }
   };
 }
-const LINK_HELP = '<li>Touche « Copier le lien », puis ouvre <b>Chrome</b> (ou ton navigateur) et colle-le dans la barre d\'adresse : Wave s\'ouvre, paie <b>';
+const IOS_CNA = /iPhone|iPad|iPod/.test(UA) && !/Safari/.test(UA) && !window.Capacitor;
+// iPhone : la fenêtre Wi-Fi n'ouvre pas Safari. « Annuler » → « Utiliser sans Internet » la ferme sans couper le Wi-Fi.
+const LINK_HELP = IOS_CNA
+  ? '<li>Touche « Copier le lien ».</li><li>Touche <b>« Annuler »</b> en haut à droite, puis <b>« Utiliser sans Internet »</b> (le Wi-Fi reste connecté).</li>' +
+    '<li>Ouvre <b>Safari</b>, colle le lien dans la barre d\'adresse : Wave s\'ouvre, paie <b>'
+  : '<li>Touche « Copier le lien », puis ouvre <b>Chrome</b> (ou ton navigateur) et colle-le dans la barre d\'adresse : Wave s\'ouvre, paie <b>';
+const IOS_AFTER = '<li>Ton code : dans Safari, ouvre <b>' + location.host + '/retrouver.html</b> (« J\'ai payé : mon code ») avec ton numéro, ou rouvre les réglages Wi-Fi pour revenir ici.</li>';
 // Wave automatique dans la fenêtre du portail : lien à coller dans Chrome, le code s'affiche ici dès que Wave confirme
 function autoCaptive(d) {
   const N = esc(d.name || 'Wave');
   el('payCard').hidden = true; el('man').hidden = false;
   el('man').innerHTML = '<div class="big">Paiement ' + N + ' · ' + fcfa(d.amount) + '</div><p class="center muted" style="margin:0">' + esc(chosen ? chosen.label : '') + '</p>' +
     '<p class="center" style="margin:8px 0;font-size:14px">Cette fenêtre Wi-Fi ne peut pas ouvrir l\'application ' + N + '.</p>' +
-    '<ol class="steps">' + LINK_HELP + fcfa(d.amount) + '</b>.</li><li>Reviens ici : ton code s\'affiche tout seul.</li></ol>' +
+    '<ol class="steps">' + LINK_HELP + fcfa(d.amount) + '</b>.</li>' + (IOS_CNA ? IOS_AFTER : '<li>Reviens ici : ton code s\'affiche tout seul.</li>') + '</ol>' +
     '<button class="btn" type="button" id="mLink" style="background:' + COLS.wave + '">Copier le lien</button>' +
     '<p class="center" style="margin:8px 0 0"><a href="' + esc(d.url) + '" style="font-size:13px;color:var(--muted)">Essayer d\'ouvrir ' + N + ' ici</a></p>' +
     '<p class="center muted" id="mSt" style="margin:10px 0 0">En attente du paiement ' + N + '…</p>';
@@ -239,7 +245,8 @@ function manStep(m, note) {
     '<ol class="steps">' + (m.url && CAPTIVE ? LINK_HELP + fcfa(m.amount) + '</b>.</li>'
       : m.url ? '<li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li>'
       : '<li>Envoie <b>' + fcfa(m.amount) + '</b> par ' + n + ' au numéro du gérant :<br><b style="font-size:20px;letter-spacing:.06em">' + esc(num.replace(/(\d{2})(?=\d)/g, '$1 ')) + '</b></li>') +
-    '<li>Reviens ici : envoie la <b>capture d\'écran</b> du reçu si tu peux (sinon le gérant retrouve ton paiement avec ton numéro).</li><li>Le gérant vérifie : ton code s\'affiche ici tout seul.</li></ol>' +
+    (m.url && IOS_CNA ? '<li>Le paiement est vérifié avec ton numéro, pas besoin de capture.</li>' + IOS_AFTER + '</ol>'
+      : '<li>Reviens ici : envoie la <b>capture d\'écran</b> du reçu si tu peux (sinon le gérant retrouve ton paiement avec ton numéro).</li><li>Le gérant vérifie : ton code s\'affiche ici tout seul.</li></ol>') +
     (m.url && CAPTIVE ? '<button class="btn" type="button" id="mLink" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le lien</button>'
       : m.url ? '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (COLS[m.op] || COLS.wave) + '">Ouvrir ' + n + '</a>'
       : '<button class="btn" type="button" id="mCopy" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le numéro</button>') +
