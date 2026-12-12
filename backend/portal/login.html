@@ -136,9 +136,7 @@
   .offer .badge { align-self:flex-start; margin:-4px 0 8px; background:var(--accent); color:var(--accent-ink); border-radius:3px; padding:2px 7px;
                   font:700 12px var(--f-disp); letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
   .offer.out { opacity:.55; pointer-events:none; } .offer.out .cta { color:var(--muted); }
-  .offer.out .wab { pointer-events:auto; }
-  .offer .wab { display:block; width:auto; margin:0 -12px; min-height:44px; background:#1FA855; color:#fff; border:0; border-radius:0;
-                font:700 15px var(--f-disp); letter-spacing:.04em; cursor:pointer; }
+  .offer.out.wa { pointer-events:auto; }
   .wa-st { background:#E6F6EC; color:#0F5132; border-left:4px solid #1FA855; border-radius:6px; padding:10px 12px; font-size:14px;
            font-weight:600; line-height:1.4; margin:0 0 12px; }
   .pay { display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin:16px 0 2px; }
@@ -909,10 +907,10 @@ function render(list) {
     var a = document.createElement('div'), url = buyUrl(o.id);
     a.className = 'offer' + (o.label === BEST ? ' best' : '') + (o.available ? '' : ' out');
     a.innerHTML = (o.label === BEST && o.available ? '<span class="badge">Le plus choisi</span>' : '') +
-      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="spec"></div><a class="cta"></a>' +
-      (WA_NUM ? '<button type="button" class="wab">Commander sur WhatsApp</button>' : '');
+      '<div class="lbl"></div><div class="px"></div><div class="per"></div><div class="spec"></div><a class="cta"></a>';
+    if (!o.available && WA_NUM) a.className += ' wa';   // épuisé en ligne : la page suivante propose de payer via WhatsApp
     a.querySelector('.cta').href = url;
-    a.onclick = function (e) { if (e.target.closest('.wab')) { e.preventDefault(); waBuy(o); return; } if (o.available && !e.target.closest('.cta')) location.href = url; };
+    a.onclick = function (e) { if ((o.available || WA_NUM) && !e.target.closest('.cta')) location.href = url; };
     a.querySelector('.lbl').textContent = o.label;
     a.querySelector('.px').innerHTML = fcfa(o.price) + ' <small>F</small>';
     a.querySelector('.per').textContent = perDay(o);
@@ -923,31 +921,10 @@ function render(list) {
       sp.push(String(o.rate_down_k / 1000).replace('.', ',') + ' Mb/s · ' + n + ' appareil' + (n > 1 ? 's' : ''));
     }
     a.querySelector('.spec').textContent = sp.join(' · ');
-    a.querySelector('.cta').textContent = o.available ? 'Acheter' : 'Épuisé';
+    a.querySelector('.cta').textContent = o.available ? 'Acheter' : WA_NUM ? 'Épuisé · WhatsApp' : 'Épuisé';
     box.appendChild(a);
   });
   byId('wa-hint').hidden = !WA_NUM;
-}
-/* Payer via WhatsApp : l'essai gratuit s'active tout seul (pour que le message parte), puis WhatsApp s'ouvre
-   avec le forfait et le prix déjà écrits. Le gérant répond pour le paiement et envoie le code. */
-function waBuy(o) {
-  var where = CFG.name ? ' (' + CFG.name + (CFG.locality ? ', ' + CFG.locality : '') + ')' : '';
-  WA_TEXT = 'Bonjour, je veux acheter le forfait Wi-Fi « ' + o.label + ' » à ' + fcfa(o.price) + ' F' + where +
-    '. Je paie par Mobile Money / Wave. Merci de me contacter pour finaliser.';
-  byId('wa-msg').value = WA_TEXT;
-  waTip(function () { trialThen(goWhatsApp); });
-}
-function trialThen(go) {
-  var st = byId('wa-st'), tb = byId('btn-trial'), href = tb && tb.getAttribute('href');
-  if (!(CFG.trial > 0) || !href || /\x24\(/.test(href)) {   // pas d'essai gratuit dans cette zone
-    st.hidden = false; st.textContent = 'Ouverture de WhatsApp… envoie le message, le gérant te répond pour le paiement.';
-    return go();
-  }
-  st.hidden = false;
-  st.textContent = 'Accès gratuit de ' + CFG.trial + ' min activé pour envoyer ton message. Ouverture de WhatsApp…';
-  try { fetch(href, { mode: 'no-cors', credentials: 'include', redirect: 'follow' }).catch(function () {}); }
-  catch (e) { new Image().src = href; }
-  setTimeout(go, 1500);   // le temps que le routeur ouvre l'accès
 }
 render(FALLBACK);
 (function load() {
