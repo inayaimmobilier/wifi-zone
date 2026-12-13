@@ -17,6 +17,9 @@ import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import java.io.File;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 /* Mise à jour de l'application, sans quitter l'application :
    1) le fichier est téléchargé par Android (depuis le serveur de la zone, autorisé même sans forfait) ;
@@ -54,6 +57,20 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(UpdatePlugin.class);   // barre de progression de la mise à jour
         registerPlugin(AlertsPlugin.class);   // alertes de vente (sonnerie, application fermée)
         super.onCreate(savedInstanceState);
+        // Android 15 affiche l'application sous la barre d'état et sous les boutons du téléphone (« bord à bord ») :
+        // on garde ces zones hors de l'application, peintes aux couleurs de l'en-tête (haut) et du menu (bas).
+        android.view.View root = findViewById(android.R.id.content);
+        int top = 0xFF0B4D3E, bot = 0xFFFFFFFF;
+        root.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { top, top, top, top, top, bot, bot, bot, bot, bot }));   // le milieu est caché par la page
+        final int bars = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets b = insets.getInsets(bars);
+            v.setPadding(b.left, b.top, b.right, b.bottom);
+            // déjà gardées hors de l'application : la page ne doit pas les compter une deuxième fois
+            return new WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.systemBars(), Insets.NONE)
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.NONE).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build();
+        });
         wifiZone = new WifiZone(this, () -> runOnUiThread(() -> {
             try {   // l'écran « Pas de connexion » était affiché : on recharge l'application tout de suite
                 android.webkit.WebView w = getBridge().getWebView(); String u = w.getUrl();
