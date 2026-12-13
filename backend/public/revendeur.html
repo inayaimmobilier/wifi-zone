@@ -89,7 +89,7 @@ label{display:block;font:700 13px var(--f-disp);letter-spacing:.08em;text-transf
   </div>
   <div class="tabs" id="tabs"><button type="button" data-t="sell" data-p="sell">Vendre</button><button type="button" data-t="rech" data-p="rech">Comptes</button>
     <button type="button" data-t="codes" data-p="codes">Mes codes</button><button type="button" data-t="stats" data-p="stats">Stats</button>
-    <button type="button" data-t="subs" data-p="subs">Détaillants</button><button type="button" data-t="hist">Solde</button></div>
+    <button type="button" data-t="subs" data-p="subs" id="subsTab">Détaillants</button><button type="button" data-t="hist">Solde</button></div>
 
   <div id="t-sell" class="card">
     <div class="offers" id="offers"></div>
@@ -125,7 +125,8 @@ label{display:block;font:700 13px var(--f-disp);letter-spacing:.08em;text-transf
     <div class="muted" style="font-size:14px" id="subsInfo"></div>
     <div id="subsList" style="margin-top:6px"></div>
     <div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:8px">
-      <b>Nouveau détaillant</b>
+      <b id="dTitle">Nouveau détaillant</b>
+      <div id="dLevelB" hidden><label for="dl">Niveau</label><select id="dl"><option value="0">Revendeur — vend lui-même</option><option value="1">Grossiste — crée ses propres revendeurs</option></select></div>
       <label for="dn">Nom (boutique ou personne)</label><input id="dn" placeholder="Ex : Kiosque Adjamé">
       <label for="dp">Téléphone</label><input id="dp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
       <label for="dc">Sa commission (%)</label><input id="dc" type="number" min="0" step="0.5" value="10">
@@ -184,7 +185,8 @@ async function load() {
   $('balance').textContent = F(ME.balance);
   $('comm').textContent = `Ta commission : ${ME.commission_pct} % sur chaque vente`;
   $('tdn').textContent = ME.today.n + ' · ' + F(ME.today.gross);
-  $('tde').textContent = F(ME.today.earned);
+  const sh = ME.today_shares || { team: 0, zone: 0 };
+  $('tde').textContent = F(ME.today.earned + sh.team + sh.zone);
   const keep = chosen?.id;
   $('offers').innerHTML = ME.offers.map((o) => `<button type="button" class="offer" data-id="${o.id}" ${o.stock > 0 ? '' : 'disabled'}>
       <span>${esc(o.label)}<small>Tu paies ${F(o.cost)} · tu gagnes ${F(o.price - o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small></span><b>${F(o.price)}</b></button>`).join('');
@@ -193,8 +195,17 @@ async function load() {
   $('rp').innerHTML = ME.offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)} (tu paies ${F(o.cost)})</option>`).join('');
   const P = ME.perms || {};
   const show = { sell: P.sell, rech: P.recharge || P.create_accounts, codes: P.codes, stats: P.stats, subs: P.subs };
-  if (ME.level === 2 && ME.parent) $('zone').textContent += ' · détaillant de ' + ME.parent;
-  if (P.subs) $('zone').textContent += ' · grossiste';
+  if (ME.manager) $('zone').textContent += ' · gérant de la zone';
+  else {
+    if (ME.level === 2 && ME.parent) $('zone').textContent += ' · revendeur de ' + ME.parent;
+    if (P.subs) $('zone').textContent += ' · grossiste';
+    if (ME.parent_manager) $('zone').textContent += ' · équipe de ' + ME.parent;
+  }
+  if (ME.manager) $('comm').textContent = `Ta commission : ${ME.commission_pct} % sur toutes les ventes de la zone`;
+  $('subsTab').textContent = ME.manager ? 'Mon équipe' : 'Mes revendeurs';
+  $('dTitle').textContent = ME.manager ? 'Nouveau grossiste ou revendeur' : 'Nouveau revendeur';
+  $('dGo').textContent = ME.manager ? 'Créer' : 'Créer le revendeur';
+  $('dLevelB').hidden = !ME.manager;
   document.querySelectorAll('#tabs [data-p]').forEach((b) => { b.hidden = !show[b.dataset.p]; });
   $('rechBox').hidden = !P.recharge; $('newAcc').hidden = !P.create_accounts;
   if (P.daily_limit) $('comm').textContent += ` · plafond du jour : ${F(ME.today.gross)} / ${F(P.daily_limit)}`;
@@ -256,7 +267,7 @@ async function loadStats() {
 }
 // ---- Mouvements du solde
 const KIND = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte',
-  commission: 'Part sur un détaillant', transfert: 'Transfert à un détaillant', reprise: 'Repris à un détaillant' };
+  commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert à ton équipe', reprise: 'Repris à ton équipe' };
 // ---- Grossiste : mes détaillants
 const SUBP = { sell: 'Vendre des codes', recharge: 'Recharger des comptes', create_accounts: 'Créer des comptes clients',
   stats: 'Voir ses statistiques', codes: 'Voir ses codes', suspend: 'Suspendre ses codes', phones: 'Voir les numéros' };
@@ -266,12 +277,14 @@ let SUBS = [];
 async function loadSubs() {
   try {
     const d = await api('/subs'); SUBS = d.rows;
-    $('subsInfo').textContent = `Ta commission : ${d.my_pct} %. Sur chaque vente d'un détaillant, tu gagnes la différence avec sa commission.`;
+    $('subsInfo').textContent = d.manager
+      ? `Ta commission : ${d.my_pct} % sur toutes les ventes de la zone (30 derniers jours : ${F(d.zone_share)} sur les ventes en ligne et au comptoir). Sur les ventes de ton équipe, tu gardes la différence avec leur commission.`
+      : `Ta commission : ${d.my_pct} %. Sur chaque vente d'un de tes revendeurs, tu gagnes la différence avec sa commission.`;
     $('dc').max = d.my_pct;
     if (!$('dPerms').innerHTML) $('dPerms').innerHTML = permBoxes({ sell: true, recharge: true, stats: true, codes: true, phones: true }, 'data-np');
     $('subsList').innerHTML = SUBS.length ? SUBS.map((x) => `<div style="padding:12px 0;border-bottom:1px solid var(--line);font-size:14px">
       <div style="display:flex;justify-content:space-between;gap:8px"><span><b>${esc(x.name)}</b> ${x.active ? '' : '<span class="st bad">suspendu</span>'}<br>
-        <span class="muted">${esc(x.login)} · ${x.commission_pct} % · aujourd'hui ${F(x.today)} · 30 j ${F(x.month)}</span></span>
+        <span class="muted">${x.perms?.subs ? 'grossiste · ' + x.subs_count + ' revendeur(s) · ' : ''}${esc(x.login)} · ${x.commission_pct} % · aujourd'hui ${F(x.today)} · 30 j ${F(x.month)}</span></span>
         <span style="text-align:right">solde <b>${F(x.balance)}</b><br><span style="color:var(--ok)">ta part 30 j +${F(x.my_share)}</span></span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
         <input type="number" step="500" placeholder="Montant" data-amt="${x.id}" style="width:120px;padding:8px;font-size:15px">
@@ -282,16 +295,17 @@ async function loadSubs() {
       <div data-box="${x.id}" hidden style="margin-top:8px;display:grid;gap:6px">${permBoxes(x.perms, 'data-ep')}
         <label style="margin:4px 0 0">Commission (%)</label><input type="number" min="0" max="${d.my_pct}" step="0.5" value="${x.commission_pct}" data-com="${x.id}">
         <button type="button" class="mini-btn" data-save="${x.id}">Enregistrer</button></div></div>`).join('')
-      : '<p class="muted" style="margin:0">Aucun détaillant pour l\'instant : crée le premier ci-dessous.</p>';
+      : '<p class="muted" style="margin:0">Personne dans ton équipe pour l\'instant : crée le premier ci-dessous.</p>';
   } catch (x) { if (x.message !== '401') $('subsList').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
 }
 $('dGo').onclick = async () => {
   $('dRes').innerHTML = ''; $('dGo').disabled = true;
   const perms = {}; document.querySelectorAll('[data-np]').forEach((c) => { perms[c.dataset.np] = c.checked; });
+  if (ME.manager) perms.subs = $('dl').value === '1';
   try {
     const r = await api('/subs', { name: $('dn').value, phone: $('dp').value, commission: $('dc').value, perms });
     const msg = `Ton espace revendeur Wi-Fi ${ME.zone} : ${location.origin}/revendeur.html — identifiant ${r.login}, mot de passe ${r.password}`;
-    $('dRes').innerHTML = `<div class="res"><div class="muted">Détaillant créé — donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
+    $('dRes').innerHTML = `<div class="res"><div class="muted">${perms.subs ? 'Grossiste' : 'Revendeur'} créé — donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
       <div class="code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b style="font-family:monospace;font-size:20px">${esc(r.password)}</b></div>
       <div class="acts"><button type="button" id="dCp">Copier</button><a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a></div></div>`;
     $('dCp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('dCp').textContent = 'Copié'; });

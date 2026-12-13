@@ -576,8 +576,10 @@ th:first-child,th:last-child{border-radius:0}
           <label>Téléphone<input id="rsPhone" inputmode="tel" placeholder="Ex : 07 00 00 00 00"></label>
           <label>Identifiant<input id="rsLogin" maxlength="20" autocapitalize="none" placeholder="Vide = r + son numéro"></label>
           <label>Mot de passe<input id="rsPass" maxlength="40" autocapitalize="none" placeholder="Vide = 6 chiffres au hasard"></label>
-          <label>Niveau<select id="rsLevel"><option value="1">Grossiste (niveau 1) — crée et gère ses propres détaillants</option>
-            <option value="0" selected>Revendeur direct — vend lui-même, sans détaillants</option></select></label>
+          <label>Niveau<select id="rsLevel"><option value="gerant">Gérant de la zone — commission sur toutes les ventes, crée grossistes et revendeurs</option>
+            <option value="grossiste">Grossiste — crée et gère ses propres revendeurs</option>
+            <option value="revendeur" selected>Revendeur — vend lui-même</option></select></label>
+          <label id="rsUnderL" hidden>Rattaché à<select id="rsUnder"></select></label>
           <label>Commission (%)<input id="rsCom" type="number" min="0" max="50" step="0.5" value="10"></label>
           <div class="formact"><button id="rsGo">Créer le revendeur</button></div>
         </form>
@@ -585,9 +587,11 @@ th:first-child,th:last-child{border-radius:0}
         <p class="note">Le revendeur se connecte sur <b>/revendeur.html</b> avec son téléphone. Il ne voit que cette zone.
           Il te paie d'avance : tu crédites son <b>solde</b>. À chaque vente, le prix moins sa commission est retiré de son solde ;
           il encaisse le prix complet auprès du client et garde la différence.<br>
-          <b>Grossiste :</b> il crée ses propres détaillants (niveau 2), leur fixe une commission plus petite que la sienne et leur transfère
-          du solde. Sur chaque vente d'un détaillant, la différence de commission est créditée au grossiste (ex. grossiste 20 %, détaillant 10 % :
-          sur 1 000 F, le détaillant gagne 100 F et le grossiste 100 F). Un détaillant n'a jamais plus de droits que son grossiste.</p>
+          <b>Gérant de la zone :</b> il touche sa commission sur <b>toutes</b> les ventes de la zone (en ligne, comptoir, tickets papier),
+          créditée sur son solde. Il vend lui-même en gardant toute sa commission, et crée ses grossistes et revendeurs.<br>
+          <b>Partage :</b> chaque niveau garde la différence avec le niveau en dessous. Ex. gérant 20 %, grossiste 10 %, revendeur 5 % :
+          sur 1 000 F vendus par le revendeur, il gagne 50 F, le grossiste 50 F et le gérant 100 F. Vendus par le grossiste : 100 F chacun.
+          Un vendeur n'a jamais plus de commission ni de droits que celui qui l'a créé.</p>
       </div>
       <div class="card"><div class="scroll"><table id="rsTbl"></table></div></div>
       <div class="card" id="rsPerm" hidden><h3 id="rsPermT">Droits du revendeur</h3>
@@ -2856,17 +2860,25 @@ $('ptForm').onsubmit = async (e) => {
 
 // ---------------------------------------------------------------- revendeurs
 let RS = [];
-const MOVE = { credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte' };
+const MOVE = { credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte', commission:'Part sur une vente de son équipe', zone:'Commission sur une vente de la zone', transfert:'Transfert à son équipe', reprise:'Repris à son équipe' };
 async function loadResellers() {
   const zid = ZID;
   const rows = await api('/resellers?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;
   RS = rows;
+  const MGR = rows.find((r) => r.is_manager);
+  $('rsLevel').querySelector('[value=gerant]').disabled = !!MGR;
+  if (MGR && $('rsLevel').value === 'gerant') $('rsLevel').value = 'revendeur';
+  $('rsUnder').innerHTML = MGR ? `<option value="manager">L'équipe du gérant ${esc(MGR.name)} (${MGR.commission_pct} %)</option><option value="owner">Directement à toi (le gérant ne touche rien sur ses ventes)</option>` : '';
+  $('rsUnderL').hidden = !MGR || $('rsLevel').value === 'gerant';
+  const kindOf = (r) => r.is_manager ? `Gérant de la zone · ${r.commission_pct} % sur toutes les ventes${r.month_zone || r.month_share ? ` · sa part 30 j : zone ${F(r.month_zone)} + équipe ${F(r.month_share)}` : ''}`
+    : r.parent_id && !r.parent_manager ? 'Revendeur de ' + esc(r.parent_name || '?')
+    : (r.perms?.subs ? `Grossiste · ${r.subs_count} revendeur(s)${r.month_share ? ' · sa part 30 j : ' + F(r.month_share) : ''}` : 'Revendeur') + (r.parent_manager ? ' · équipe du gérant' : MGR ? ' · rattaché à toi' : '');
   $('rsTbl').innerHTML = rows.length ? `<tr><th>Revendeur</th><th>Identifiant</th><th class="n">Solde</th><th class="n">Commission</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th><th class="n">Sa commission (30 j)</th><th>Dernière activité</th><th>Créditer</th><th></th></tr>` +
-    rows.map((r) => `<tr${r.parent_id ? ' style="background:var(--bg)"' : ''}><td>${r.parent_id ? '<span class="muted">↳ </span>' : ''}<b>${esc(r.name)}</b>
-      <div style="font-size:12px;font-weight:700">${r.parent_id ? 'Détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `Grossiste · ${r.subs_count} détaillant(s)${r.month_share ? ' · sa part 30 j : ' + F(r.month_share) : ''}` : ''}</div>
+    rows.map((r) => `<tr${r.depth ? ' style="background:var(--bg)"' : ''}><td style="padding-left:${12 + 20 * (r.depth || 0)}px">${r.depth ? '<span class="muted">↳ </span>' : ''}<b>${esc(r.name)}</b>
+      <div style="font-size:12px;font-weight:700;color:var(--${r.is_manager ? 'ok' : 'txt'})">${kindOf(r)}</div>
       <div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
-      <td><span class="code" style="font-size:14px">${esc(r.login)}</span><div class="muted" style="font-size:12px">${levelName(r.perms)}</div></td>
+      <td><span class="code" style="font-size:14px">${esc(r.login)}</span><div class="muted" style="font-size:12px">${r.is_manager ? 'Tous les droits' : levelName(r.perms)}</div></td>
       <td class="n"><b style="color:var(--${r.balance < 1000 ? 'bad' : 'txt'})">${F(r.balance)}</b></td>
       <td class="n"><input type="number" min="0" max="50" step="0.5" value="${r.commission_pct}" data-rcom="${r.id}" style="width:64px;text-align:right"> %</td>
       <td class="n">${F(r.today)}</td><td class="n">${F(r.month)}<div class="muted" style="font-size:12px">${r.month_sales} vente(s)</div></td>
@@ -2875,7 +2887,8 @@ async function loadResellers() {
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-ract="${r.id}" data-v="${r.active ? 0 : 1}">${r.active ? 'Suspendre' : 'Réactiver'}</button>
         <button class="small ghost" type="button" data-rpw="${r.id}" title="Nouveau mot de passe" aria-label="Nouveau mot de passe">${IC('key')}</button>
         <button class="small ghost" type="button" data-rhist="${r.id}" title="Mouvements du solde" aria-label="Mouvements du solde">${IC('list')}</button>
-        <button class="small ghost" type="button" data-rperm="${r.id}" title="Droits et restrictions">Droits</button></td></tr>`).join('')
+        <button class="small ghost" type="button" data-rperm="${r.id}" title="Droits et restrictions">Droits</button>
+        ${MGR && !r.is_manager && (!r.parent_id || r.parent_manager) ? `<button class="small ghost" type="button" data-runder="${r.id}" data-v="${r.parent_manager ? 'owner' : 'manager'}">${r.parent_manager ? 'Détacher du gérant' : 'Rattacher au gérant'}</button>` : ''}</td></tr>`).join('')
     : '<tr><td class="empty">Aucun revendeur dans cette zone.</td></tr>';
 }
 $('rsForm').onsubmit = async (e) => {
@@ -2883,7 +2896,7 @@ $('rsForm').onsubmit = async (e) => {
   const z = ZONES.find((x) => x.id === ZID);
   try {
     const r = await api('/resellers', { method:'POST', body: JSON.stringify({ zoneId: ZID, name: $('rsName').value, phone: $('rsPhone').value,
-      login: $('rsLogin').value, password: $('rsPass').value, commission: $('rsCom').value, grossiste: $('rsLevel').value === '1' }) });
+      login: $('rsLogin').value, password: $('rsPass').value, commission: $('rsCom').value, level: $('rsLevel').value, under: $('rsUnder').value || undefined }) });
     const link = location.origin + '/revendeur.html';
     const msg = `Ton espace revendeur Wi-Fi ${z?.name || ''} : ${link} — identifiant ${r.login}, mot de passe ${r.password}`;
     const tel = $('rsPhone').value.replace(/\D/g, ''), dial = z?.dial_code || '225', intl = tel ? (tel.startsWith(dial) ? tel : dial + tel) : '';
@@ -2898,6 +2911,7 @@ $('rsForm').onsubmit = async (e) => {
     loadResellers();
   } catch (err) { oops(err); }
 };
+$('rsLevel').onchange = () => { $('rsUnderL').hidden = !RS.some((r) => r.is_manager) || $('rsLevel').value === 'gerant'; };
 $('rsTbl').addEventListener('change', async (e) => {
   const id = e.target.dataset.rcom; if (!id) return;
   try { await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, commission: e.target.value }) });
@@ -2906,7 +2920,7 @@ $('rsTbl').addEventListener('change', async (e) => {
 });
 $('rsTbl').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  const id = b.dataset.rcredit || b.dataset.ract || b.dataset.rpw || b.dataset.rhist || b.dataset.rperm; if (!id) return;
+  const id = b.dataset.rcredit || b.dataset.ract || b.dataset.rpw || b.dataset.rhist || b.dataset.rperm || b.dataset.runder; if (!id) return;
   const r = RS.find((x) => String(x.id) === id); if (!r) return;
   try {
     if (b.dataset.rcredit) {
@@ -2926,6 +2940,11 @@ $('rsTbl').addEventListener('click', async (e) => {
       const x = await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, password: pw }) });
       alert(`Nouveau mot de passe de ${r.name} : ${x.password}\nIl est déconnecté de ses autres appareils.`);
     } else if (b.dataset.rperm) { await openPerms(r); return;
+    } else if (b.dataset.runder) {
+      const toMgr = b.dataset.v === 'manager';
+      if (!confirm(toMgr ? `Rattacher ${r.name} à l'équipe du gérant ? Le gérant touchera la différence de commission sur ses ventes.`
+        : `Détacher ${r.name} du gérant ? Le gérant ne touchera plus rien sur ses ventes.`)) return;
+      await api(`/resellers/${id}`, { method:'PATCH', body: JSON.stringify({ zone: ZID, under: b.dataset.v }) });
     } else if (b.dataset.rhist) {
       const h = await api(`/resellers/${id}/moves?zone=${encodeURIComponent(ZID)}`);
       $('rsHist').hidden = false; $('rsHistT').textContent = `Mouvements du solde — ${r.name}`;
@@ -2957,7 +2976,7 @@ function levelName(p) {
 }
 let PERM_RS = null;
 function drawBoxes(p) {
-  $('pBoxes').innerHTML = Object.entries(PERM_LABELS).filter(([k]) => !(k === 'subs' && PERM_RS?.parent_id)).map(([k, l]) =>
+  $('pBoxes').innerHTML = Object.entries(PERM_LABELS).filter(([k]) => !(k === 'subs' && (PERM_RS?.is_manager || PERM_RS?.parent_id && !PERM_RS?.parent_manager))).map(([k, l]) =>
     `<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-perm="${k}" ${p[k] ? 'checked' : ''} style="width:auto"> ${l}</label>`).join('');
 }
 async function openPerms(r) {

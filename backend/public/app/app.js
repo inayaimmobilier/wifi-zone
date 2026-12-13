@@ -640,11 +640,11 @@
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
           ${it('rpaper', 'ticket', 'Tickets papier', 'Lots confiés par le gérant : codes à vendre en espèces')}
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
-          ${p.subs ? it('rsubs', 'store', 'Mes détaillants', 'Créer, transférer du solde, droits') : ''}
+          ${p.subs ? it('rsubs', 'store', S.me?.manager ? 'Mon équipe' : 'Mes revendeurs', S.me?.manager ? 'Grossistes et revendeurs, solde, droits' : 'Créer, transférer du solde, droits') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
           <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
-        <p class="note tc mt-18"><span id="appver"></span> · WiFi Pro · ${S.me?.level === 2 ? 'détaillant' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur'}</p>`;
+        <p class="note tc mt-18"><span id="appver"></span> · WiFi Pro · ${(S.me?.manager ? 'gérant de la zone' : S.me?.level === 2 ? 'revendeur' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur')}</p>`;
     }
     showVersion();
     v.onclick = async (e) => {
@@ -718,22 +718,23 @@
     setTitle('Revendeurs', zoneObj().name);
     const rows = await api(`/resellers?${zq()}`);
     v.innerHTML = `${back()}<button class="btn mb-12" id="nr">${I('plus')} Nouveau revendeur</button>
-      <div class="list">${rows.length ? rows.map((r, i) => `<div class="item" data-i="${i}" ${r.parent_id ? 'style="padding-left:28px"' : ''}><div class="av">${r.parent_id ? '↳' : r.perms?.subs ? I('store') : I('user')}</div>
+      <div class="list">${rows.length ? rows.map((r, i) => `<div class="item" data-i="${i}" ${r.depth ? `style="padding-left:${14 + 16 * r.depth}px"` : ''}><div class="av">${r.depth ? '↳' : r.is_manager ? '★' : r.perms?.subs ? I('store') : I('user')}</div>
         <div class="tx"><b>${esc(r.name)} ${r.active ? '' : '<span class="badge b-bad">suspendu</span>'}</b>
-        <span>${r.parent_id ? 'détaillant de ' + esc(r.parent_name || '?') : r.perms?.subs ? `grossiste · ${r.subs_count} détaillant(s)` : 'revendeur'} · ${r.commission_pct} % · aujourd'hui ${F(r.today)}</span></div>
+        <span>${r.is_manager ? `gérant de la zone · part 30 j ${F(r.month_zone + r.month_share)}` : r.parent_id && !r.parent_manager ? 'revendeur de ' + esc(r.parent_name || '?') : r.perms?.subs ? `grossiste · ${r.subs_count} revendeur(s)` : 'revendeur'} · ${r.commission_pct} % · aujourd'hui ${F(r.today)}</span></div>
         <div class="rt"><b style="color:${r.balance < 1000 ? 'var(--bad)' : 'inherit'}">${F(r.balance)}</b><span class="note">solde</span></div></div>`).join('') : emptyBox('store', 'Aucun revendeur.')}</div>
       <p class="note">Les droits détaillés (forfaits autorisés, plafond, découvert) se règlent aussi dans Plus › Tableau de bord complet › Revendeurs.</p>`;
     bindBack(v);
     $('#nr', v).onclick = () => sheet(`<h2>Nouveau revendeur</h2>
       <label class="f">Nom</label><input class="in" id="rn" placeholder="Ex : Boutique Awa">
       <label class="f">Téléphone</label><input class="in" id="rp" type="tel" inputmode="tel">
-      <label class="f">Niveau</label><select class="in" id="rl"><option value="0">Revendeur direct</option><option value="1">Grossiste (crée ses détaillants)</option></select>
+      <label class="f">Niveau</label><select class="in" id="rl"><option value="revendeur">Revendeur</option><option value="grossiste">Grossiste (crée ses revendeurs)</option>${rows.some((r) => r.is_manager) ? '' : '<option value="gerant">Gérant de la zone (commission sur toutes les ventes)</option>'}</select>
+      ${rows.some((r) => r.is_manager) ? `<label class="f">Rattaché à</label><select class="in" id="ru"><option value="manager">L'équipe du gérant ${esc(rows.find((r) => r.is_manager).name)}</option><option value="owner">Directement à toi</option></select>` : ''}
       <label class="f">Commission (%)</label><input class="in" id="rc" type="number" inputmode="decimal" value="10">
       <div class="stack"><button class="btn" id="rg">Créer</button></div><div id="rr"></div>`, (el) => {
       $('#rg', el).onclick = async () => {
         $('#rg', el).disabled = true;
         try {
-          const r = await api('/resellers', { body: { zoneId: S.zone, name: $('#rn', el).value, phone: $('#rp', el).value, commission: $('#rc', el).value, grossiste: $('#rl', el).value === '1' } });
+          const r = await api('/resellers', { body: { zoneId: S.zone, name: $('#rn', el).value, phone: $('#rp', el).value, commission: $('#rc', el).value, level: $('#rl', el).value, under: $('#ru', el)?.value } });
           const msg = `Ton accès WiFi Pro (${zoneObj().name || ''}) : identifiant ${r.login}, mot de passe ${r.password}`;
           $('#rr', el).innerHTML = `<div class="card mt-12 tone-ok tc"><div class="note">Donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
             <div class="bigcode code fs-22">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
@@ -1396,7 +1397,7 @@
     return `<div class="kpis"><div class="kpi hero tap" data-go="more" data-sub="rmoves"><small>Mon solde</small><b>${F(me.balance)}</b>
       <span>commission ${me.commission_pct} %${p.daily_limit ? ` · plafond ${F(me.today.gross)} / ${F(p.daily_limit)}` : ''}${p.overdraft ? ` · découvert ${F(p.overdraft)}` : ''}</span></div>
       <div class="kpi tap" ${me.perms?.codes ? 'data-go="rcodes" data-days="1"' : ''}><small>Ventes aujourd'hui</small><b>${N(me.today.n)}</b><span>${F(me.today.gross)}</span></div>
-      <div class="kpi tap" ${me.perms?.stats ? 'data-go="rstats"' : ''}><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned)}</b></div></div>`;
+      <div class="kpi tap" ${me.perms?.stats ? 'data-go="rstats"' : ''}><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned + (me.today_shares?.team || 0) + (me.today_shares?.zone || 0))}</b></div></div>`;
   }
   function saleResult(r, phone, me) {
     const msg = r.code ? `Votre code Wi-Fi ${me.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
@@ -1429,7 +1430,7 @@
   VIEWS.sell = async (v) => {
     if (S.role === 'admin') return adminSell(v);
     const me = await loadMe();
-    setTitle(me.name, me.zone + (me.level === 2 && me.parent ? ' · détaillant de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
+    setTitle(me.name, me.zone + (me.manager ? ' · gérant' : me.level === 2 && me.parent ? ' · revendeur de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
     let chosen = null;
     v.innerHTML = `${balanceCard(me)}${me.perms?.sell ? `<div class="sec-title">Choisis le forfait</div>
       <div class="offers">${me.offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>
@@ -2067,29 +2068,32 @@
   VIEWS.rmoves = async (v) => {
     setTitle('Mon solde', S.me?.name);
     const m = await api('/moves');
-    const K = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', commission: 'Part sur un détaillant', transfert: 'Transfert', reprise: 'Reprise' };
+    const K = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert', reprise: 'Reprise' };
     v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
       <div class="rt"><b style="color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}</b><span class="note">solde ${F(x.balance_after)}</span></div></div>`).join('') || emptyBox('wallet', 'Aucun mouvement.')}</div>`;
     bindBack(v);
   };
   VIEWS.rsubs = async (v) => {
-    setTitle('Mes détaillants', S.me?.name);
     const d = await api('/subs');
+    setTitle(d.manager ? 'Mon équipe' : 'Mes revendeurs', S.me?.name);
     const my = S.me?.perms || {};
     const PL = { sell: 'Vendre', recharge: 'Recharger', create_accounts: 'Créer des comptes', stats: 'Statistiques', codes: 'Voir ses codes', suspend: 'Suspendre ses codes', phones: 'Voir les numéros' };
     const boxes = (p) => Object.entries(PL).filter(([k]) => my[k]).map(([k, l]) => `<label style="display:flex;gap:10px;align-items:center;padding:6px 0"><input type="checkbox" data-pk="${k}" ${p[k] ? 'checked' : ''} class="ic-20"> ${l}</label>`).join('');
-    v.innerHTML = `${back()}<p class="note">Ta commission : ${d.my_pct} %. Sur chaque vente d'un détaillant, tu gagnes la différence avec sa commission.</p>
-      <button class="btn mb-12" id="nd">${I('plus')} Nouveau détaillant</button>
+    v.innerHTML = `${back()}<p class="note">${d.manager ? `Ta commission : ${d.my_pct} % sur toutes les ventes de la zone (30 jours : ${F(d.zone_share)} sur les ventes en ligne et au comptoir). Sur les ventes de ton équipe, tu gardes la différence avec leur commission.`
+      : `Ta commission : ${d.my_pct} %. Sur chaque vente d'un de tes revendeurs, tu gagnes la différence avec sa commission.`}</p>
+      <button class="btn mb-12" id="nd">${I('plus')} ${d.manager ? 'Nouveau grossiste ou revendeur' : 'Nouveau revendeur'}</button>
       <div class="list">${d.rows.length ? d.rows.map((x, i) => `<div class="item" data-i="${i}"><div class="av">${esc(x.name[0].toUpperCase())}</div><div class="tx"><b>${esc(x.name)} ${x.active ? '' : '<span class="badge b-bad">suspendu</span>'}</b>
-        <span>${esc(x.login)} · ${x.commission_pct} % · 30 j ${F(x.month)} · ta part +${F(x.my_share)}</span></div><div class="rt"><b>${F(x.balance)}</b><span class="note">solde</span></div></div>`).join('') : emptyBox('store', 'Aucun détaillant pour l\'instant.')}</div>`;
+        <span>${x.perms?.subs ? 'grossiste · ' : ''}${esc(x.login)} · ${x.commission_pct} % · 30 j ${F(x.month)} · ta part +${F(x.my_share)}</span></div><div class="rt"><b>${F(x.balance)}</b><span class="note">solde</span></div></div>`).join('') : emptyBox('store', 'Personne dans ton équipe pour l\'instant.')}</div>`;
     bindBack(v);
-    $('#nd', v).onclick = () => sheet(`<h2>Nouveau détaillant</h2>
+    $('#nd', v).onclick = () => sheet(`<h2>${d.manager ? 'Nouveau grossiste ou revendeur' : 'Nouveau revendeur'}</h2>
+      ${d.manager ? '<label class="f">Niveau</label><select class="in" id="dl"><option value="0">Revendeur — vend lui-même</option><option value="1">Grossiste — crée ses propres revendeurs</option></select>' : ''}
       <label class="f">Nom</label><input class="in" id="dn"><label class="f">Téléphone</label><input class="in" id="dp" type="tel" inputmode="tel">
       <label class="f">Sa commission (%) — au plus ${d.my_pct} %</label><input class="in" id="dc" type="number" inputmode="decimal" value="${Math.min(10, d.my_pct)}">
       <label class="f">Ce qu'il peut faire</label><div>${boxes({ sell: true, recharge: true, stats: true, codes: true, phones: true })}</div>
       <div class="stack"><button class="btn" id="dg">Créer</button></div><div id="dr"></div>`, (el) => {
       $('#dg', el).onclick = async () => {
         const perms = {}; $$('[data-pk]', el).forEach((c) => { perms[c.dataset.pk] = c.checked; });
+        if (d.manager) perms.subs = $('#dl', el).value === '1';
         try { const r = await api('/subs', { body: { name: $('#dn', el).value, phone: $('#dp', el).value, commission: $('#dc', el).value, perms } });
           const msg = `Ton accès WiFi Pro : identifiant ${r.login}, mot de passe ${r.password}`;
           $('#dr', el).innerHTML = `<div class="card mt-12 tone-ok tc"><div class="bigcode code fs-22">${esc(r.login)}</div><div>Mot de passe : <b class="code">${esc(r.password)}</b></div>
