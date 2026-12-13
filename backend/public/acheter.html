@@ -252,6 +252,7 @@ function manStep(m, note) {
       : '<button class="btn" type="button" id="mCopy" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le numéro</button>') +
     (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
     '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || 'En attente de la vérification du gérant…') + '</p>' +
+    '<div id="mClaim" class="center" style="margin:12px 0 0"></div>' +
     '<button class="btn" type="button" id="mDrop" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Annuler ce paiement</button>';
   copyBtn('mCopy', num, 'Numéro copié ✓');
   if (m.url) copyBtn('mLink', m.url, 'Lien copié ✓ : colle-le dans Chrome');
@@ -274,10 +275,37 @@ function manStep(m, note) {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Annulation impossible');
       if (d.paid) return manPoll(m);
-      manSave(null); clearTimeout(manT); el('man').hidden = true; el('payCard').hidden = false;
+      manSave(null); clearTimeout(manT); clearInterval(claimT); el('man').hidden = true; el('payCard').hidden = false;
     } catch (x) { el('mSt').textContent = '' + x.message; }
   };
+  claimBox(m);
   manPoll(m);
+}
+// « Réclamer mon code » : visible après un décompte de 90 s affiché à l'écran
+let claimT = null;
+function claimBox(m) {
+  clearInterval(claimT);
+  if (!m.t0) { m.t0 = Date.now(); manSave(m); }
+  const box = el('mClaim'); if (!box) return;
+  const draw = () => {
+    const left = Math.ceil((m.t0 + 90e3 - Date.now()) / 1000);
+    if (left > 0) { box.innerHTML = '<p class="muted" style="margin:0;font-size:14px">Ton code n\'est pas arrivé ? Tu pourras le réclamer dans</p><div style="font-size:30px;font-weight:800;letter-spacing:.04em">' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + '</div>'; return; }
+    clearInterval(claimT);
+    box.innerHTML = '<button class="btn" type="button" id="mClaimB">Réclamer mon code</button>';
+    el('mClaimB').onclick = async () => {
+      const b = el('mClaimB'); b.disabled = true; b.textContent = 'Recherche de ton paiement…';
+      try {
+        const r = await fetch('/api/pay/' + encodeURIComponent(m.ref) + '/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'Réclamation impossible');
+        if (d.paid) return manPoll(m);
+        el('mSt').textContent = 'En attente de la vérification du gérant…';
+        box.innerHTML = '<p style="margin:0;font-weight:700;color:var(--c1)">Réclamation envoyée ✓</p><p class="muted" style="margin:4px 0 0;font-size:14px">Le gérant est prévenu et vérifie ton paiement. Reste sur cette page : ton code s\'affichera ici.</p>';
+        setTimeout(() => { if (el('mClaim')) { m.t0 = Date.now() - 60e3; claimBox(m); } }, 120e3);   // nouvelle réclamation possible 2 min plus tard
+      } catch (x) { b.disabled = false; b.textContent = 'Réclamer mon code'; el('mSt').textContent = x.message; }
+    };
+  };
+  draw(); claimT = setInterval(draw, 1000);
 }
 let manT = null;
 async function manPoll(m) {

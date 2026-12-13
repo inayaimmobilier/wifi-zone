@@ -538,6 +538,7 @@ const migrated = (async () => {
     'create index if not exists tickets_shared_phone on tickets(shared_phone) where shared_phone is not null',
     // chaque partage d'un code : Mon Wi-Fi (app), WhatsApp (wa) ou copié (copy), avec le numéro, l'heure et qui l'a fait
     `alter table tickets add column if not exists share_log jsonb not null default '[]'::jsonb`,
+    'alter table payments add column if not exists claimed_at timestamptz',   // « Réclamer mon code » (client, après 90 s)
     // codes envoyés dans Mon Wi-Fi avant ce journal
     `update tickets set share_log=jsonb_build_array(jsonb_build_object('via','app','phone',shared_phone,'by',shared_by,'at',shared_at)) where shared_phone is not null and share_log='[]'::jsonb`,
     // Faille corrigée : une conversation « Écrire au gérant » gardait un numéro tapé à la main, différent de celui du
@@ -1296,6 +1297,28 @@ app.post('/api/pay/wave', payLimiter, async (req, res) => {
 });
 // Annuler un achat en attente (le client n'a pas payé). Impossible après l'envoi d'une capture : le gérant tranche.
 // Wave automatique : on demande d'abord à Wave, un paiement déjà fait n'est jamais annulé.
+// « Réclamer mon code » : 90 s après la demande, le client relance la recherche de son paiement ; s'il n'est toujours pas
+// reconnu, le gérant est prévenu (une fois toutes les 2 min au plus).
+app.post('/api/pay/:ref/claim', limiter(10 * 60_000, 10, 300), async (req, res) => {
+  try {
+    const ref = String(req.params.ref || '');
+    if (!/^[A-Z]{2}[0-9A-F]{24}$/.test(ref)) throw new Error('Paiement inconnu');
+    const { rows: [p] } = await db.query('select id, zone_id, status, manual, method, amount, pricing_label, phone, pay_phone, created_at, claimed_at, extract(epoch from now() - created_at)::int as age from payments where ref=$1', [ref]);
+    if (!p) throw new Error('Paiement inconnu');
+    if (p.status === 'success' || p.status === 'paid_no_stock') return res.json({ ok: true, paid: true });
+    if (p.status !== 'pending') throw new Error('Ce paiement est terminé : recommence un achat.');
+    if (p.age < 85) throw new Error('Patiente encore un peu : ton paiement est en cours de vérification.');
+    if (p.manual && p.method === 'WAVE') await wbCheck().catch(() => {});   // relance tout de suite la lecture de Wave Business
+    const { rows: [n] } = await db.query('select status from payments where id=$1', [p.id]);
+    if (n.status === 'success' || n.status === 'paid_no_stock') return res.json({ ok: true, paid: true });
+    const { rows: [c] } = await db.query("update payments set claimed_at=now() where id=$1 and (claimed_at is null or claimed_at < now() - interval '2 minutes') returning id", [p.id]);
+    if (c) {
+      const tel = String(p.pay_phone || p.phone || '').replace(/\D/g, '');
+      notify(`🙋 Un client réclame son code — ${p.pricing_label} · ${p.amount} F (${METHOD_NAME[p.method] || p.method || 'paiement'})\nNuméro : ${tel ? '+' + tel : 'non indiqué'} · demandé à ${new Date(p.created_at).toLocaleTimeString('fr-FR', { timeZone: 'Africa/Abidjan', hour: '2-digit', minute: '2-digit' })}\nVérifie son paiement dans Paiements par lien.`, p.zone_id).catch(() => {});
+    }
+    res.json({ ok: true, paid: false, claimed: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 app.post('/api/pay/:ref/cancel', limiter(10 * 60_000, 20, 400), async (req, res) => {
   try {
     const ref = String(req.params.ref || '');

@@ -31,15 +31,19 @@ async function poll() {
     if (d.code) {
       const code = d.code.replace(/[^A-Z0-9]/g, '');
       login = login || d.login;
-      // Connexion en 1 clic : le hotspot MikroTik accepte /login?username=..&password=.. (HTTP PAP)
-      const auto = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '')
-        ? login + '?username=' + code + '&password=' + code : null;
+      // Connexion en 1 clic : le hotspot MikroTik accepte /login?username=..&password=.. (HTTP PAP) ;
+      // sans adresse du routeur connue, celle du portail de la zone (login.wifi) — il faut être sur le Wi-Fi de la zone
+      const base = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '') ? login : 'http://login.wifi/login';
+      const auto = base + '?username=' + code + '&password=' + code;
       show(OK + '<p>Paiement reçu — ' + d.label.replace(/[<>&]/g, '') + '</p>' +
         '<p class="muted">Votre code Wi-Fi :</p><div class="code">' + code + '</div>' +
-        '<p class="muted">Notez-le ou faites une capture d\'écran.</p>' +
-        '<p class="muted" style="font-size:14px">Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
-        (auto ? '<a class="btn" href="' + auto + '">Me connecter maintenant</a>'
-              : '<p>Retournez sur la page Wi-Fi et entrez ce code.</p>') + '<div id="mwBack"></div>');
+        '<a class="btn" href="' + auto + '">Me connecter avec ce code</a>' +
+        '<button class="btn alt" type="button" id="tCopy" style="margin-top:10px">Copier le code</button>' +
+        '<button class="btn alt" type="button" id="tImg" style="margin-top:10px">Enregistrer le code en image</button>' +
+        '<p class="muted" style="font-size:14px">« Me connecter » marche quand le téléphone est sur le Wi-Fi de la zone. Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
+        '<div id="mwBack"></div>');
+      document.getElementById('tCopy').onclick = () => copyCode(code);
+      document.getElementById('tImg').onclick = () => saveImage(code, d.label || '');
       inApp(code);
       return;
     }
@@ -52,6 +56,35 @@ async function poll() {
   } catch (e) {}
   if (tries < 100) setTimeout(poll, 3000);
   else show('<p>Le paiement prend du temps. Revenez plus tard sur « Retrouver mon ticket » avec votre numéro.</p>');
+}
+function copyCode(code) {
+  const b = document.getElementById('tCopy');
+  const done = () => { b.textContent = 'Code copié ✓'; setTimeout(() => { b.textContent = 'Copier le code'; }, 2500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, () => fallback());
+  else fallback();
+  function fallback() { const t = document.createElement('textarea'); t.value = code; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (e) {} t.remove(); }
+}
+// le code en image (PNG) : téléchargée, elle apparaît dans la galerie du téléphone (dossier Téléchargements)
+async function saveImage(code, label) {
+  const c = document.createElement('canvas'), W = 1080, H = 1350; c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#F2EDE6'; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#0E5A49'; x.fillRect(0, 0, W, 300);
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.font = 'bold 64px sans-serif'; x.fillText('Code Wi-Fi', W / 2, 140);
+  x.font = '40px sans-serif'; x.fillText(label, W / 2, 220);
+  x.fillStyle = '#fff'; x.fillRect(90, 420, W - 180, 300); x.strokeStyle = '#5a5248'; x.lineWidth = 6; x.setLineDash([22, 14]); x.strokeRect(90, 420, W - 180, 300); x.setLineDash([]);
+  x.fillStyle = '#16150F'; x.font = 'bold 150px monospace'; x.fillText(code.split('').join(' '), W / 2, 625, W - 240);
+  x.fillStyle = '#5a5248'; x.font = '40px sans-serif';
+  ['Connectez-vous au Wi-Fi de la zone,', 'puis tapez ce code sur la page Wi-Fi.', '', 'Temps fini ? Coupez puis rallumez le Wi-Fi.'].forEach((l, i) => x.fillText(l, W / 2, 860 + i * 60));
+  x.font = '34px sans-serif'; x.fillText(location.host + ' · ' + new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }), W / 2, 1260);
+  const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+  const name = 'code-wifi-' + code + '.png';
+  const file = typeof File === 'function' ? new File([blob], name, { type: 'image/png' }) : null;
+  // application (pas de téléchargement possible) : menu de partage du téléphone, qui propose d'enregistrer l'image
+  if (window.Capacitor && file && navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Code Wi-Fi ' + code }); return; } catch (e) {} }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  const b = document.getElementById('tImg'); b.textContent = 'Image enregistrée ✓ (Téléchargements / galerie)'; setTimeout(() => { b.textContent = 'Enregistrer le code en image'; }, 4000);
 }
 // acheté depuis l'application Mon Wi-Fi : le code devient le code suivi par l'application
 async function inApp(code) {
