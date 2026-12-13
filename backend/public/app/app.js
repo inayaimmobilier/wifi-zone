@@ -1480,13 +1480,14 @@
     const adm = S.role === 'admin', list = adm || S.me?.perms?.messages;
     let threads = [];
     if (list) { try { threads = (await api('/support' + (adm ? '?' + zq() : ''))).list.slice(0, 30); } catch (e) {} }
-    sheet(`<h2>Envoyer le code ${esc(code)}</h2><div class="sub">Le client le reçoit dans sa conversation Mon Wi-Fi, et le code s'enregistre tout seul dans son application.</div>
+    sheet(`<h2>Envoyer le code ${esc(code)}</h2><div class="sub">Le code apparaît dans « Mes codes » de l'application Mon Wi-Fi du client (son numéro de compte). Un code envoyé ne peut plus aller à un autre client.</div>
       <label class="f">Numéro du client</label><input class="in" id="shp" type="tel" inputmode="tel" value="${esc(phone || '')}" placeholder="07 00 00 00 00">
       <div class="stack"><button class="btn" id="shg">${I('chat')} Envoyer</button></div>
       ${threads.length ? `<div class="sec-title">Ou choisis sa conversation</div><div class="list" style="max-height:38vh;overflow:auto">${threads.map((t) => `<div class="item" data-th="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div><div class="tx"><b>${esc(t.name)}</b><span>${t.phone ? '+' + esc(t.phone) + ' · ' : ''}${ago(t.last_at)}</span></div></div>`).join('')}</div>` : ''}
       <button class="btn ghost mt-8" id="shx">Annuler</button>`, (el, close) => {
       const send = async (body) => {
-        try { await api('/support/send-code', { body: { code, zone: S.zone, ...body } }); close(); toast('Code envoyé dans Mon Wi-Fi ✓'); }
+        try { const x = await api('/support/send-code', { body: { code, zone: S.zone, ...body } }); close();
+          toast(x.account === false ? `Code réservé au ${tel2(x.phone)} : il apparaîtra dès qu'il crée son compte Mon Wi-Fi` : x.phone ? `Code envoyé dans Mon Wi-Fi du ${tel2(x.phone)} ✓` : 'Code envoyé dans Mon Wi-Fi ✓'); }
         catch (e) { oops(e); }
       };
       $('#shg', el).onclick = () => { const p = $('#shp', el).value.trim(); if (p.replace(/\D/g, '').length < 8) return toast('Entre le numéro du client, ou choisis sa conversation', true); send({ phone: p }); };

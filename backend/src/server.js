@@ -4557,24 +4557,27 @@ const SUP = {
       const { rows: [mine] } = await db.query("select 1 from payments where ticket_id=$1 and reseller_id=$2 and status='success'", [t.id, resellerId]);
       if (!mine) throw new Error('Tu ne peux envoyer que les codes que tu as vendus');
     }
-    let th = null;
-    if (b.thread) ({ rows: [th] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [b.thread, zone]).catch(() => ({ rows: [] })));
-    else if (String(b.phone || '').replace(/\D/g, '')) {
-      const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [zone]);
-      const tel = normalizePhone(b.phone, z?.dial_code || '225');
-      if (!tel) throw new Error('Numéro invalide');
-      ({ rows: [th] } = await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [zone, tel]));
-      if (!th) throw new Error("Ce numéro n'a pas encore de conversation dans Mon Wi-Fi. Envoie le code par WhatsApp, ou demande au client d'ouvrir une fois « Écrire au gérant ».");
-    }
-    if (!th) throw new Error('Choisis la conversation du client, ou entre son numéro');
+    // le code va dans le compte Mon Wi-Fi du numéro (marqué « envoyé », un seul numéro possible) ;
+    // si le client a une conversation, il y reçoit aussi un message
+    let th = null, tel = null;
+    if (b.thread) {
+      ({ rows: [th] } = await db.query('select id, phone from support_threads where id=$1 and zone_id=$2', [b.thread, zone]).catch(() => ({ rows: [] })));
+      if (!th) throw new Error('Conversation introuvable');
+      tel = th.phone || null;
+    } else if (String(b.phone || '').replace(/\D/g, '')) tel = b.phone;
+    else throw new Error('Entre le numéro du client, ou choisis sa conversation');
+    let out = { ok: true };
+    if (tel) out = await shareTicket(t.id, zone, tel, author).catch((er) => { throw new Error(er.message); });
+    if (!th && out.phone) ({ rows: [th] } = await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [zone, out.phone]));
+    if (!th) return out;
     const { rows: [dup] } = await db.query('select 1 from support_msgs where thread_id=$1 and code=$2', [th.id, t.code]);
     await db.query('update tickets set client_id=(select client_id from support_threads where id=$2) where id=$1 and client_id is null', [t.id, th.id]).catch(() => {});
-    if (dup) return { ok: true, thread: th.id };
+    if (dup) return { ...out, thread: th.id };
     const body = `🎟️ Ton code Wi-Fi : ${t.code} (${t.label}). Il est enregistré dans ton application Mon Wi-Fi.`;
     await db.query('update support_threads set last_at=now(), admin_unread=admin_unread+1, closed=false where id=$1', [th.id]);
     await db.query('insert into support_msgs(thread_id, from_admin, author, body, code) values($1,true,$2,$3,$4)', [th.id, author, body, t.code]);
     rtPing('t:' + th.id, 'z:' + zone);
-    return { ok: true, thread: th.id };
+    return { ...out, thread: th.id };
   },
   async typing(zone, id, name) {
     const { rows: [t] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
