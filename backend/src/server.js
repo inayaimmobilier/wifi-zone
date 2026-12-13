@@ -528,6 +528,9 @@ const migrated = (async () => {
     'alter table resellers add column if not exists is_manager boolean not null default false',
     'create unique index if not exists resellers_one_manager on resellers(zone_id) where is_manager',
     'alter table payments add column if not exists mgr_commission integer not null default 0',
+    // vente payée par Wave par le vendeur (gérant, grossiste) : il paie « due » (prix − sa commission), pas le prix
+    'alter table payments add column if not exists due integer',
+    'alter table payments add column if not exists shares_at timestamptz',
     // Vente sans vendeur (en ligne, comptoir, ticket papier du propriétaire) : la commission du gérant est créditée sur son solde
     `create or replace function pay_mgr() returns trigger language plpgsql as $$
      declare m record; share integer; bal integer;
@@ -3476,7 +3479,7 @@ app.get('/api/reseller/me', async (req, res) => {
   const allowed = (o) => !perms.pricings || perms.pricings.includes(o.id);
   res.json({ name: r.name, zone: r.zone_name, locality: r.locality, dial: r.dial_code, balance: r.balance, commission_pct: Number(r.commission_pct),
     level: r.is_manager ? 0 : (!r.parent_id || r.parent?.is_manager) ? 1 : 2, manager: r.is_manager, parent: r.parent?.name || null,
-    parent_manager: Boolean(r.parent?.is_manager), perms, today_shares: team, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
+    parent_manager: Boolean(r.parent?.is_manager), perms, today_shares: team, wave_sell: canWaveSell(r), wave_payer: r.phone || null, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
     recent: recent.map((h) => ({ ...h, phone: perms.phones ? h.phone : maskPhone(h.phone) })) });
 });
 
@@ -3529,6 +3532,67 @@ async function resellerSale(r, pricingId, { phone, accountLogin }) {
   } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
   finally { c.release(); }
 }
+// ---- Vente payée par Wave (gérant, grossistes) : pas besoin de solde. Le vendeur paie SON prix (prix − sa commission)
+// sur le Wave de la zone ; le paiement est reconnu tout seul (Wave Business) ou validé par le propriétaire, puis le code s'affiche.
+const canWaveSell = (r) => Boolean(r.is_manager || rsPerms(r).subs);
+async function sellerWaveShares(payId) {
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [y] } = await c.query(`update payments set shares_at=now() where id=$1 and shares_at is null and reseller_id is not null
+        returning reseller_id, parent_commission, mgr_commission, pricing_label`, [payId]);
+    if (y) {
+      const { rows: [me] } = await c.query('select id, name, parent_id from resellers where id=$1', [y.reseller_id]);
+      const { parent, top } = await upline(c, me);
+      await creditShare(c, parent?.id, y.parent_commission, payId, `vente de ${me.name} (payée par Wave) · ${y.pricing_label}`);
+      await creditShare(c, top?.id, y.mgr_commission, payId, `vente de ${me.name} (équipe de ${parent?.name}, payée par Wave) · ${y.pricing_label}`);
+    }
+    await c.query('commit');
+  } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
+  finally { c.release(); }
+}
+app.post('/api/reseller/sell-wave', rateLimit({ windowMs: 60_000, max: 10 }), async (req, res) => {
+  const c = await db.connect();
+  try {
+    const r = req.rs, b = req.body || {}, perms = rsPerms(r);
+    if (!canWaveSell(r)) throw new Error('Le paiement par Wave est réservé au gérant et aux grossistes.');
+    if (!perms.sell) throw new Error("Le gérant ne t'autorise pas à vendre des codes.");
+    const { rows: [z] } = await c.query('select id, name, dial_code, wave_link, pay_nums from zones where id=$1', [r.zone_id]);
+    const { rows: [p] } = await c.query('select * from pricings where id=$1 and zone_id=$2 and active', [b.pricingId, r.zone_id]);
+    if (!p) throw new Error('Forfait inconnu');
+    if (perms.pricings && !perms.pricings.includes(p.id)) throw new Error(`Le forfait « ${p.label} » ne fait pas partie de ceux que tu peux vendre.`);
+    const { rows: [st] } = await c.query("select count(*)::int as n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
+    if (!st.n) throw new Error(`Plus aucun code « ${p.label} » disponible pour l'instant. Réessaie dans 2 minutes.`);
+    const payer = normalizePhone(b.payer || r.phone || '', z.dial_code);
+    if (!payer) throw new Error('Indique le numéro Wave avec lequel tu vas payer.');
+    let tel = '';
+    if (String(b.phone || '').replace(/\D/g, '')) { tel = normalizePhone(b.phone, z.dial_code); if (!tel) throw new Error('Numéro du client invalide'); }
+    await c.query('begin');
+    const { rows: [me] } = await c.query('select id, name, commission_pct, parent_id from resellers where id=$1', [r.id]);
+    const { parent, top } = await upline(c, me);
+    const { cost, commission, pShare, tShare } = shares(p.price, me, parent, top);
+    const url = z.wave_link ? waveUrl(z.wave_link, cost) : null, num = payNums(z).wave || null;
+    if (!url && !num) throw new Error("Le paiement Wave de la zone n'est pas configuré : demande au propriétaire.");
+    const ref = 'WV' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    await c.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,pay_phone,ref,manual,method,reseller_id,commission,parent_commission,mgr_commission,due)
+       values($1,$2,$3,$4,$5,$6,$7,true,'WAVE',$8,$9,$10,$11,$12)`, [z.id, p.id, p.label, p.price, tel, payer, ref, r.id, commission, pShare, tShare, cost]);
+    await c.query('commit');
+    notify(`🔔 ${r.name} paie un code par Wave — ${z.name}\n${p.label} · ${cost} F (au lieu de ${p.price} F) · Wave +${payer}\nReconnu tout seul avec Wave Business, sinon valide dans WiFi Pro → Moyens de paiement.`, z.id).catch(() => {});
+    res.json({ ref, url, num, due: cost, price: p.price, label: p.label, payer });
+  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
+  finally { c.release(); }
+});
+app.get('/api/reseller/sell-wave/:ref', async (req, res) => {
+  const { rows: [y] } = await db.query(`select y.status, y.pricing_label as label, y.amount as price, y.due, y.phone, y.review_note, t.code
+      from payments y left join tickets t on t.id=y.ticket_id where y.ref=$1 and y.reseller_id=$2 and y.due is not null`, [String(req.params.ref), req.rs.id]).catch(() => ({ rows: [] }));
+  if (!y) return res.status(404).json({ error: 'Vente inconnue' });
+  res.set('Cache-Control', 'no-store').json(y);
+});
+app.post('/api/reseller/sell-wave/:ref/cancel', async (req, res) => {
+  const { rowCount } = await db.query(`update payments set status='cancelled', completed_at=now() where ref=$1 and reseller_id=$2 and due is not null
+      and status='pending' and wave_tx is null`, [String(req.params.ref), req.rs.id]).catch(() => ({ rowCount: 0 }));
+  res.json({ ok: rowCount > 0 });
+});
 app.post('/api/reseller/sell', async (req, res) => {
   try {
     const sale = await resellerSale(req.rs, req.body?.pricingId, { phone: req.body?.phone });
@@ -4469,7 +4533,8 @@ app.get('/api/admin/support', async (req, res) => { const r = await SUP.listWait
 // Paiements Wave par lien : liste (avec la capture) et validation / refus
 const WAVE = {
   async list(zone, all) {
-    const { rows } = await db.query(`select id, ref, method, pricing_label as label, amount, phone, status, created_at, proof_at, case when status='pending' then proof end as proof, review_note, reviewed_by, completed_at,
+    const { rows } = await db.query(`select id, ref, method, pricing_label || case when due is not null then ' · payé par le vendeur ' || coalesce((select name from resellers s where s.id=payments.reseller_id), '') else '' end as label,
+        coalesce(due, amount) as amount, case when due is not null then coalesce(pay_phone, phone) else phone end as phone, status, created_at, proof_at, case when status='pending' then proof end as proof, review_note, reviewed_by, completed_at,
         (account_id is not null) as recharge, (select code from tickets t where t.id=payments.ticket_id) as code,
         -- même capture envoyée pour un autre achat
         (select json_agg(json_build_object('status', y.status, 'at', coalesce(y.proof_at, y.created_at), 'phone', y.phone, 'label', y.pricing_label) order by y.created_at)
@@ -4503,6 +4568,7 @@ const WAVE = {
     if (p.account_id) await creditPayment(p.id, p.method || 'WAVE');
     else ({ rows: [{ assign_ticket: code }] } = await db.query('select assign_ticket($1,$2)', [p.id, p.method || 'WAVE']));
     const { rows: [n] } = await db.query('select status from payments where id=$1', [p.id]);
+    if (p.reseller_id && p.due != null && ['success', 'paid_no_stock'].includes(n.status)) await sellerWaveShares(p.id).catch((e) => console.error('parts vente Wave', e.message));
     if (n.status === 'success') codeToThread(p.id);
     if (n.status === 'paid_no_stock') throw new Error('Paiement validé, mais plus aucun code en stock pour ce forfait : ajoute des codes, le client le recevra.');
     return { ok: true, status: n.status, code };
@@ -4550,7 +4616,7 @@ app.get('/api/alerts/feed', limiter(60_000, 30, 400), async (req, res) => {
       from payments p join zones z on z.id=p.zone_id left join resellers r on r.id=p.reseller_id
      where p.status in ('success','paid_no_stock') and p.completed_at > $1 and p.completed_at <= $2
     union all
-    select p.id, 'wait', p.created_at, p.amount, p.pricing_label, p.method, null, p.status, z.name, null
+    select p.id, 'wait', p.created_at, coalesce(p.due, p.amount), p.pricing_label, p.method, null, p.status, z.name, null
       from payments p join zones z on z.id=p.zone_id
      where p.manual and p.status='pending' and p.created_at > $1 and p.created_at <= $2
      order by at limit 30`, [since, now]);
@@ -4630,7 +4696,7 @@ async function wbCheck() {
         notify(`⚠️ Wave Business déconnecté — ${z.name}\n${msg}\nReconnecte-le dans le tableau de bord → Paiements par lien : en attendant, valide les paiements Wave à la main.`, z.id).catch(() => {});
       };
       if (!sid) { await off('Session illisible (mot de passe gérant changé ?)'); continue; }
-      const { rows: pend } = await db.query(`select id, amount, phone, pay_phone, created_at from payments where zone_id=$1 and manual and status='pending'
+      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, phone, pay_phone, created_at from payments where zone_id=$1 and manual and status='pending'
           and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id]);
       // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
       if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;

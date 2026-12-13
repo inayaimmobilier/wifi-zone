@@ -1399,6 +1399,41 @@
       <div class="kpi tap" ${me.perms?.codes ? 'data-go="rcodes" data-days="1"' : ''}><small>Ventes aujourd'hui</small><b>${N(me.today.n)}</b><span>${F(me.today.gross)}</span></div>
       <div class="kpi tap" ${me.perms?.stats ? 'data-go="rstats"' : ''}><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned + (me.today_shares?.team || 0) + (me.today_shares?.zone || 0))}</b></div></div>`;
   }
+  // Gérant / grossiste : payer son prix par Wave (sans solde) ou par son solde
+  function sellHow(o, me) {
+    return new Promise((res) => {
+      sheet(`<h2>Vendre « ${esc(o.label)} » — ${F(o.price)}</h2><div class="sub">Tu paies ${F(o.cost)} au lieu de ${F(o.price)} : encaisse ${F(o.price)} auprès du client, tu gagnes ${F(o.price - o.cost)}.</div>
+        <div class="stack"><button class="btn" data-w>Payer ${F(o.cost)} par Wave</button>
+        <button class="btn soft" data-b ${me.balance + (me.perms?.overdraft || 0) < o.cost ? 'disabled' : ''}>Prendre sur mon solde (${F(me.balance)})</button>
+        <button class="btn ghost" data-n>Annuler</button></div>`, (el, close) => {
+        $('[data-w]', el).onclick = () => { close(); res('wave'); }; $('[data-b]', el).onclick = () => { close(); res('balance'); }; $('[data-n]', el).onclick = () => { close(); res(null); };
+      });
+    });
+  }
+  async function waveSale(o, phone, me, v) {
+    const payer = await promptSheet('Payer par Wave', 'Ton numéro Wave (celui qui va payer)', { type: 'tel', inputmode: 'tel', value: store.get('wp_wave_payer') || me.wave_payer || '', ok: 'Continuer', sub: `Tu vas payer ${F(o.cost)} pour « ${o.label} ».` });
+    if (!payer) return;
+    let w; try { w = await api('/sell-wave', { body: { pricingId: o.id, phone, payer } }); store.set('wp_wave_payer', payer); } catch (x) { oops(x); return; }
+    let stop = false, t = null;
+    sheet(`<h2>Paie ${F(w.due)} par Wave</h2><div class="sub">« ${esc(w.label)} » · depuis le numéro Wave ${esc(w.payer)}. Le code s'affiche ici tout seul dès que le paiement est reçu.</div>
+      ${w.url ? `<a class="btn" href="${esc(w.url)}" target="_blank" rel="noopener">Ouvrir Wave et payer ${F(w.due)}</a>` : ''}
+      ${w.num ? `<div class="card mt-10 tc"><div class="note">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} par Wave au</div><div class="bigcode code fs-22">${esc(w.num)}</div><button class="btn soft mt-10" data-cn>Copier le numéro</button></div>` : ''}
+      <div class="note tc mt-12" data-st>En attente du paiement…</div><div class="stack"><button class="btn ghost" data-x>Annuler cette vente</button></div>`, (el, close) => {
+      if ($('[data-cn]', el)) $('[data-cn]', el).onclick = () => copy(w.num);
+      $('[data-x]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); close(); toast('Vente annulée'); };
+      const poll = async () => {
+        if (stop || !document.body.contains(el)) return;
+        try {
+          const y = await api(`/sell-wave/${w.ref}`);
+          if (y.status === 'success' && y.code) { stop = true; close(); saleResult({ code: y.code, label: y.label, price: y.price, commission: y.price - y.due }, phone, me); if (v) VIEWS.sell(v); return; }
+          if (y.status === 'paid_no_stock') { $('[data-st]', el).textContent = 'Paiement reçu, mais plus de code en stock : le code arrive dès que le stock revient.'; }
+          if (['failed', 'cancelled'].includes(y.status)) { stop = true; $('[data-st]', el).textContent = y.review_note || 'Paiement non reçu : vente annulée.'; return; }
+        } catch (e) { /* réseau : on réessaie */ }
+        t = setTimeout(poll, document.hidden ? 15000 : 4000);
+      };
+      t = setTimeout(poll, 4000);
+    });
+  }
   function saleResult(r, phone, me) {
     const msg = r.code ? `Votre code Wi-Fi ${me.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
       : `Votre compte Wi-Fi ${r.account} a été rechargé : ${r.label}.`;
@@ -1442,7 +1477,8 @@
       $$('.offer', v).forEach((x) => x.classList.toggle('sel', x === b)); chosen = me.offers.find((o) => String(o.id) === b.dataset.o);
       $('#sg', v).disabled = false; $('#sg', v).textContent = `Vendre « ${chosen.label} » — ${F(chosen.price)}`; };
     $('#sg', v).onclick = async () => {
-      if (!await confirmSheet(`Vendre « ${chosen.label} » ?`, `${F(chosen.cost)} seront débités de ton solde. Encaisse ${F(chosen.price)} auprès du client.`, 'Vendre')) return;
+      if (me.wave_sell) { const how = await sellHow(chosen, me); if (!how) return; if (how === 'wave') return waveSale(chosen, $('#sp', v).value, me, v); }
+      else if (!await confirmSheet(`Vendre « ${chosen.label} » ?`, `${F(chosen.cost)} seront débités de ton solde. Encaisse ${F(chosen.price)} auprès du client.`, 'Vendre')) return;
       $('#sg', v).disabled = true;
       try { const phone = $('#sp', v).value; const r = await api('/sell', { body: { pricingId: chosen.id, phone } }); saleResult(r, phone, me); VIEWS.sell(v); }
       catch (x) { oops(x); $('#sg', v).disabled = false; }
