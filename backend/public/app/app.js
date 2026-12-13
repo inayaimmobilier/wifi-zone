@@ -551,7 +551,7 @@
   const recharges = (list) => (list || []).map((x) => '<span>Rechargé le ' + dt(x.at) + '</span><b>+ <span class="code">' + esc(x.code) + '</span> (' + esc(x.label) + ')</b>').join('');
   const tel2 = (n) => { let d = String(n || '').replace(/\D/g, ''); const c = String(S.me?.dial || zoneObj()?.dial_code || '225'); if (d.length > 10 && d.startsWith(c)) d = d.slice(c.length); return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim(); };
   // WhatsApp : on demande le numéro (rempli d'avance s'il est connu), puis la conversation s'ouvre avec le message déjà écrit
-  async function waAsk(msg, phone) {
+  async function waAsk(msg, phone, lock) {
     const known = phone && !String(phone).includes('•') ? tel2(phone) : '';
     const n = await promptSheet('Envoyer par WhatsApp', 'Numéro WhatsApp de la personne', { type: 'tel', inputmode: 'tel', value: known, ok: 'Ouvrir WhatsApp',
       sub: 'La conversation avec ce numéro s\'ouvre, le message est déjà écrit : il ne reste qu\'à l\'envoyer.' });
@@ -559,12 +559,21 @@
     let d = String(n).replace(/\D/g, '').replace(/^00/, ''); const c = String(S.me?.dial || zoneObj()?.dial_code || '225');
     if (d.length < 8) return toast('Numéro WhatsApp invalide', true);
     if (d.length <= 10 && !d.startsWith(c)) d = c + d;
+    if (lock) { try { await lock(d); } catch (e) { oops(e); return; } }   // code : noté « WhatsApp » et réservé à ce numéro (refusé s'il est déjà à quelqu'un d'autre)
     location.href = `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;
   }
-  const sharedLine = (r) => r.shared_phone ? `<span>Envoyé dans Mon Wi-Fi</span><b>${esc(tel2(r.shared_phone))} · ${dt(r.shared_at)}</b>` : '';
-  const sharedBadge = (r) => r.shared_phone ? ' <span class="badge b-br">Envoyé</span>' : '';
+  // partage d'un code (Mon Wi-Fi, WhatsApp, copié) : noté sur le code
+  const shareApi = (code, id) => (body) => S.role === 'admin' ? api('/tickets/share', { body: { zone: S.zone, id, code, ...body } }) : api('/codes/share', { body: { code, ...body } });
+  const copyCode = (msg, code, id) => { copy(msg); shareApi(code, id)({ via: 'copy' }).catch(() => {}); };
+  const waCode = (msg, phone, code, id) => waAsk(msg, phone, (n) => shareApi(code, id)({ via: 'wa', phone: n }));
+  const VIA = { app: 'Mon Wi-Fi', wa: 'WhatsApp', copy: 'Copié' };
+  const viaSet = (r) => new Set((r.share_log || []).map((x) => x.via));
+  const sharedLine = (r) => (r.shared_phone ? `<span>Donné à</span><b>${esc(tel2(r.shared_phone))}</b>` : '')
+    + (r.share_log || []).map((x) => `<span>${VIA[x.via] || x.via}</span><b>${dt(x.at)}${x.by ? ' · ' + esc(x.by) : ''}</b>`).join('');
+  const sharedBadge = (r) => { const s = viaSet(r); if (r.shared_phone && !s.size) s.add('app'); return ['app', 'wa', 'copy'].filter((k) => s.has(k)).map((k) => ` <span class="badge ${k === 'copy' ? 'b-mu' : 'b-br'}">${VIA[k]}</span>`).join(''); };
+  const canApp = (r) => !viaSet(r).has('app');
   async function shareToApp(r, send) {
-    const known = r.phone && !String(r.phone).includes('•') ? tel2(r.phone) : '';
+    const known = r.shared_phone ? tel2(r.shared_phone) : r.phone && !String(r.phone).includes('•') ? tel2(r.phone) : '';
     const n = await promptSheet('Envoyer dans Mon Wi-Fi', 'Numéro du compte Mon Wi-Fi du client', { type: 'tel', inputmode: 'tel', value: known, ok: 'Envoyer',
       sub: `Le code ${r.code} apparaîtra dans « Mes codes » de son application. Un code envoyé ne peut plus aller à un autre client.` });
     if (!n) return false;
@@ -580,7 +589,7 @@
       <div class="kv"><span>Origine</span><b>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'Vente en ligne'}</b><span>Vendu</span><b>${dt(r.sold_at)}</b>
         <span>Activé le (1re connexion)</span><b>${dt(r.first_used_at)}</b><span>Fin du délai</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>${recharges(r.stacked)}${r.stacked?.length && r.limit_s ? '<span>Connexion au total</span><b>' + dur(r.limit_s) + '</b>' : ''}${r.merged_code ? '<span>Ajouté au code</span><b><span class="code">' + esc(r.merged_code) + '</span> · ' + dt(r.merged_at) + '</b>' : ''}
         <span>Client</span><b>${esc(r.phone || '—')}</b>${sharedLine(r)}</div>
-      <div class="stack">${r.sold_at && !r.shared_phone && !r.merged_code && !r.expired && !r.disabled && !r.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+      <div class="stack">${r.sold_at && canApp(r) && !r.merged_code && !r.expired && !r.disabled && !r.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
         ${r.merged_code ? '' : r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
         <button class="btn ghost" data-d>Changer le délai d'utilisation</button>
         <button class="btn ghost" data-x style="color:var(--bad)">Supprimer ce code</button></div>`, (el, close) => {
@@ -588,8 +597,8 @@
         close(); if (!await confirmSheet('Supprimer ce code ?', 'Le routeur l\u2019efface' + (r.online ? ' et coupe le client connecté' : '') + '. La vente reste dans l\u2019historique.', 'Supprimer', true)) return;
         try { await api('/tickets/delete', { body: { zone: S.zone, ids: [r.id] } }); toast('Code supprimé ✓'); VIEWS.codes(v); } catch (x) { oops(x); }
       };
-      $('[data-c]', el).onclick = () => copy(msg);
-      $('[data-w]', el).onclick = () => waAsk(msg, r.phone);
+      $('[data-c]', el).onclick = () => { copyCode(msg, r.code, r.id); if (r.sold_at) setTimeout(() => VIEWS.codes(v), 600); };
+      $('[data-w]', el).onclick = () => (r.sold_at ? waCode(msg, r.shared_phone || r.phone, r.code, r.id) : waAsk(msg, r.phone));
       if ($('[data-sh]', el)) $('[data-sh]', el).onclick = async () => { close(); if (await shareToApp(r, (n) => api('/tickets/share', { body: { zone: S.zone, id: r.id, phone: n } }))) VIEWS.codes(v); };
       const tog = async (dis) => { try { const x = await api('/tickets/disable', { body: { zone: S.zone, ids: [r.id], disabled: dis } }); close(); toast(dis ? 'Code suspendu ✓' : x.renewed ? 'Code remis à neuf ✓' : 'Code réactivé ✓'); VIEWS.codes(v); } catch (x) { oops(x); } };
       if ($('[data-on]', el)) $('[data-on]', el).onclick = () => tog(false);
@@ -1479,7 +1488,7 @@
     sheet(`<div class="tc"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
       <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}${r.commission != null ? ' · tu gagnes ' + F(r.commission) : ''}</div></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>${r.code ? `<button class="btn" data-m>${I('chat')} Envoyer dans Mon Wi-Fi</button>` : ''}<button class="btn ghost" data-x>Fermer</button></div>`,
-    (el, close) => { $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => waAsk(msg, intl); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
+    (el, close) => { $('[data-c]', el).onclick = () => (r.code ? copyCode(msg, r.code) : copy(msg)); $('[data-w]', el).onclick = () => (r.code ? waCode(msg, intl, r.code) : waAsk(msg, intl)); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
   }
   // Envoyer un code vendu dans la conversation « Écrire au gérant » du client : il s'enregistre tout seul dans Mon Wi-Fi
   async function shareInApp(code, phone) {
@@ -1572,9 +1581,9 @@
       const msg = `Votre code Wi-Fi ${S.me?.zone || ''} : ${c.code} (${c.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
       sheet(`<h2 class="code fs-26">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
         <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b>${sharedLine(c)}</div>
-        <div class="stack">${!c.shared_phone && !c.expired && !c.disabled && !c.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+        <div class="stack">${canApp(c) && !c.expired && !c.disabled && !c.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
           ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</div>`, (el, close) => {
-        $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => waAsk(msg, c.phone);
+        $('[data-c]', el).onclick = () => { copyCode(msg, c.code); setTimeout(() => VIEWS.rcodes(v), 600); }; $('[data-w]', el).onclick = () => waCode(msg, c.shared_phone || c.phone, c.code);
         if ($('[data-sh]', el)) $('[data-sh]', el).onclick = async () => { close(); if (await shareToApp(c, (n) => api('/codes/share', { body: { code: c.code, phone: n } }))) VIEWS.rcodes(v); };
         if ($('[data-s]', el)) $('[data-s]', el).onclick = async () => { try { await api('/codes/disable', { body: { code: c.code, disabled: !c.disabled } }); close(); toast('Enregistré ✓'); VIEWS.rcodes(v); } catch (x) { oops(x); } };
       });

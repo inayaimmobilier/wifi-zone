@@ -368,13 +368,14 @@ $('offers').onclick = (e) => {
 // Gérant / grossiste : payer son prix par Wave, sans solde ; le code s'affiche dès que le paiement est reçu
 const telFmt = (n) => { let d = String(n || '').replace(/\D/g, ''); const c = String(ME.dial || '225'); if (d.length > 10 && d.startsWith(c)) d = d.slice(c.length); return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim(); };
 // WhatsApp : demander le numéro, puis ouvrir la conversation avec le message déjà écrit
-function waAsk(msg, phone) {
+async function waAsk(msg, phone, code) {
   const n = prompt('Numéro WhatsApp de la personne (la conversation s\'ouvre avec le message déjà écrit) :', phone ? telFmt(phone) : '');
   if (!n) return;
   let d = n.replace(/\D/g, '').replace(/^00/, ''); const c = String(ME.dial || '225');
   if (d.length < 8) return alert('Numéro WhatsApp invalide');
   if (d.length <= 10 && !d.startsWith(c)) d = c + d;
-  window.open(`https://wa.me/${d}?text=${encodeURIComponent(msg)}`, '_blank');
+  if (code) { try { await api('/codes/share', { code, via: 'wa', phone: d }); } catch (e) { return alert(e.message); } }   // noté « WhatsApp », réservé à ce numéro
+  location.href = `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;   // après une attente, une nouvelle fenêtre serait bloquée
 }
 async function setWaveNumber(ref) {
   const n = prompt('Ton numéro Wave, celui qui envoie l\'argent (seul un paiement fait depuis ce numéro te donnera le code) :', telFmt(ME.wave_payer));
@@ -416,8 +417,8 @@ function showResult(r, phone) {
       <div class="muted">Débité de ton solde : ${F(r.cost)} · tu gagnes ${F(r.commission)}</div>
       <div class="acts"><button type="button" id="cp">Copier</button>
         <button type="button" class="wa" id="wa">WhatsApp</button></div></div>`;
-  $('wa').onclick = () => waAsk(msg, intl);
-  $('cp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('cp').textContent = 'Copié'; });
+  $('wa').onclick = () => waAsk(msg, intl, r.code);
+  $('cp').onclick = () => { navigator.clipboard?.writeText(msg).then(() => { $('cp').textContent = 'Copié'; }); if (r.code) api('/codes/share', { code: r.code, via: 'copy' }).catch(() => {}); };
   $('res').scrollIntoView({ behavior: 'smooth' });
 }
 $('sGo').onclick = async () => {
