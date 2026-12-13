@@ -307,7 +307,8 @@ $('dGo').onclick = async () => {
     const msg = `Ton espace revendeur Wi-Fi ${ME.zone} : ${location.origin}/revendeur.html — identifiant ${r.login}, mot de passe ${r.password}`;
     $('dRes').innerHTML = `<div class="res"><div class="muted">${perms.subs ? 'Grossiste' : 'Revendeur'} créé — donne-lui ces informations (le mot de passe ne sera plus affiché)</div>
       <div class="code" style="font-size:22px">${esc(r.login)}</div><div>Mot de passe : <b style="font-family:monospace;font-size:20px">${esc(r.password)}</b></div>
-      <div class="acts"><button type="button" id="dCp">Copier</button><a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a></div></div>`;
+      <div class="acts"><button type="button" id="dCp">Copier</button><button type="button" class="wa" id="dWa">WhatsApp</button></div></div>`;
+    $('dWa').onclick = () => waAsk(msg, r.phone || '');
     $('dCp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('dCp').textContent = 'Copié'; });
     $('dn').value = ''; $('dp').value = ''; loadSubs();
   } catch (x) { if (x.message !== '401') $('dRes').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
@@ -366,6 +367,15 @@ $('offers').onclick = (e) => {
 };
 // Gérant / grossiste : payer son prix par Wave, sans solde ; le code s'affiche dès que le paiement est reçu
 const telFmt = (n) => { let d = String(n || '').replace(/\D/g, ''); const c = String(ME.dial || '225'); if (d.length > 10 && d.startsWith(c)) d = d.slice(c.length); return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim(); };
+// WhatsApp : demander le numéro, puis ouvrir la conversation avec le message déjà écrit
+function waAsk(msg, phone) {
+  const n = prompt('Numéro WhatsApp de la personne (la conversation s\'ouvre avec le message déjà écrit) :', phone ? telFmt(phone) : '');
+  if (!n) return;
+  let d = n.replace(/\D/g, '').replace(/^00/, ''); const c = String(ME.dial || '225');
+  if (d.length < 8) return alert('Numéro WhatsApp invalide');
+  if (d.length <= 10 && !d.startsWith(c)) d = c + d;
+  window.open(`https://wa.me/${d}?text=${encodeURIComponent(msg)}`, '_blank');
+}
 async function setWaveNumber(ref) {
   const n = prompt('Ton numéro Wave, celui qui envoie l\'argent (seul un paiement fait depuis ce numéro te donnera le code) :', telFmt(ME.wave_payer));
   if (!n) return false;
@@ -407,8 +417,8 @@ function showResult(r, phone) {
       ${r.code ? `<div class="code">${esc(r.code)}</div>` : `<div class="code" style="font-size:24px">${esc(r.account)}</div>`}
       <div class="muted">Débité de ton solde : ${F(r.cost)} · tu gagnes ${F(r.commission)}</div>
       <div class="acts"><button type="button" id="cp">Copier</button>
-        ${intl ? `<a href="https://wa.me/${intl}?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a>`
-               : `<a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank"><button type="button" class="wa">WhatsApp</button></a>`}</div></div>`;
+        <button type="button" class="wa" id="wa">WhatsApp</button></div></div>`;
+  $('wa').onclick = () => waAsk(msg, intl);
   $('cp').onclick = () => navigator.clipboard?.writeText(msg).then(() => { $('cp').textContent = 'Copié'; });
   $('res').scrollIntoView({ behavior: 'smooth' });
 }
