@@ -4625,6 +4625,7 @@ app.get('/api/admin/support', async (req, res) => { const r = await SUP.listWait
 // Paiements Wave par lien : liste (avec la capture) et validation / refus
 const WAVE = {
   async list(zone, all) {
+    const { rows: [zz] } = await db.query("select (wavebiz->>'sid') is not null as auto from zones where id=$1", [zone]).catch(() => ({ rows: [] }));
     const { rows } = await db.query(`select id, ref, method, pricing_label || case when due is not null then ' · payé par le vendeur ' || coalesce((select name from resellers s where s.id=payments.reseller_id), '') else '' end as label,
         coalesce(due, amount) as amount, case when due is not null then coalesce(pay_phone, phone) else phone end as phone, status, created_at, proof_at, case when status='pending' then proof end as proof, review_note, reviewed_by, completed_at,
         (account_id is not null) as recharge, (select code from tickets t where t.id=payments.ticket_id) as code,
@@ -4641,6 +4642,7 @@ const WAVE = {
             and abs(extract(epoch from coalesce(y.proof_at, y.created_at) - coalesce(payments.proof_at, payments.created_at))) < 7200) as near
       from payments where zone_id=$1 and manual and (proof_at is not null or status <> 'pending' or created_at > now() - interval '24 hours')
         and (${all ? "created_at > now() - interval '30 days'" : "status='pending'"})
+        ${zz?.auto && !all ? 'and due is null' : ''}   -- vente d'un vendeur : validée toute seule par Wave Business, jamais à la main
       order by (status='pending') desc, coalesce(proof_at, created_at) desc limit 60`, [zone]).catch(() => ({ rows: [] }));
     return { list: rows, pending: rows.filter((r) => r.status === 'pending').length };
   },
@@ -4777,6 +4779,10 @@ app.delete('/api/admin/wavebiz', async (req, res) => {
 // Vérification : toutes les 45 s, paiements Wave par lien en attente (24 h) comparés à l'historique Wave Business.
 // Même numéro (10 derniers chiffres), montant au moins égal, reçu au plus tôt 10 min avant la demande, jamais déjà utilisé.
 let wbBusy = false;
+// Demandes Wave mises de côté automatiquement (Wave Business connecté) : plus proposées à la validation du gérant,
+// mais un vrai paiement reçu ensuite (bon numéro, bon montant, après la demande) les sert encore pendant 24 h.
+const WB_EXPIRED = 'Paiement Wave non reçu dans les 30 min : vente annulée. Si tu paies quand même, le code arrivera dans « Mes codes ».';
+const WB_DUP = 'Demande en double : un paiement de ce numéro a déjà reçu son code.';
 async function wbCheck() {
   if (wbBusy) return; wbBusy = true;
   try {
@@ -4788,8 +4794,11 @@ async function wbCheck() {
         notify(`⚠️ Wave Business déconnecté — ${z.name}\n${msg}\nReconnecte-le dans le tableau de bord → Paiements par lien : en attendant, valide les paiements Wave à la main.`, z.id).catch(() => {});
       };
       if (!sid) { await off('Session illisible (mot de passe gérant changé ?)'); continue; }
-      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, due, reseller_id, phone, pay_phone, payer_at, created_at from payments where zone_id=$1 and manual and status='pending'
-          and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id]);
+      await db.query(`update payments set status='cancelled', completed_at=now(), review_note=$2 where zone_id=$1 and manual and method='WAVE' and status='pending'
+          and due is not null and wave_tx is null and created_at < now() - interval '30 minutes'`, [z.id, WB_EXPIRED]).catch(() => {});
+      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, due, reseller_id, phone, pay_phone, payer_at, created_at from payments where zone_id=$1 and manual
+          and (status='pending' or (status='cancelled' and review_note in ($2, $3)))
+          and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id, WB_EXPIRED, WB_DUP]);
       // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
       if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;
       let got;
@@ -4813,13 +4822,26 @@ async function wbCheck() {
             // vente d'un vendeur : seul un paiement fait APRÈS la demande (ou après le changement de numéro) compte
             && x.at >= (p.due != null ? new Date(new Date(p.payer_at || p.created_at) - 15e3) : new Date(new Date(p.created_at) - 10 * 60e3))).sort((a, b) => a.at - b.at)[0];
           if (!g) continue;
-          const { rowCount } = await db.query('update payments set wave_tx=$2 where id=$1 and wave_tx is null and status=$3', [p.id, g.tx, 'pending']).catch(() => ({ rowCount: 0 }));
+          // demande mise de côté puis payée quand même : elle reprend et reçoit son code
+          const { rowCount } = await db.query(`update payments set wave_tx=$2, status='pending', completed_at=null, review_note=null where id=$1 and wave_tx is null
+              and (status='pending' or (status='cancelled' and review_note in ($3, $4)))`, [p.id, g.tx, WB_EXPIRED, WB_DUP]).catch(() => ({ rowCount: 0 }));
           if (!rowCount) continue;
           usedSet.add(g.tx); done.add(p.id);
           try { await WAVE.review(z.id, p.id, { action: 'ok' }, 'Wave Business (auto)'); matched++; }
           catch (e) { console.error('wavebiz valider', e.message); }
         }
 
+        // Pas de doublon à valider : une demande servie automatiquement met de côté les autres demandes du même numéro et
+        // du même montant, sans capture, faites avant elle — sauf s'il reste un paiement reçu de ce numéro non encore utilisé.
+        for (const p of pend.filter((q) => done.has(q.id))) {
+          const tel = String((p.due != null ? p.pay_phone : p.phone) || '').replace(/\D/g, '').slice(-10);
+          if (tel.length !== 10 || got.some((x) => !usedSet.has(x.tx) && x.mobile.slice(-10) === tel)) continue;
+          await db.query(`update payments set status='cancelled', completed_at=now(), review_note=$5 where zone_id=$1 and manual and method='WAVE'
+              and status='pending' and wave_tx is null and proof_at is null and id<>$2 and created_at <= $3 and created_at > now() - interval '24 hours'
+              and coalesce(due, amount)=$4 and reseller_id is not distinct from $6
+              and right(regexp_replace(coalesce(case when due is not null then pay_phone else phone end, ''), '\\D', '', 'g'), 10)=$7`,
+            [z.id, p.id, p.created_at, Number(p.amount), WB_DUP, p.reseller_id || null, tel]).catch((e) => console.error('doublons wave', e.message));
+        }
         // diagnostic pour le gérant : paiements Wave reçus qui ne correspondent à aucune demande
         w.unmatched = got.filter((x) => !usedSet.has(x.tx) && x.at > Date.now() - 6 * 3600e3).slice(0, 5)
           .map((x) => ({ at: x.at, amount: x.amount, tel: '…' + x.mobile.slice(-4) }));
