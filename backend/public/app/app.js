@@ -642,6 +642,7 @@
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
           ${p.subs ? it('rsubs', 'store', S.me?.manager ? 'Mon équipe' : 'Mes revendeurs', S.me?.manager ? 'Grossistes et revendeurs, solde, droits' : 'Créer, transférer du solde, droits') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
+          ${S.me?.wave_sell ? it('wavenum', 'wallet', 'Mon numéro Wave', S.me.wave_payer ? 'Je paie depuis le ' + esc(telFmt(S.me.wave_payer, S.me.dial)) : 'À déclarer pour vendre en payant par Wave') : ''}
           ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
           <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
         <p class="note tc mt-18"><span id="appver"></span> · WiFi Pro · ${(S.me?.manager ? 'gérant de la zone' : S.me?.level === 2 ? 'revendeur' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur')}</p>`;
@@ -653,6 +654,7 @@
       if (s === 'logout') { if (await confirmSheet('Se déconnecter ?', 'Tu devras retaper ton identifiant et ton mot de passe.', 'Se déconnecter', true)) logout('', true); return; }
       if (s === 'full') { location.href = '/admin.html#home'; return; }
       if (s === 'qrwifi') { location.href = '/qr-wifi.html?zone=' + encodeURIComponent(S.zone || ''); return; }
+      if (s === 'wavenum') { if (await setWaveNumber(S.me)) VIEWS.more(v); return; }
       go('more', s);
     };
   };
@@ -1392,6 +1394,7 @@
 
   // ====================================================================== VENDEURS
   async function loadMe() { S.me = await api('/me'); return S.me; }
+  const telFmt = (n, dial) => { let d = String(n || '').replace(/\D/g, ''); const c = String(dial || '225'); if (d.length > 10 && d.startsWith(c)) d = d.slice(c.length); return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim(); };
   function balanceCard(me) {
     const p = me.perms || {};
     return `<div class="kpis"><div class="kpi hero tap" data-go="more" data-sub="rmoves"><small>Mon solde</small><b>${F(me.balance)}</b>
@@ -1405,18 +1408,18 @@
       sheet(`<h2>Vendre « ${esc(o.label)} » — ${F(o.price)}</h2><div class="sub">Tu paies ${F(o.cost)} au lieu de ${F(o.price)} : encaisse ${F(o.price)} auprès du client, tu gagnes ${F(o.price - o.cost)}.</div>
         <div class="stack"><button class="btn" data-w>Payer ${F(o.cost)} par Wave</button>
         <button class="btn soft" data-b ${me.balance + (me.perms?.overdraft || 0) < o.cost ? 'disabled' : ''}>Prendre sur mon solde (${F(me.balance)})</button>
-        <button class="btn ghost" data-wn>${me.wave_payer ? `Mon numéro Wave : ${esc(me.wave_payer)} · changer` : 'Déclarer mon numéro Wave'}</button>
+        <button class="btn ghost" data-wn>${me.wave_payer ? `Je paie depuis le ${esc(telFmt(me.wave_payer, me.dial))} · changer` : 'Déclarer mon numéro Wave'}</button>
         <button class="btn ghost" data-n>Annuler</button></div>`, (el, close) => {
         $('[data-wn]', el).onclick = async () => { close(); if (await setWaveNumber(me)) res(await sellHow(o, me)); else res(null); };
         $('[data-w]', el).onclick = () => { close(); res('wave'); }; $('[data-b]', el).onclick = () => { close(); res('balance'); }; $('[data-n]', el).onclick = () => { close(); res(null); };
       });
     });
   }
-  async function setWaveNumber(me) {
-    const n = await promptSheet('Mon numéro Wave', 'Numéro Wave avec lequel tu paies', { type: 'tel', inputmode: 'tel', value: me.wave_payer || '', ok: 'Enregistrer',
-      sub: 'Seul un paiement fait depuis ce numéro te donnera le code. Tu pourras le changer pour tes prochaines ventes.' });
+  async function setWaveNumber(me, ref) {
+    const n = await promptSheet('Mon numéro Wave', 'Numéro Wave avec lequel tu paies', { type: 'tel', inputmode: 'tel', value: telFmt(me.wave_payer, me.dial), ok: 'Enregistrer',
+      sub: 'Le numéro de TON compte Wave, celui qui envoie l\'argent. Seul un paiement fait depuis ce numéro te donnera le code.' });
     if (!n) return false;
-    try { const x = await api('/wave-number', { body: { phone: n } }); me.wave_payer = x.wave_payer; if (S.me) S.me.wave_payer = x.wave_payer; toast('Numéro Wave enregistré'); return true; } catch (e) { oops(e); return false; }
+    try { const x = await api(ref ? `/sell-wave/${ref}/payer` : '/wave-number', { body: { phone: n } }); me.wave_payer = x.wave_payer; if (S.me) S.me.wave_payer = x.wave_payer; toast('Numéro Wave enregistré'); return true; } catch (e) { oops(e); return false; }
   }
   async function waveSale(o, phone, me, v) {
     // numéro Wave déclaré une fois : seul un paiement fait depuis ce numéro donne le code
@@ -1424,13 +1427,15 @@
     let w; try { w = await api('/sell-wave', { body: { pricingId: o.id, phone } }); } catch (x) { oops(x); return; }
     let stop = false, t = null;
     const openWave = () => { if (w.url) location.href = w.url; };   // l'application Wave s'ouvre, montant déjà rempli
-    sheet(`<h2>Paie ${F(w.due)} par Wave</h2><div class="sub">« ${esc(w.label)} ». Paie <b>exactement ${F(w.due)}</b>, <b>uniquement depuis ton numéro Wave ${esc(w.payer)}</b> : un autre numéro ou un autre montant ne donne pas de code. Le code s'affiche ici dès que le paiement est reçu.</div>
+    sheet(`<h2>Paie ${F(w.due)} par Wave</h2><div class="sub">« ${esc(w.label)} ». Paie <b>exactement ${F(w.due)}</b> : un autre montant ou un autre numéro ne donne pas de code. Le code s'affiche ici dès que le paiement est reçu.</div>
+      <div class="card mt-10"><div class="note">Tu paies depuis ton numéro Wave</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b class="code fs-20" data-me>${esc(telFmt(w.payer, me.dial))}</b><button class="btn soft" style="width:auto" data-pn>Changer</button></div></div>
       ${w.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(w.due)}</button>` : ''}
-      ${w.num ? `<div class="card mt-10 tc"><div class="note">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} par Wave au</div><div class="bigcode code fs-22">${esc(w.num)}</div><button class="btn soft mt-10" data-cn>Copier le numéro</button></div>` : ''}
+      ${w.num ? `<div class="card mt-10 tc"><div class="note">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} au numéro Wave de ${esc(me.zone || 'la zone')} (celui qui reçoit)</div><div class="bigcode code fs-22">${esc(telFmt(w.num, me.dial))}</div><button class="btn soft mt-10" data-cn>Copier le numéro</button></div>` : ''}
       <div class="note tc mt-12" data-st>En attente du paiement…</div><div class="stack"><button class="btn ghost" data-x>Annuler cette vente</button>
       </div>`, (el, close) => {
       if ($('[data-ow]', el)) $('[data-ow]', el).onclick = openWave;
       if ($('[data-cn]', el)) $('[data-cn]', el).onclick = () => copy(w.num);
+      $('[data-pn]', el).onclick = async () => { if (await setWaveNumber(me, w.ref)) { w.payer = me.wave_payer; $('[data-me]', el).textContent = telFmt(w.payer, me.dial); $('[data-st]', el).textContent = 'Numéro changé : paie maintenant depuis ce numéro.'; } };
       $('[data-x]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); close(); toast('Vente annulée'); };
       const poll = async () => {
         if (stop || !document.body.contains(el)) return;

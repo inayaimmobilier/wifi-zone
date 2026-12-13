@@ -530,6 +530,7 @@ const migrated = (async () => {
     'alter table payments add column if not exists mgr_commission integer not null default 0',
     // vente payée par Wave par le vendeur (gérant, grossiste) : il paie « due » (prix − sa commission), pas le prix
     'alter table payments add column if not exists due integer',
+    'alter table payments add column if not exists payer_at timestamptz',   // numéro Wave du vendeur changé pendant le paiement
     'alter table resellers add column if not exists wave_number text',   // numéro Wave déclaré par le vendeur (seul numéro accepté)
     'alter table payments add column if not exists shares_at timestamptz',
     // Vente sans vendeur (en ligne, comptoir, ticket papier du propriétaire) : la commission du gérant est créditée sur son solde
@@ -3611,6 +3612,15 @@ app.post('/api/reseller/wave-number', async (req, res) => {
   await db.query('update resellers set wave_number=$2 where id=$1', [req.rs.id, tel]);
   res.json({ ok: true, wave_payer: tel });
 });
+// Changer de numéro Wave pendant le paiement : la vente en attente attend désormais ce numéro (paiement fait après le changement)
+app.post('/api/reseller/sell-wave/:ref/payer', async (req, res) => {
+  const tel = normalizePhone(req.body?.phone || '', req.rs.dial_code);
+  if (!tel) return res.status(400).json({ error: 'Numéro Wave invalide' });
+  const { rowCount } = await db.query("update payments set pay_phone=$3, payer_at=now() where ref=$1 and reseller_id=$2 and due is not null and status='pending' and wave_tx is null", [String(req.params.ref), req.rs.id, tel]);
+  if (!rowCount) return res.status(404).json({ error: 'Vente introuvable ou déjà traitée' });
+  await db.query('update resellers set wave_number=$2 where id=$1', [req.rs.id, tel]);
+  res.json({ ok: true, wave_payer: tel });
+});
 app.post('/api/reseller/sell-wave/:ref/cancel', async (req, res) => {
   const { rowCount } = await db.query(`update payments set status='cancelled', completed_at=now() where ref=$1 and reseller_id=$2 and due is not null
       and status='pending' and wave_tx is null`, [String(req.params.ref), req.rs.id]).catch(() => ({ rowCount: 0 }));
@@ -4719,7 +4729,7 @@ async function wbCheck() {
         notify(`⚠️ Wave Business déconnecté — ${z.name}\n${msg}\nReconnecte-le dans le tableau de bord → Paiements par lien : en attendant, valide les paiements Wave à la main.`, z.id).catch(() => {});
       };
       if (!sid) { await off('Session illisible (mot de passe gérant changé ?)'); continue; }
-      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, due, reseller_id, phone, pay_phone, created_at from payments where zone_id=$1 and manual and status='pending'
+      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, due, reseller_id, phone, pay_phone, payer_at, created_at from payments where zone_id=$1 and manual and status='pending'
           and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id]);
       // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
       if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;
@@ -4741,7 +4751,8 @@ async function wbCheck() {
           const g = got.filter((x) => !usedSet.has(x.tx) && tels.includes(x.mobile.slice(-10))
             // vente d'un vendeur : montant EXACT (prix moins sa commission) ; client : le montant du forfait ou plus
             && (p.due != null ? x.amount === Number(p.amount) : x.amount >= Number(p.amount))
-            && x.at >= new Date(new Date(p.created_at) - 10 * 60e3)).sort((a, b) => a.at - b.at)[0];
+            // vente d'un vendeur : seul un paiement fait APRÈS la demande (ou après le changement de numéro) compte
+            && x.at >= (p.due != null ? new Date(new Date(p.payer_at || p.created_at) - 15e3) : new Date(new Date(p.created_at) - 10 * 60e3))).sort((a, b) => a.at - b.at)[0];
           if (!g) continue;
           const { rowCount } = await db.query('update payments set wave_tx=$2 where id=$1 and wave_tx is null and status=$3', [p.id, g.tx, 'pending']).catch(() => ({ rowCount: 0 }));
           if (!rowCount) continue;
