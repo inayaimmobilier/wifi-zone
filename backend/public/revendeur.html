@@ -366,7 +366,7 @@ $('offers').onclick = (e) => {
 };
 // Gérant / grossiste : payer son prix par Wave, sans solde ; le code s'affiche dès que le paiement est reçu
 async function waveSale(o, phone) {
-  const payer = prompt(`Tu vas payer ${F(o.cost)} par Wave pour « ${o.label} ».\nTon numéro Wave (celui qui va payer) :`, localStorage.getItem('rs_wave_payer') || ME.wave_payer || '');
+  const payer = localStorage.getItem('rs_wave_payer') || prompt(`Tu vas payer ${F(o.cost)} par Wave pour « ${o.label} ».\nTon numéro Wave (celui qui va payer) :`, ME.wave_payer || '');
   if (!payer) return;
   err('sErr'); $('sGo').disabled = true;
   let w; try { w = await api('/sell-wave', { pricingId: o.id, phone, payer }); localStorage.setItem('rs_wave_payer', payer); }
@@ -376,6 +376,7 @@ async function waveSale(o, phone) {
     ${w.num ? `<div style="margin-top:8px">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} par Wave au <b class="code">${esc(w.num)}</b></div>` : ''}
     <div class="muted" id="wSt" style="margin-top:8px">En attente du paiement…</div><div class="acts"><button type="button" class="ghost" id="wX">Annuler cette vente</button></div></div>`;
   $('res').scrollIntoView({ behavior: 'smooth' }); $('sGo').disabled = false;
+  if (w.url) window.open(w.url, '_blank');   // l'application Wave s'ouvre, montant déjà rempli (sinon : bouton ci-dessus)
   let stop = false;
   $('wX').onclick = async () => { stop = true; await api(`/sell-wave/${w.ref}/cancel`, {}).catch(() => {}); $('res').innerHTML = ''; };
   const poll = async () => {

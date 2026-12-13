@@ -863,6 +863,18 @@ const PAY_OPS_DEFAULT = { orange: true, mtn: true, moov: true, wave: true };
 const payOps = (z) => ({ ...PAY_OPS_DEFAULT, ...(z?.pay_ops || {}) });
 const WAVE_LINK_RE = /^https:\/\/pay\.wave\.com\/[A-Za-z0-9_\-/]{3,200}\/?(\?[A-Za-z0-9_=&.\-]{0,100})?$/;
 // lien Wave avec le montant du forfait (le client n'a plus qu'à confirmer dans son application Wave)
+// Lien Wave « marchand » (https://pay.wave.com/m/M_…/c/ci/) : le même lien sert pour n'importe quel montant (?amount=…).
+// Retrouvé dans le lien général de la zone, sinon dans les liens déjà enregistrés pour les forfaits.
+const WAVE_MERCHANT_RE = /^https:\/\/pay\.wave\.com\/m\/[A-Za-z0-9_-]+\/c\/[a-z]{2}\/?$/;
+async function waveMerchantLink(z) {
+  const bases = [z.wave_link];
+  const { rows } = await db.query("select pay_links->>'wave' as l from pricings where zone_id=$1 and pay_links->>'wave' is not null order by active desc, archived, sort", [z.id]).catch(() => ({ rows: [] }));
+  bases.push(...rows.map((r) => r.l));
+  for (const l of bases) {
+    try { const u = new URL(String(l || '')); u.search = ''; u.hash = ''; const s = u.toString(); if (WAVE_MERCHANT_RE.test(s)) return s; } catch (e) {}
+  }
+  return null;
+}
 function waveUrl(link, amount) {
   const u = new URL(link);
   if (!u.searchParams.has('amount')) u.searchParams.set('amount', String(amount));
@@ -3567,12 +3579,14 @@ app.post('/api/reseller/sell-wave', rateLimit({ windowMs: 60_000, max: 10 }), as
     if (!payer) throw new Error('Indique le numéro Wave avec lequel tu vas payer.');
     let tel = '';
     if (String(b.phone || '').replace(/\D/g, '')) { tel = normalizePhone(b.phone, z.dial_code); if (!tel) throw new Error('Numéro du client invalide'); }
+    // lien Wave lu AVANT la transaction (une seule connexion à la fois)
+    const base = await waveMerchantLink(z), num = payNums(z).wave || null;
+    if (!base && !num) throw new Error("Le paiement Wave de la zone n'est pas configuré : demande au propriétaire d'enregistrer le lien Wave de la zone.");
     await c.query('begin');
     const { rows: [me] } = await c.query('select id, name, commission_pct, parent_id from resellers where id=$1', [r.id]);
     const { parent, top } = await upline(c, me);
     const { cost, commission, pShare, tShare } = shares(p.price, me, parent, top);
-    const url = z.wave_link ? waveUrl(z.wave_link, cost) : null, num = payNums(z).wave || null;
-    if (!url && !num) throw new Error("Le paiement Wave de la zone n'est pas configuré : demande au propriétaire.");
+    const url = base ? waveUrl(base, cost) : null;
     const ref = 'WV' + crypto.randomBytes(12).toString('hex').toUpperCase();
     await c.query(`insert into payments(zone_id,pricing_id,pricing_label,amount,phone,pay_phone,ref,manual,method,reseller_id,commission,parent_commission,mgr_commission,due)
        values($1,$2,$3,$4,$5,$6,$7,true,'WAVE',$8,$9,$10,$11,$12)`, [z.id, p.id, p.label, p.price, tel, payer, ref, r.id, commission, pShare, tShare, cost]);

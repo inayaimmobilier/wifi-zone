@@ -1411,14 +1411,19 @@
     });
   }
   async function waveSale(o, phone, me, v) {
-    const payer = await promptSheet('Payer par Wave', 'Ton numéro Wave (celui qui va payer)', { type: 'tel', inputmode: 'tel', value: store.get('wp_wave_payer') || me.wave_payer || '', ok: 'Continuer', sub: `Tu vas payer ${F(o.cost)} pour « ${o.label} ».` });
+    // numéro Wave demandé la première fois seulement (modifiable ensuite depuis l'écran d'attente)
+    const payer = store.get('wp_wave_payer') || await promptSheet('Payer par Wave', 'Ton numéro Wave (celui qui va payer)', { type: 'tel', inputmode: 'tel', value: me.wave_payer || '', ok: 'Continuer', sub: `Tu vas payer ${F(o.cost)} pour « ${o.label} ». Ce numéro sert à reconnaître ton paiement.` });
     if (!payer) return;
     let w; try { w = await api('/sell-wave', { body: { pricingId: o.id, phone, payer } }); store.set('wp_wave_payer', payer); } catch (x) { oops(x); return; }
     let stop = false, t = null;
+    const openWave = () => { if (w.url) location.href = w.url; };   // l'application Wave s'ouvre, montant déjà rempli
     sheet(`<h2>Paie ${F(w.due)} par Wave</h2><div class="sub">« ${esc(w.label)} » · depuis le numéro Wave ${esc(w.payer)}. Le code s'affiche ici tout seul dès que le paiement est reçu.</div>
-      ${w.url ? `<a class="btn" href="${esc(w.url)}" target="_blank" rel="noopener">Ouvrir Wave et payer ${F(w.due)}</a>` : ''}
+      ${w.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(w.due)}</button>` : ''}
       ${w.num ? `<div class="card mt-10 tc"><div class="note">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} par Wave au</div><div class="bigcode code fs-22">${esc(w.num)}</div><button class="btn soft mt-10" data-cn>Copier le numéro</button></div>` : ''}
-      <div class="note tc mt-12" data-st>En attente du paiement…</div><div class="stack"><button class="btn ghost" data-x>Annuler cette vente</button></div>`, (el, close) => {
+      <div class="note tc mt-12" data-st>En attente du paiement…</div><div class="stack"><button class="btn ghost" data-x>Annuler cette vente</button>
+      <button class="btn ghost" data-pn>Mon numéro Wave : ${esc(w.payer)} · changer</button></div>`, (el, close) => {
+      if ($('[data-ow]', el)) $('[data-ow]', el).onclick = openWave;
+      $('[data-pn]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); store.set('wp_wave_payer', null); close(); waveSale(o, phone, me, v); };
       if ($('[data-cn]', el)) $('[data-cn]', el).onclick = () => copy(w.num);
       $('[data-x]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); close(); toast('Vente annulée'); };
       const poll = async () => {
@@ -1432,6 +1437,7 @@
         t = setTimeout(poll, document.hidden ? 15000 : 4000);
       };
       t = setTimeout(poll, 4000);
+      setTimeout(openWave, 400);   // Wave s'ouvre tout de suite ; au retour, le code s'affiche ici
     });
   }
   function saleResult(r, phone, me) {
