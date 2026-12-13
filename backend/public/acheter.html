@@ -43,16 +43,83 @@
   .opl{width:30px;height:30px;border-radius:6px;display:grid;place-items:center;color:#fff;font:700 12px var(--f-disp);flex:none}
   .steps{margin:8px 0 12px;padding-left:20px;line-height:1.5;font-size:14.5px}.steps li{margin:4px 0}
   #man .big{font:700 24px/1.15 var(--f-disp);text-align:center;margin:4px 0}
+  .acc{font-family:inherit;letter-spacing:0;text-transform:none;color:var(--txt)}
+  /* ---- site smartconnection.app : mêmes éléments que le portail du Wi-Fi (en-tête, service client, onglets, aide) */
+  .hero{margin:-14px -16px 14px;padding:22px 16px 18px;text-align:center;background:var(--hero,var(--c1));color:var(--hero-ink,#fff)}
+  .hero img{display:block;max-width:150px;max-height:84px;margin:0 auto 8px;border-radius:12px;object-fit:contain}
+  .hero svg.wf{width:52px;height:52px;margin:0 auto 4px;display:block;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round}
+  .hero h1{color:inherit;text-align:center;margin:0;font-size:28px}
+  .hero .tg{margin:4px 0 10px;font-size:14px;opacity:.9}
+  .hero .pill{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.16);padding:5px 12px;border-radius:999px;font-size:13px;font-weight:700}
+  .hero .pill i{width:8px;height:8px;border-radius:50%;background:#7CF0B5}
+  .notice{background:var(--c2);color:var(--c2-ink);border-radius:10px;padding:11px 14px;font-weight:700;text-align:center;margin-bottom:12px;line-height:1.4}
+  .help{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--txt);border:2px solid var(--c2)}
+  .help .ic{flex:0 0 44px;height:44px;border-radius:50%;background:var(--c2);color:var(--c2-ink);display:grid;place-items:center}
+  .help small{display:block;font:700 12px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .help b{display:block;font:700 24px var(--f-disp);letter-spacing:.04em;white-space:nowrap}
+  .tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--line);border-radius:12px;padding:4px;margin-bottom:12px}
+  .tabs button{border:0;background:none;color:var(--muted);font:700 16px var(--f-disp);letter-spacing:.04em;padding:11px 4px;border-radius:9px;cursor:pointer;min-height:44px}
+  .tabs button.on{background:var(--card);color:var(--c1-ink);box-shadow:0 1px 4px rgba(0,0,0,.1)}
+  .hint{color:var(--muted);font-size:14px;margin:0 0 10px}
+  .codein{font:700 26px var(--f-mono);letter-spacing:.3em;text-align:center;text-transform:uppercase}
+  .soft{background:none;color:var(--c1-ink);border:2px solid var(--line);font-size:16px}
+  .tile{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--txt)}
+  .tile .ic{flex:0 0 40px;height:40px;border-radius:10px;background:rgba(18,107,87,.12);color:var(--c1-ink);display:grid;place-items:center}
+  .tile .tx{flex:1;font-size:13.5px;color:var(--muted)}.tile .tx b{color:var(--txt);font-size:15px}
+  .tile .go{font:700 15px var(--f-disp);color:var(--c1-ink);white-space:nowrap}
+  details summary{cursor:pointer;font:700 17px var(--f-disp);letter-spacing:.03em;list-style:none;display:flex;justify-content:space-between}
+  details summary::after{content:"+";color:var(--c1-ink)}details[open] summary::after{content:"−"}
+  details summary::-webkit-details-marker{display:none}
+  .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);box-shadow:0 -4px 18px rgba(0,0,0,.12)}
+  .dock a{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;min-height:48px;font:700 17px var(--f-disp);text-decoration:none;color:#fff;background:var(--c1)}
+  .dock a.wa{background:#25D366;color:#06301A}
+  body.has-dock{padding-bottom:84px}
 </style></head>
 <body><div class="wrap">
   <a id="mwBack" href="/client/" hidden style="display:inline-block;margin:0 0 6px;padding:11px 0;font-weight:700;text-decoration:none">← Mon Wi-Fi</a>
+  <header class="hero" id="hero" hidden>
+    <svg class="wf" id="heroIc" viewBox="0 0 64 64" aria-hidden="true"><path d="M10 26a32 32 0 0 1 44 0"/><path d="M18 34a20 20 0 0 1 28 0"/><path d="M25 42a9 9 0 0 1 14 0"/><circle cx="32" cy="50" r="3" fill="currentColor"/></svg>
+    <h1 id="hName">Wi-Fi</h1>
+    <p class="tg" id="hTag"></p>
+    <span class="pill"><i></i><span id="hLive">Réseau en ligne</span></span>
+  </header>
+  <div class="notice" id="notice" hidden></div>
+  <a class="card help" id="help" href="#" hidden>
+    <span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span>
+    <span><small>Service client · Appel &amp; WhatsApp</small><b id="helpNum">—</b><span class="muted" style="font-size:12.5px">Un souci, un code perdu ? Touche le numéro pour appeler.</span></span>
+  </a>
+  <div class="tabs" id="tabs" role="tablist" hidden>
+    <button type="button" data-t="buy" class="on">Acheter</button>
+    <button type="button" data-t="code">J'ai un code</button>
+    <button type="button" data-t="acc">Compte</button>
+  </div>
+  <section id="p-code" hidden>
+    <div class="card">
+      <p class="hint">Tape le code reçu après ton paiement ou écrit sur ton ticket papier.</p>
+      <input id="cIn" class="codein" maxlength="10" placeholder="CODE" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
+      <button class="btn" type="button" id="cGo">Me connecter</button>
+      <p class="muted" id="cNote" style="margin:10px 0 0;font-size:13.5px">Ton téléphone doit être connecté au Wi-Fi de la zone.</p>
+      <a class="btn soft" id="cFound" href="retrouver.html">J'ai payé : retrouver mon code</a>
+    </div>
+  </section>
+  <section id="p-acc" hidden>
+    <div class="card">
+      <p class="hint">Tu as un compte client ? Entre ton identifiant et ton mot de passe : ton crédit de temps est gardé d'une fois sur l'autre.</p>
+      <input id="aUser" placeholder="Identifiant (ex : 0707840431)" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" style="margin-bottom:10px">
+      <input id="aPass" type="password" placeholder="Mot de passe" autocomplete="current-password">
+      <button class="btn" type="button" id="aGo">Me connecter</button>
+      <p class="muted" style="margin:10px 0 0;font-size:13.5px">Ton téléphone doit être connecté au Wi-Fi de la zone.</p>
+      <button class="btn soft" type="button" id="aRe">Recharger mon compte</button>
+    </div>
+  </section>
+  <section id="p-buy">
   <h1 id="zname">Wi-Fi</h1>
-  <p class="sub">Paiement Mobile Money · ton code s'affiche tout de suite</p>
+  <p class="sub" id="zsub">Paie par Mobile Money ou Wave : ton code s'affiche ici dès que le paiement est confirmé.</p>
   <div class="pick none" id="pick">Choisis ton forfait ci-dessous</div>
   <div id="plans"><div class="oh" id="oh">Tous les forfaits</div>
   <div class="olist"><div id="offers"></div><div class="omore" id="omore" hidden>Fais défiler pour voir tous les forfaits</div></div></div>
   <div class="card" id="accBox">
-    <label class="acc"><input type="checkbox" id="isAcc" style="width:auto;margin:0"> Recharger mon compte client</label>
+    <label class="acc"><input type="checkbox" id="isAcc" style="width:auto;margin:0"> Recharger mon compte client (au lieu d'acheter un code)</label>
     <div id="accField" hidden style="margin-top:8px">
       <label for="acc">Identifiant du compte</label>
       <input id="acc" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Ex : 0707840431">
@@ -61,19 +128,44 @@
   </div>
   <div class="card" id="payCard">
     <div id="opsBox" hidden><label>Choisis ton moyen de paiement</label><div class="ops" id="ops"></div></div>
-    <label for="phone" id="phoneLbl">Votre numéro Mobile Money</label>
+    <label for="phone" id="phoneLbl">Ton numéro Mobile Money</label>
     <input id="phone" type="tel" inputmode="numeric" placeholder="07 00 00 00 00" autocomplete="tel">
-    <button id="pay" class="btn alt" disabled>Choisissez un forfait</button>
+    <button id="pay" class="btn alt" disabled>Choisis un forfait</button>
+    <p id="cpNote" class="muted center" hidden style="margin:8px 0 0;font-size:13.5px">Tu recevras une demande de confirmation sur ton téléphone : valide-la.</p>
     <div id="err"></div>
     <button id="waPay" class="btn" type="button" hidden style="margin-top:10px;background:#1FA855;color:#04230F">Payer via WhatsApp</button>
     <p id="waNote" class="muted" hidden style="margin:6px 0 0;font-size:13.5px;text-align:center">WhatsApp s'ouvre avec ton forfait : le gérant te répond pour le paiement et t'envoie ton code.</p>
-    <a id="supLnk" href="#" class="btn" style="margin-top:10px;background:none;color:var(--c1-ink);border:2px solid var(--c1-ink);text-decoration:none">Écrire au gérant (gratuit, sans forfait)</a>
   </div>
   <div class="card" id="man" hidden></div>
   <div id="plansBelow"></div>
-  <p class="center muted">Vous recevrez une demande de confirmation sur votre téléphone.<br>
-    <a id="rec" href="retrouver.html">Retrouver un ticket déjà payé</a></p>
+  </section>
+  <div class="card" id="how" hidden>
+    <details>
+      <summary>Comment ça marche ?</summary>
+      <ol class="steps">
+        <li>Choisis ton forfait, puis ton moyen de paiement.</li>
+        <li>Orange, MTN, Moov : valide la demande reçue sur ton téléphone. Wave : paie dans l'application Wave, depuis le numéro que tu as indiqué.</li>
+        <li>Ton code s'affiche ici dès que le paiement est confirmé. Copie-le ou enregistre-le en image.</li>
+        <li id="howWifi">Connecte-toi au Wi-Fi de la zone, puis touche « Me connecter avec ce code ».</li>
+      </ol>
+    </details>
+  </div>
+  <div class="card tile" id="mwApp" hidden>
+    <span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></span>
+    <span class="tx"><b>Mon Wi-Fi, l'application</b><br>Ton temps, tes données, tes recharges et les promos, même sans forfait.</span>
+    <a class="go" id="mwGet" href="/client/">Ouvrir</a>
+  </div>
+  <a class="card tile" id="supLnk" href="#">
+    <span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>
+    <span class="tx"><b>Écrire au gérant</b><br>Gratuit, même sans forfait : il te répond ici.</span><span class="go">›</span>
+  </a>
+  <p class="center muted"><a id="rec" href="retrouver.html">J'ai payé : retrouver mon code</a>
+    <span id="foot" hidden><br>Tickets papier aussi disponibles chez nos revendeurs.</span></p>
 </div>
+<nav class="dock" id="dock" hidden>
+  <a id="dCall" href="#">Appeler</a>
+  <a class="wa" id="dWa" href="#" target="_blank" rel="noopener">WhatsApp</a>
+</nav>
 <script>
 const q = new URLSearchParams(location.search);
 const zoneId = q.get('zone'), login = q.get('login') || '';
@@ -94,7 +186,7 @@ let OFFERS = [], ZONE = {};
 // Payer via WhatsApp : l'essai gratuit du routeur s'active (pour que le message parte), puis la page wa.html ouvre WhatsApp
 // avec le forfait et le prix déjà écrits. Sans essai gratuit, on va directement sur wa.html.
 el('waPay').onclick = () => {
-  if (!chosen) return err('Choisissez d\'abord un forfait.');
+  if (!chosen) return err('Choisis d\'abord un forfait.');
   const where = ZONE.name ? ' (' + ZONE.name + (ZONE.locality ? ', ' + ZONE.locality : '') + ')' : '';
   const acc = accMode() && el('acc').value.trim() ? ' pour recharger le compte « ' + el('acc').value.trim() + ' »' : '';
   const text = 'Bonjour, je veux acheter le forfait Wi-Fi « ' + chosen.label + ' » à ' + fcfa(chosen.price) + where + acc +
@@ -106,19 +198,88 @@ el('waPay').onclick = () => {
     : page;
 };
 const accMode = () => el('isAcc').checked;
+// ---- Site smartconnection.app (ouvert hors du portail du Wi-Fi et hors de l'application) : la page reprend tous les éléments
+// du portail : en-tête de la zone, annonce, service client, onglets Acheter / J'ai un code / Compte, aide, application, contact.
+// « Me connecter » passe par le portail du routeur (http://login.wifi) : il faut être sur le Wi-Fi de la zone.
+const SITE_MODE = !q.get('mac') && !/^https?:\/\//.test(login) && !window.Capacitor;
+const HS = 'http://login.wifi/login';
+function tab(t) {
+  document.querySelectorAll('#tabs [data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+  ['buy', 'code', 'acc'].forEach((k) => { el('p-' + k).hidden = k !== t; });
+  if (t === 'code') el('cIn').focus();
+  if (t === 'acc') el(el('aUser').value ? 'aPass' : 'aUser').focus();
+  try { history.replaceState(null, '', location.pathname + location.search + (t === 'buy' ? '' : '#' + t)); } catch (e) {}
+}
+function sitePortal(d) {
+  const z = d.zone, p = z.portal || {};
+  document.body.classList.add('site');
+  el('hero').hidden = el('tabs').hidden = el('how').hidden = el('mwApp').hidden = el('foot').hidden = false;
+  el('zname').hidden = true; el('zsub').style.marginTop = '0';
+  el('hName').textContent = z.name;
+  el('hTag').textContent = [p.tagline || 'Internet rapide par satellite', z.locality].filter(Boolean).join(' · ');
+  const n = d.offers.filter((o) => o.available).length;
+  el('hLive').textContent = n ? 'Réseau en ligne · ' + n + (n > 1 ? ' forfaits dispo' : ' forfait dispo') : 'Réseau en ligne';
+  if (/^#[0-9a-f]{6}$/i.test(p.color || '')) {   // couleur de la zone (Tableau de bord > Portail), texte lisible dessus
+    const v = parseInt(p.color.slice(1), 16), l = 0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255);
+    document.documentElement.style.setProperty('--hero', p.color);
+    document.documentElement.style.setProperty('--hero-ink', l > 160 ? '#16150F' : '#fff');
+  }
+  if (/^data:image\/(png|jpeg|webp);base64,/.test(p.logo || '')) { const i = new Image(); i.src = p.logo; i.alt = ''; el('heroIc').replaceWith(i); }
+  if (p.notice) { el('notice').textContent = p.notice; el('notice').hidden = false; }
+  if (z.ssid) {
+    el('cNote').textContent = 'Ton téléphone doit être connecté au Wi-Fi « ' + z.ssid + ' ».';
+    el('howWifi').textContent = 'Connecte-toi au Wi-Fi « ' + z.ssid + ' », puis touche « Me connecter avec ce code ».';
+  }
+  const tel = String(z.support_phone || '').replace(/\D/g, '');
+  if (tel.length >= 8) {
+    const dial = String(z.dial_code || '225'), loc = (tel.startsWith(dial) && tel.length > dial.length + 6 ? tel.slice(dial.length) : tel).replace(/(\d{2})(?=\d)/g, '$1 ');
+    const wa = 'https://wa.me/' + tel + '?text=' + encodeURIComponent('Bonjour, je veux acheter un code Wi-Fi (' + z.name + (z.locality ? ', ' + z.locality : '') + '). Merci !');
+    el('helpNum').textContent = loc; el('help').href = el('dCall').href = 'tel:+' + tel; el('dWa').href = wa;
+    el('help').hidden = el('dock').hidden = false; document.body.classList.add('has-dock');
+  }
+  if (/android/i.test(navigator.userAgent)) { el('mwGet').href = '/client/MonWiFi.apk'; el('mwGet').textContent = 'Télécharger'; }
+  else el('mwGet').href = '/client/?zone=' + encodeURIComponent(zoneId);
+  el('cFound').href = el('rec').href;
+  if (!accMode()) el('accBox').hidden = true;   // la recharge de compte passe par l'onglet « Compte »
+  try { el('aUser').value = localStorage.getItem('dernier_compte') || ''; } catch (e) {}
+  const h = location.hash.slice(1);
+  if (!q.has('compte') && !q.has('offer') && (h === 'code' || h === 'acc')) tab(h);
+}
+el('tabs').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) tab(b.dataset.t); };
+el('cIn').oninput = () => { const v = el('cIn').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (v !== el('cIn').value) el('cIn').value = v; };
+el('cIn').onkeydown = (e) => { if (e.key === 'Enter') el('cGo').click(); };
+el('cGo').onclick = () => {
+  const c = el('cIn').value;
+  if (c.length < 4) { el('cIn').focus(); return; }
+  try { localStorage.setItem('dernier_code', c); } catch (e) {}
+  location.href = HS + '?username=' + encodeURIComponent(c) + '&password=' + encodeURIComponent(c);
+};
+el('aPass').onkeydown = (e) => { if (e.key === 'Enter') el('aGo').click(); };
+el('aGo').onclick = () => {
+  const u = el('aUser').value.trim().toLowerCase().replace(/\s+/g, ''), pw = el('aPass').value;
+  if (u.length < 3) return el('aUser').focus();
+  if (!pw) return el('aPass').focus();
+  try { localStorage.setItem('dernier_compte', u); } catch (e) {}
+  location.href = HS + '?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(pw);
+};
+el('aRe').onclick = () => {
+  el('isAcc').checked = true; el('accField').hidden = el('accBox').hidden = false; el('acc').value = el('aUser').value.trim().toLowerCase();
+  tab('buy'); renderOffers(); el('accBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
 if (q.has('compte')) { el('isAcc').checked = true; el('acc').value = q.get('compte') || ''; }
 el('accField').hidden = !accMode();
 el('isAcc').onchange = () => { el('accField').hidden = !accMode(); renderOffers(); if (accMode()) el('acc').focus(); };
 
-fetch('/api/zones/' + encodeURIComponent(zoneId)).then(r => r.json()).then(d => {
+fetch('/api/zones/' + encodeURIComponent(zoneId) + (SITE_MODE ? '?full=1' : '')).then(r => r.json()).then(d => {
   if (d.error) return err(d.error);
+  if (SITE_MODE) sitePortal(d);
   el('zname').textContent = d.zone.name; document.title = 'Acheter — ' + d.zone.name;
   ZONE = d.zone; OFFERS = d.offers;
   manResume();
   const wa = String(d.zone.support_phone || '').replace(/\D/g, '');
   if (wa.length >= 8) { el('waPay').hidden = el('waNote').hidden = false; el('waPay').dataset.n = wa; }
   renderOffers();
-}).catch(() => err('Connexion impossible. Réessayez.'));
+}).catch(() => err('Connexion impossible. Réessaie.'));
 
 const SV = (d) => '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + d + '</svg>';
 const ICON = { smartphone: SV('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>'), ordinateur: SV('<rect x="4" y="5" width="16" height="11" rx="1"/><path d="M2 19h20"/>'),
@@ -151,7 +312,7 @@ function placePlans(below) {
 }
 function renderOffers() {
   el('offers').innerHTML = ''; chosen = null; showPick(null); el('opsBox').hidden = true;
-  el('pay').disabled = true; el('pay').textContent = 'Choisissez un forfait';
+  el('pay').disabled = true; el('pay').textContent = 'Choisis un forfait';
   const keep = q.get('offer');
   OFFERS.forEach(o => {
     const ok = o.available || accMode();   // une recharge de compte ne consomme pas de code
@@ -201,7 +362,8 @@ function renderOps() {
   el('opsBox').hidden = list.length < 1;
   if (!list.find(([k]) => k === OP)) OP = list.length ? list[0][0] : null;
   el('ops').innerHTML = list.map(([k, n, c, t]) => '<button type="button" class="op' + (k === OP ? ' on' : '') + '" data-op="' + k + '"><span class="opl" style="background:' + c + '">' + t + '</span>' + n + '</button>').join('');
-  el('phoneLbl').textContent = OP && byLink(OP) ? 'Ton numéro ' + NAME[OP] : 'Votre numéro Mobile Money';
+  el('phoneLbl').textContent = OP && byLink(OP) ? 'Ton numéro ' + NAME[OP] : 'Ton numéro Mobile Money';
+  el('cpNote').hidden = !(chosen && OP && !byLink(OP));
   if (chosen && !el('pay').disabled) el('pay').textContent = 'Payer ' + fcfa(chosen.price) + (OP && byLink(OP) ? ' avec ' + NAME[OP] : '');
 }
 el('ops').onclick = (e) => { const b = e.target.closest('[data-op]'); if (!b) return; OP = b.dataset.op; try { localStorage.setItem('mwOp', OP); } catch (x) {} renderOps(); };
@@ -349,9 +511,9 @@ function resumePending(pd) {
 el('pay').onclick = async () => {
   err('');
   const phone = el('phone').value.trim();
-  if (phone.replace(/\D/g, '').length < 8) return err('Entrez votre numéro Mobile Money.');
+  if (phone.replace(/\D/g, '').length < 8) return err('Entre ton numéro Mobile Money.');
   const account = accMode() ? el('acc').value.trim().toLowerCase() : '';
-  if (accMode() && account.length < 3) return err('Entrez l\'identifiant du compte à recharger.');
+  if (accMode() && account.length < 3) return err('Entre l\'identifiant du compte à recharger.');
   try { localStorage.setItem('tel', phone); } catch (e) {}
   el('pay').disabled = true; el('pay').textContent = 'Redirection vers le paiement…';
   try {

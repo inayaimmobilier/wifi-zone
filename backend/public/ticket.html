@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Votre ticket Wi-Fi</title><link rel="stylesheet" href="/tokens.css">
+<title>Ton code Wi-Fi</title><link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="page.css"></head>
 <body><div class="wrap"><div class="card center" id="box">
   <div class="spin"></div>
   <p>Confirmation du paiement en cours…<br>
-  <span class="muted">Validez la demande sur votre téléphone si ce n'est pas encore fait.</span></p>
+  <span class="muted">Valide la demande sur ton téléphone si ce n'est pas encore fait.</span></p>
 </div></div>
 <script>
 const q = new URLSearchParams(location.search);
@@ -36,11 +36,11 @@ async function poll() {
       const base = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '') ? login : 'http://login.wifi/login';
       const auto = base + '?username=' + code + '&password=' + code;
       show(OK + '<p>Paiement reçu — ' + d.label.replace(/[<>&]/g, '') + '</p>' +
-        '<p class="muted">Votre code Wi-Fi :</p><div class="code">' + code + '</div>' +
+        '<p class="muted">Ton code Wi-Fi :</p><div class="code">' + code + '</div>' +
         '<a class="btn" href="' + auto + '">Me connecter avec ce code</a>' +
         '<button class="btn alt" type="button" id="tCopy" style="margin-top:10px">Copier le code</button>' +
         '<button class="btn alt" type="button" id="tImg" style="margin-top:10px">Enregistrer le code en image</button>' +
-        '<p class="muted" style="font-size:14px">« Me connecter » marche quand le téléphone est sur le Wi-Fi de la zone. Quand votre temps sera fini, coupez puis rallumez le Wi-Fi : la page Wi-Fi reviendra.</p>' +
+        '<p class="muted" style="font-size:14px">« Me connecter » marche quand le téléphone est sur le Wi-Fi de la zone. Quand ton temps sera fini, coupe puis rallume le Wi-Fi : la page Wi-Fi reviendra.</p>' +
         '<div id="mwBack"></div>');
       document.getElementById('tCopy').onclick = () => copyCode(code);
       document.getElementById('tImg').onclick = () => saveImage(code, d.label || '');
@@ -52,10 +52,10 @@ async function poll() {
                   '<a class="btn" href="javascript:history.go(-2)">Réessayer</a>');
     if (d.status === 'paid_no_stock')
       return show('<p>Paiement reçu, mais plus aucun ticket disponible pour ce forfait. ' +
-                  'Contactez le support WhatsApp : vous serez servi ou remboursé.</p>');
+                  'Contacte le service client : tu seras servi ou remboursé.</p>');
   } catch (e) {}
   if (tries < 100) setTimeout(poll, 3000);
-  else show('<p>Le paiement prend du temps. Revenez plus tard sur « Retrouver mon ticket » avec votre numéro.</p>');
+  else show('<p>Le paiement prend du temps. Reviens plus tard sur « J\'ai payé : retrouver mon code » avec ton numéro.</p>');
 }
 function copyCode(code) {
   const b = document.getElementById('tCopy');
@@ -75,7 +75,7 @@ async function saveImage(code, label) {
   x.fillStyle = '#fff'; x.fillRect(90, 420, W - 180, 300); x.strokeStyle = '#5a5248'; x.lineWidth = 6; x.setLineDash([22, 14]); x.strokeRect(90, 420, W - 180, 300); x.setLineDash([]);
   x.fillStyle = '#16150F'; x.font = 'bold 150px monospace'; x.fillText(code.split('').join(' '), W / 2, 625, W - 240);
   x.fillStyle = '#5a5248'; x.font = '40px sans-serif';
-  ['Connectez-vous au Wi-Fi de la zone,', 'puis tapez ce code sur la page Wi-Fi.', '', 'Temps fini ? Coupez puis rallumez le Wi-Fi.'].forEach((l, i) => x.fillText(l, W / 2, 860 + i * 60));
+  ['Connecte-toi au Wi-Fi de la zone,', 'puis tape ce code sur la page Wi-Fi.', '', 'Temps fini ? Coupe puis rallume le Wi-Fi.'].forEach((l, i) => x.fillText(l, W / 2, 860 + i * 60));
   x.font = '34px sans-serif'; x.fillText(location.host + ' · ' + new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }), W / 2, 1260);
   const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
   const name = 'code-wifi-' + code + '.png';

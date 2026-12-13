@@ -948,13 +948,16 @@ app.get('/api/zones/:id', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   try {
     const { rows: [z] } = await db.query(
-      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min, pay_ops, wave_link, pay_nums from zones where id=$1', [req.params.id]);
+      'select id,name,locality,ssid,country,dial_code,support_phone,coalesce(trial_min,0) as trial_min, pay_ops, wave_link, pay_nums, portal from zones where id=$1', [req.params.id]);
     if (!z) return res.status(404).json({ error: 'Zone inconnue' });
     const { rows: offers } = await db.query(`
       select p.id,p.label,p.price,p.category,p.uptime,p.rate_down_k,p.shared_users,p.data_mb,p.pay_links,
         (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
       from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [z.id]);
     const pay = clientPay(z); delete z.pay_ops; delete z.wave_link; delete z.pay_nums;
+    // ?full=1 (site smartconnection.app) : personnalisation du portail ; le portail du routeur ne la demande pas (logo lourd)
+    const pp = z.portal || {}; delete z.portal;
+    if (req.query.full) z.portal = { tagline: pp.tagline || '', notice: pp.notice || '', best: pp.best || '', logo: pp.logo || '', color: pp.color || '' };
     res.json({ zone: { ...z, pay }, offers: offers.map((o) => ({ ...o, available: o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
   } catch (e) { res.status(400).json({ error: 'Zone invalide' }); }
 });
