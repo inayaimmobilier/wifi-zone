@@ -509,7 +509,7 @@
         ${codeSel ? '<button class="chip" id="call">Tout cocher</button>' : ''}</div>
       <div class="list" id="cl">${codeRows.length ? codeRows.map((r, i) => `<div class="item" data-i="${i}">${codeSel ? `<input type="checkbox" data-ck="${r.id}" ${codePick.has(r.id) ? 'checked' : ''} style="width:22px;height:22px;margin-right:10px;flex:none">` : ''}<div class="tx"><b class="code">${esc(r.code)}</b>
         <span>${esc(r.label)} · ${r.sold_at ? 'vendu ' + dt(r.sold_at) : r.channel === 'paper' ? 'papier ' + esc(r.lot || '') : 'en stock'}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div>
-        <div class="rt">${codeState(r)}</div></div>`).join('') : emptyBox('ticket', 'Aucun code ne correspond.')}</div>
+        <div class="rt">${codeState(r)}${sharedBadge(r)}</div></div>`).join('') : emptyBox('ticket', 'Aucun code ne correspond.')}</div>
       ${codeRows.length < (c.matching || 0) ? '<button class="btn ghost sm more-btn" id="cm">Afficher plus</button>' : ''}
       ${codeSel ? `<div id="cbar" style="position:sticky;bottom:0;background:var(--card,#fff);padding:10px 0;box-shadow:0 -6px 14px rgba(0,0,0,.08);border-radius:14px 14px 0 0">
         <div class="sub" id="cn" style="text-align:center;margin-bottom:8px">${codePick.size} code(s) sélectionné(s)</div>
@@ -550,13 +550,27 @@
   };
   // Rechargements d'un code (codes ajoutés depuis Mon Wi-Fi) : quel code, quel forfait, date et heure
   const recharges = (list) => (list || []).map((x) => '<span>Rechargé le ' + dt(x.at) + '</span><b>+ <span class="code">' + esc(x.code) + '</span> (' + esc(x.label) + ')</b>').join('');
+  const tel2 = (n) => { let d = String(n || '').replace(/\D/g, ''); const c = String(S.me?.dial || zoneObj()?.dial_code || '225'); if (d.length > 10 && d.startsWith(c)) d = d.slice(c.length); return d.replace(/(\d{2})(?=\d)/g, '$1 ').trim(); };
+  const sharedLine = (r) => r.shared_phone ? `<span>Envoyé dans Mon Wi-Fi</span><b>${esc(tel2(r.shared_phone))} · ${dt(r.shared_at)}</b>` : '';
+  const sharedBadge = (r) => r.shared_phone ? ' <span class="badge b-br">Envoyé</span>' : '';
+  async function shareToApp(r, send) {
+    const known = r.phone && !String(r.phone).includes('•') ? tel2(r.phone) : '';
+    const n = await promptSheet('Envoyer dans Mon Wi-Fi', 'Numéro du compte Mon Wi-Fi du client', { type: 'tel', inputmode: 'tel', value: known, ok: 'Envoyer',
+      sub: `Le code ${r.code} apparaîtra dans « Mes codes » de son application. Un code envoyé ne peut plus aller à un autre client.` });
+    if (!n) return false;
+    try {
+      const x = await send(n);
+      toast(x.account ? `Code envoyé dans Mon Wi-Fi du ${tel2(x.phone)} ✓` : `Code réservé au ${tel2(x.phone)} : il apparaîtra dès qu'il crée son compte Mon Wi-Fi`);
+      return true;
+    } catch (e) { oops(e); return false; }
+  }
   function codeSheet(r, v) {
     const msg = `Votre code Wi-Fi ${zoneObj().name || ''} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
     sheet(`<h2 class="code fs-26">${esc(r.code)}</h2><div class="sub">${esc(r.label)} · ${F(r.price)} ${codeState(r)}</div>
       <div class="kv"><span>Origine</span><b>${r.channel === 'paper' ? 'Papier ' + esc(r.lot || '') : 'Vente en ligne'}</b><span>Vendu</span><b>${dt(r.sold_at)}</b>
         <span>Activé le (1re connexion)</span><b>${dt(r.first_used_at)}</b><span>Fin du délai</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>${recharges(r.stacked)}${r.stacked?.length && r.limit_s ? '<span>Connexion au total</span><b>' + dur(r.limit_s) + '</b>' : ''}${r.merged_code ? '<span>Ajouté au code</span><b><span class="code">' + esc(r.merged_code) + '</span> · ' + dt(r.merged_at) + '</b>' : ''}
-        <span>Client</span><b>${esc(r.phone || '—')}</b></div>
-      <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+        <span>Client</span><b>${esc(r.phone || '—')}</b>${sharedLine(r)}</div>
+      <div class="stack">${r.sold_at && !r.shared_phone && !r.merged_code && !r.expired && !r.disabled && !r.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
         ${r.merged_code ? '' : r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
         <button class="btn ghost" data-d>Changer le délai d'utilisation</button>
         <button class="btn ghost" data-x style="color:var(--bad)">Supprimer ce code</button></div>`, (el, close) => {
@@ -566,6 +580,7 @@
       };
       $('[data-c]', el).onclick = () => copy(msg);
       $('[data-w]', el).onclick = () => shareWA(msg, r.phone);
+      if ($('[data-sh]', el)) $('[data-sh]', el).onclick = async () => { close(); if (await shareToApp(r, (n) => api('/tickets/share', { body: { zone: S.zone, id: r.id, phone: n } }))) VIEWS.codes(v); };
       const tog = async (dis) => { try { const x = await api('/tickets/disable', { body: { zone: S.zone, ids: [r.id], disabled: dis } }); close(); toast(dis ? 'Code suspendu ✓' : x.renewed ? 'Code remis à neuf ✓' : 'Code réactivé ✓'); VIEWS.codes(v); } catch (x) { oops(x); } };
       if ($('[data-on]', el)) $('[data-on]', el).onclick = () => tog(false);
       if ($('[data-off]', el)) $('[data-off]', el).onclick = () => tog(true);
@@ -1542,17 +1557,18 @@
       : c.online ? '<span class="badge b-br"><i class="dot ok"></i>Connecté</span>' : c.first_used_at ? '<span class="badge b-ok">En cours</span>' : '<span class="badge b-ok">Pas utilisé</span>';
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours']].map(([x, l]) => `<button class="chip ${rDays === x ? 'on' : ''}" data-d="${x}">${l}</button>`).join('')}</div>
       <div class="list">${d.rows.length ? d.rows.map((c, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(c.code)}</b><span>${esc(c.label)} · ${dt(c.sold_at)}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
-        <div class="rt">${st(c)}<span class="note" style="display:block">+${F(c.commission)}</span></div></div>`).join('') : emptyBox('ticket', 'Aucun code vendu sur cette période.')}</div>`;
+        <div class="rt">${st(c)}${sharedBadge(c)}<span class="note" style="display:block">+${F(c.commission)}</span></div></div>`).join('') : emptyBox('ticket', 'Aucun code vendu sur cette période.')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { rDays = +b.dataset.d; VIEWS.rcodes(v); } };
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const c = d.rows[+it.dataset.i];
       const msg = `Votre code Wi-Fi ${S.me?.zone || ''} : ${c.code} (${c.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
       sheet(`<h2 class="code fs-26">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
-        <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b></div>
-        <div class="stack"><div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+        <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b>${sharedLine(c)}</div>
+        <div class="stack">${!c.shared_phone && !c.expired && !c.disabled && !c.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
           ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</div>`, (el, close) => {
         $('[data-c]', el).onclick = () => copy(msg); $('[data-w]', el).onclick = () => shareWA(msg, c.phone && !c.phone.includes('•') ? c.phone : '');
+        if ($('[data-sh]', el)) $('[data-sh]', el).onclick = async () => { close(); if (await shareToApp(c, (n) => api('/codes/share', { body: { code: c.code, phone: n } }))) VIEWS.rcodes(v); };
         if ($('[data-s]', el)) $('[data-s]', el).onclick = async () => { try { await api('/codes/disable', { body: { code: c.code, disabled: !c.disabled } }); close(); toast('Enregistré ✓'); VIEWS.rcodes(v); } catch (x) { oops(x); } };
       });
     };

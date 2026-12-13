@@ -530,7 +530,12 @@ const migrated = (async () => {
     'alter table payments add column if not exists mgr_commission integer not null default 0',
     // vente payée par Wave par le vendeur (gérant, grossiste) : il paie « due » (prix − sa commission), pas le prix
     'alter table payments add column if not exists due integer',
-    'alter table payments add column if not exists payer_at timestamptz',   // numéro Wave du vendeur changé pendant le paiement
+    'alter table payments add column if not exists payer_at timestamptz',
+    // code envoyé dans l'application Mon Wi-Fi d'un client (par son numéro) : marqué pour ne pas le donner à deux personnes
+    'alter table tickets add column if not exists shared_phone text',
+    'alter table tickets add column if not exists shared_at timestamptz',
+    'alter table tickets add column if not exists shared_by text',
+    'create index if not exists tickets_shared_phone on tickets(shared_phone) where shared_phone is not null',   // numéro Wave du vendeur changé pendant le paiement
     'alter table resellers add column if not exists wave_number text',   // numéro Wave déclaré par le vendeur (seul numéro accepté)
     'alter table payments add column if not exists shares_at timestamptz',
     // Vente sans vendeur (en ligne, comptoir, ticket papier du propriétaire) : la commission du gérant est créditée sur son solde
@@ -2938,6 +2943,26 @@ async function idAuth(req) {
   return c || null;
 }
 // rattache un code au compte du client (seulement s'il n'appartient encore à personne)
+// Envoyer un code vendu dans le compte Mon Wi-Fi d'un client (son numéro de téléphone). Un code ne va qu'à UN numéro.
+// Sans compte encore : le code l'attend et arrive dans son application dès qu'il crée son compte avec ce numéro.
+async function shareTicket(ticketId, zoneId, rawPhone, by) {
+  const { rows: [z] } = await db.query('select dial_code from zones where id=$1', [zoneId]);
+  const tel = normalizePhone(rawPhone || '', z?.dial_code || '225');
+  if (!tel) throw Object.assign(new Error('Numéro de téléphone invalide'), { status: 400 });
+  const { rows: [t] } = await db.query(`select t.id, t.code, t.sold_at, t.first_used_at, t.disabled, t.expired, t.removed_at, t.merged_into, t.redeemed_acct, t.shared_phone, t.client_id, c.phone as owner
+      from tickets t left join clients c on c.id=t.client_id where t.id=$1 and t.zone_id=$2`, [ticketId, zoneId]);
+  const err = (m, s = 409) => Object.assign(new Error(m), { status: s });
+  if (!t) throw err('Code introuvable', 404);
+  if (t.shared_phone && t.shared_phone !== tel) throw err(`Ce code a déjà été envoyé au ${t.shared_phone} : il ne peut pas aller à un autre client.`);
+  if (t.owner && t.owner !== tel) throw err('Ce code est déjà dans le compte Mon Wi-Fi d\'un autre client.');
+  if (!t.sold_at) throw err('Ce code n\'est pas encore vendu.');
+  if (t.disabled || t.expired || t.removed_at || t.merged_into || t.redeemed_acct) throw err('Ce code n\'est plus utilisable.');
+  if (t.first_used_at && !t.shared_phone && !t.owner) throw err('Ce code a déjà servi : il ne peut plus être envoyé.');
+  const { rows: [cl] } = await db.query('select id from clients where phone=$1', [tel]);
+  await db.query(`update tickets set shared_phone=$2, shared_at=coalesce(shared_at, now()), shared_by=coalesce(shared_by, $3), client_id=coalesce(client_id, $4) where id=$1`,
+    [t.id, tel, String(by || '').slice(0, 80), cl?.id || null]);
+  return { ok: true, code: t.code, phone: tel, account: Boolean(cl), again: t.shared_phone === tel };
+}
 async function claimTicket(clientId, ticketId) {
   if (clientId && ticketId) await db.query(`update tickets set client_id=$1 where id=$2 and client_id is null
       and not (promo_id is not null and bind_mac is null)`, [clientId, ticketId]).catch(() => {});   // code promo partagé : à tout le monde
@@ -2983,6 +3008,7 @@ app.post('/api/client/id/register', idLimiter, async (req, res) => {
     const { rows: [c] } = await db.query(`insert into clients(phone, last_name, first_name, pin_hash, zone_id, last_seen_at) values($1,$2,$3,$4,$5,now())
        on conflict (phone) do nothing returning *`, [tel, last, first, pinHash(b.pin), zone]);
     if (!c) throw new Error('Ce numéro a déjà un compte : entre ton code de verrouillage');
+    await db.query('update tickets set client_id=$1 where client_id is null and shared_phone=$2', [c.id, tel]).catch(() => {});
     res.json(await idSession(c, zone));
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -3011,6 +3037,17 @@ app.post('/api/client/id/unlock', idLimiter, async (req, res) => {
   const { rows: [y] } = await db.query('select pin_lock_until from clients where id=$1', [c.id]);
   if (y?.pin_lock_until) { await db.query('delete from client_ids where token_hash=$1', [sha(req.get('X-Client'))]); return res.status(401).json({ error: msg }); }
   res.status(403).json({ error: msg });
+});
+// Compte connecté sans code suivi : un code envoyé par le gérant (ou acheté ailleurs) est repris tout de suite
+app.post('/api/client/id/follow', limiter(60_000, 20, 2000), async (req, res) => {
+  const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  await db.query('update tickets set client_id=$1 where client_id is null and shared_phone=$2', [c.id, c.phone]).catch(() => {});
+  const { rows: [t] } = await db.query(`select id, zone_id from tickets where client_id=$1 and not retire and not disabled and not expired and merged_into is null
+     and redeemed_acct is null order by coalesce(first_used_at, sold_at, created_at) desc limit 1`, [c.id]).catch(() => ({ rows: [] }));
+  if (!t) return res.json({ follow: null });
+  const follow = crypto.randomBytes(24).toString('hex');
+  await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,'code',$2,$3,now()+interval '180 days')", [sha(follow), t.id, t.zone_id]);
+  res.json({ follow });
 });
 app.get('/api/client/id/me', async (req, res) => {
   const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
@@ -3265,6 +3302,7 @@ app.get('/api/client/codes', limiter(60_000, 30, 3000), async (req, res) => {
     const me = await idAuth(req);
     if (me) {
       await claimTicket(me.id, cur);
+      await db.query('update tickets set client_id=$1 where client_id is null and shared_phone=$2', [me.id, me.phone]).catch(() => {});
       if (extra.length) await db.query('update tickets set client_id=$1 where client_id is null and code = any($2::text[]) and not retire and not (promo_id is not null and bind_mac is null)', [me.id, extra]).catch(() => {});
     }
     const { rows } = await db.query(`
@@ -3644,7 +3682,7 @@ app.post('/api/reseller/recharge', async (req, res) => {
 app.get('/api/reseller/codes', needPerm('codes'), async (req, res) => {
   const r = req.rs, perms = rsPerms(r), days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
   const [{ rows }, { rows: [st] }] = await Promise.all([
-    db.query(`select t.code, t.disabled, t.expired, t.first_used_at, ${T_EXPIRES} as expires_at, y.completed_at as sold_at,
+    db.query(`select t.code, t.disabled, t.expired, t.first_used_at, ${T_EXPIRES} as expires_at, y.completed_at as sold_at, t.shared_phone, t.shared_at,
                      y.pricing_label as label, y.amount, y.commission, y.phone
                 from payments y join tickets t on t.id=y.ticket_id join pricings p on p.id=t.pricing_id
                where y.reseller_id=$1 and y.status='success' and y.completed_at > now() - ($2::int * interval '1 day')
@@ -3653,6 +3691,13 @@ app.get('/api/reseller/codes', needPerm('codes'), async (req, res) => {
   ]);
   const online = new Set((st?.sessions || []).map((x) => x.user));
   res.json({ can_suspend: perms.suspend, rows: rows.map((x) => ({ ...x, online: online.has(x.code), phone: perms.phones ? x.phone : maskPhone(x.phone) })) });
+});
+// Envoyer un code qu'il a vendu dans l'application Mon Wi-Fi du client
+app.post('/api/reseller/codes/share', async (req, res) => {
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  const { rows: [t] } = await db.query(`select t.id from tickets t join payments y on y.ticket_id=t.id and y.reseller_id=$1 and y.status='success' where t.code=$2 and t.zone_id=$3 limit 1`, [req.rs.id, code, req.rs.zone_id]);
+  if (!t) return res.status(404).json({ error: 'Code introuvable parmi tes ventes.' });
+  try { res.json(await shareTicket(t.id, req.rs.zone_id, req.body?.phone, req.rs.name)); } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
 });
 // Suspendre / réactiver un code qu'il a lui-même vendu
 app.post('/api/reseller/codes/disable', needPerm('suspend'), async (req, res) => {
@@ -6133,6 +6178,11 @@ const CODE_FILTERS = {
   used: 't.first_used_at is not null',
   expired: 't.expired',
 };
+app.post('/api/admin/tickets/share', async (req, res) => {
+  const b = req.body || {};
+  if (!UUID.test(String(b.zone || ''))) return res.status(400).json({ error: 'Zone manquante' });
+  try { res.json(await shareTicket(Number(b.id), b.zone, b.phone, 'gérant')); } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
 app.get('/api/admin/tickets', async (req, res) => {
   try {
     const where = CODE_FILTERS[req.query.filter] || 'true';
@@ -6155,7 +6205,7 @@ app.get('/api/admin/tickets', async (req, res) => {
         select t.id, t.code, t.status, t.channel, t.lot, t.promo_id, t.disabled, t.flag_pending, t.created_at, t.sold_at,
                t.first_used_at, t.last_used_at, t.expired, t.removed_at, t.validity_s as own_validity_s, t.note, t.pricing_id, t.edit_pending,
                coalesce(t.validity_s, p.validity_s) as validity_s, ${T_EXPIRES} as expires_at,
-               p.label, p.price, p.uptime, pay.phone, t.limit_s, t.merged_at, m.code as merged_code,
+               p.label, p.price, p.uptime, pay.phone, t.limit_s, t.merged_at, m.code as merged_code, t.shared_phone, t.shared_at, t.shared_by,
                (select json_agg(json_build_object('code', c.code, 'label', cp.label, 'at', c.merged_at) order by c.merged_at)
                   from tickets c join pricings cp on cp.id=c.pricing_id where c.merged_into=t.id) as stacked
           from tickets t join pricings p on p.id=t.pricing_id left join payments pay on pay.id=t.payment_id left join tickets m on m.id=t.merged_into

@@ -240,8 +240,15 @@ $('lForm').onsubmit = async (e) => {
   } catch (err) { $('lErr').textContent = err.message; $('lErr').hidden = false; }
   $('lGo').disabled = false; $('lGo').textContent = 'Se connecter';
 };
+// compte connecté sans code : un code envoyé par le gérant à ce numéro s'ouvre tout seul
+async function followShared() {
+  if (TOKEN || !LS.get('mwId')) return false;
+  try { const r = await api('/client/id/follow', { method: 'POST', body: '{}' }); if (r.follow && !TOKEN) { TOKEN = r.follow; LS.set('mwToken', TOKEN); ME = null; await start(); toast('Un code t’a été envoyé : il est dans Mes codes'); return true; } } catch (e) {}
+  return false;
+}
 async function showLogin() {
   $('app').hidden = true; $('login').hidden = false;
+  if (await followShared()) return;
   if (await hereCode()) return;
   if (LS.get('mwLogin')) $('lLogin').value = LS.get('mwLogin');
   let zid = LS.get('mwZone'), d = null;
@@ -435,7 +442,7 @@ async function hereCode() {
 // code reçu dans « Écrire au gérant » : la page de discussion l'a enregistré, l'application le suit aussitôt
 function tokenChanged() { const t = LS.get('mwToken'); if (t && t !== TOKEN) { TOKEN = t; ME = null; FEED = null; start(); return true; } return false; }
 window.addEventListener('pageshow', tokenChanged);
-document.addEventListener('visibilitychange', () => { if (document.hidden || tokenChanged()) return; if (TOKEN && ME) refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden || tokenChanged()) return; if (TOKEN && ME) refresh(); else followShared(); });
 // synchronisation : retour du réseau ou de l'application au premier plan → tout se met à jour
 window.addEventListener('online', () => { if (TOKEN && ME && !document.hidden) refresh(); });
 try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.addListener) A.addListener('resume', () => { if (!tokenChanged() && TOKEN && ME) refresh(); }); } catch (e) {}
