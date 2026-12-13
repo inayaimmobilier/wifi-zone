@@ -1455,13 +1455,9 @@
     sheet(`<h2>Paie ${F(w.due)} par Wave</h2><div class="sub">« ${esc(w.label)} ». Paie <b>exactement ${F(w.due)}</b> : un autre montant ou un autre numéro ne donne pas de code. Le code s'affiche ici dès que le paiement est reçu.</div>
       <div class="card mt-10"><div class="note">Tu paies depuis ton numéro Wave</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b class="code fs-20" data-me>${esc(telFmt(w.payer, me.dial))}</b><button class="btn soft" style="width:auto" data-pn>Changer</button></div></div>
       ${w.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(w.due)}</button>` : ''}
-      ${w.num ? `<div class="card mt-10 tc"><div class="note">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} au numéro Wave de ${esc(me.zone || 'la zone')} (celui qui reçoit)</div><div class="bigcode code fs-22">${esc(telFmt(w.num, me.dial))}</div><button class="btn soft mt-10" data-cn>Copier le numéro</button></div>` : ''}
-      <div class="note tc mt-12" data-st>En attente du paiement…</div><div class="stack"><button class="btn ghost" data-x>Annuler cette vente</button>
-      </div>`, (el, close) => {
+      <div class="note tc mt-12" data-st>En attente du paiement…</div>`, (el, close) => {
       if ($('[data-ow]', el)) $('[data-ow]', el).onclick = openWave;
-      if ($('[data-cn]', el)) $('[data-cn]', el).onclick = () => copy(w.num);
       $('[data-pn]', el).onclick = async () => { if (await setWaveNumber(me, w.ref)) { w.payer = me.wave_payer; $('[data-me]', el).textContent = telFmt(w.payer, me.dial); $('[data-st]', el).textContent = 'Numéro changé : paie maintenant depuis ce numéro.'; } };
-      $('[data-x]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); close(); toast('Vente annulée'); };
       const poll = async () => {
         if (stop || !document.body.contains(el)) return;
         try {

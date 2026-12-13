@@ -388,13 +388,11 @@ async function waveSale(o, phone) {
   catch (x) { if (x.message !== '401') err('sErr', x.message); $('sGo').disabled = false; return; }
   $('res').innerHTML = `<div class="res"><div class="muted">Paie <b>${F(w.due)}</b> par Wave pour « ${esc(w.label)} » <b>exactement ${F(w.due)}</b>, <b>uniquement depuis ton numéro Wave <span id="wMe" class="code">${esc(telFmt(w.payer))}</span></b> : un autre numéro ou un autre montant ne donne pas de code. Le code s'affiche ici dès que le paiement est reçu.</div>
     ${w.url ? `<div class="acts"><a href="${esc(w.url)}" target="_blank" rel="noopener"><button type="button">Ouvrir Wave et payer ${F(w.due)}</button></a></div>` : ''}
-    ${w.num ? `<div style="margin-top:8px">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} au numéro Wave de la zone (celui qui reçoit) : <b class="code">${esc(telFmt(w.num))}</b></div>` : ''}
-    <div class="muted" id="wSt" style="margin-top:8px">En attente du paiement…</div><div class="acts"><button type="button" class="ghost" id="wP">Changer mon numéro Wave</button><button type="button" class="ghost" id="wX">Annuler cette vente</button></div></div>`;
+    <div class="muted" id="wSt" style="margin-top:8px">En attente du paiement…</div><div class="acts"><button type="button" class="ghost" id="wP">Changer mon numéro Wave</button></div></div>`;
   $('res').scrollIntoView({ behavior: 'smooth' }); $('sGo').disabled = false;
   if (w.url) window.open(w.url, '_blank');   // l'application Wave s'ouvre, montant déjà rempli (sinon : bouton ci-dessus)
   let stop = false;
   $('wP').onclick = async () => { if (await setWaveNumber(w.ref)) { $('wMe').textContent = telFmt(ME.wave_payer); $('wSt').textContent = 'Numéro changé : paie maintenant depuis ce numéro.'; } };
-  $('wX').onclick = async () => { stop = true; await api(`/sell-wave/${w.ref}/cancel`, {}).catch(() => {}); $('res').innerHTML = ''; };
   const poll = async () => {
     if (stop || !$('wSt')) return;
     try {
