@@ -535,7 +535,17 @@ const migrated = (async () => {
     'alter table tickets add column if not exists shared_phone text',
     'alter table tickets add column if not exists shared_at timestamptz',
     'alter table tickets add column if not exists shared_by text',
-    'create index if not exists tickets_shared_phone on tickets(shared_phone) where shared_phone is not null',   // numéro Wave du vendeur changé pendant le paiement
+    'create index if not exists tickets_shared_phone on tickets(shared_phone) where shared_phone is not null',
+    // Faille corrigée : une conversation « Écrire au gérant » gardait un numéro tapé à la main, différent de celui du
+    // compte qui l'a ouverte. Un code envoyé « au numéro » partait alors dans ce compte-là. 1) les codes partis ainsi,
+    // jamais utilisés, sont rendus au bon numéro ; 2) une conversation rattachée à un compte prend le numéro du compte.
+    `update tickets t set client_id=(select c2.id from clients c2 where c2.phone=x.phone), shared_phone=x.phone,
+        shared_at=coalesce(t.shared_at, x.at), shared_by=coalesce(t.shared_by, x.author, 'gérant')
+       from (select distinct on (m.code) m.code, th.zone_id, th.client_id, th.phone, m.created_at as at, m.author
+               from support_msgs m join support_threads th on th.id=m.thread_id join clients c on c.id=th.client_id
+              where m.from_admin and m.code is not null and th.phone is not null and th.phone <> c.phone order by m.code, m.id) x
+      where t.code=x.code and t.zone_id=x.zone_id and t.client_id=x.client_id and t.shared_phone is null and t.first_used_at is null`,
+    `update support_threads t set phone=c.phone from clients c where c.id=t.client_id and t.phone is distinct from c.phone`,
     'alter table resellers add column if not exists wave_number text',   // numéro Wave déclaré par le vendeur (seul numéro accepté)
     'alter table payments add column if not exists shares_at timestamptz',
     // Vente sans vendeur (en ligne, comptoir, ticket papier du propriétaire) : la commission du gérant est créditée sur son solde
@@ -2851,7 +2861,7 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
     let t = null, token = null;
     const me = await idAuth(req).catch(() => null);   // compte Mon Wi-Fi : la conversation lui est rattachée (nom, numéro)
     if (b.token) { t = await supThread(b.token); if (!t) throw new Error('Conversation introuvable : recharge la page'); token = b.token;
-      if (me && !t.client_id) await db.query('update support_threads set client_id=$2, phone=coalesce(phone,$3) where id=$1', [t.id, me.id, me.phone]); }
+      if (me && !t.client_id) await db.query('update support_threads set client_id=$2, phone=$3 where id=$1', [t.id, me.id, me.phone]); }
     else {
       const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [String(b.zone || '')]).catch(() => ({ rows: [] }));
       if (!z) throw new Error('Zone inconnue');
@@ -2862,7 +2872,7 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
       const mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':');
       token = crypto.randomBytes(24).toString('hex');
       ({ rows: [t] } = await db.query(`insert into support_threads(zone_id, token_hash, name, phone, mac, login, client_id)
-         values($1,$2,$3,$4,$5,$6,$7) returning *`, [z.id, sha(token), name, phone || me?.phone || null, MAC_RE.test(mac) ? mac : null, supText(b.login, 40) || null, me?.id || null]));
+         values($1,$2,$3,$4,$5,$6,$7) returning *`, [z.id, sha(token), name, me?.phone || phone || null, MAC_RE.test(mac) ? mac : null, supText(b.login, 40) || null, me?.id || null]));
     }
     if (t.closed) await db.query('update support_threads set closed=false where id=$1', [t.id]);
     await db.query('insert into support_msgs(thread_id, from_admin, body) values($1,false,$2)', [t.id, body]);
@@ -2965,6 +2975,7 @@ async function shareTicket(ticketId, zoneId, rawPhone, by) {
 }
 async function claimTicket(clientId, ticketId) {
   if (clientId && ticketId) await db.query(`update tickets set client_id=$1 where id=$2 and client_id is null
+      and (shared_phone is null or shared_phone=(select phone from clients where id=$1))
       and not (promo_id is not null and bind_mac is null)`, [clientId, ticketId]).catch(() => {});   // code promo partagé : à tout le monde
 }
 async function idPhone(b) {
@@ -3303,7 +3314,7 @@ app.get('/api/client/codes', limiter(60_000, 30, 3000), async (req, res) => {
     if (me) {
       await claimTicket(me.id, cur);
       await db.query('update tickets set client_id=$1 where client_id is null and shared_phone=$2', [me.id, me.phone]).catch(() => {});
-      if (extra.length) await db.query('update tickets set client_id=$1 where client_id is null and code = any($2::text[]) and not retire and not (promo_id is not null and bind_mac is null)', [me.id, extra]).catch(() => {});
+      if (extra.length) await db.query('update tickets set client_id=$1 where client_id is null and (shared_phone is null or shared_phone=$3) and code = any($2::text[]) and not retire and not (promo_id is not null and bind_mac is null)', [me.id, extra, me.phone]).catch(() => {});
     }
     const { rows } = await db.query(`
       with mine as (select id from tickets where ($1::bigint is not null and client_id=$1) or id = any($2::bigint[]) or redeemed_acct=$3
@@ -4561,17 +4572,17 @@ const SUP = {
     // si le client a une conversation, il y reçoit aussi un message
     let th = null, tel = null;
     if (b.thread) {
-      ({ rows: [th] } = await db.query('select id, phone from support_threads where id=$1 and zone_id=$2', [b.thread, zone]).catch(() => ({ rows: [] })));
+      ({ rows: [th] } = await db.query('select t.id, coalesce(c.phone, t.phone) as phone from support_threads t left join clients c on c.id=t.client_id where t.id=$1 and t.zone_id=$2', [b.thread, zone]).catch(() => ({ rows: [] })));
       if (!th) throw new Error('Conversation introuvable');
       tel = th.phone || null;
     } else if (String(b.phone || '').replace(/\D/g, '')) tel = b.phone;
     else throw new Error('Entre le numéro du client, ou choisis sa conversation');
     let out = { ok: true };
     if (tel) out = await shareTicket(t.id, zone, tel, author).catch((er) => { throw new Error(er.message); });
-    if (!th && out.phone) ({ rows: [th] } = await db.query('select id from support_threads where zone_id=$1 and phone=$2 order by last_at desc limit 1', [zone, out.phone]));
+    if (!th && out.phone) ({ rows: [th] } = await db.query(`select t.id from support_threads t left join clients c on c.id=t.client_id
+       where t.zone_id=$1 and coalesce(c.phone, t.phone)=$2 order by t.last_at desc limit 1`, [zone, out.phone]));
     if (!th) return out;
     const { rows: [dup] } = await db.query('select 1 from support_msgs where thread_id=$1 and code=$2', [th.id, t.code]);
-    await db.query('update tickets set client_id=(select client_id from support_threads where id=$2) where id=$1 and client_id is null', [t.id, th.id]).catch(() => {});
     if (dup) return { ...out, thread: th.id };
     const body = `🎟️ Ton code Wi-Fi : ${t.code} (${t.label}). Il est enregistré dans ton application Mon Wi-Fi.`;
     await db.query('update support_threads set last_at=now(), admin_unread=admin_unread+1, closed=false where id=$1', [th.id]);
