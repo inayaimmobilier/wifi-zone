@@ -1412,7 +1412,7 @@
   }
   async function waveSale(o, phone, me, v) {
     // numéro Wave demandé la première fois seulement (modifiable ensuite depuis l'écran d'attente)
-    const payer = store.get('wp_wave_payer') || await promptSheet('Payer par Wave', 'Ton numéro Wave (celui qui va payer)', { type: 'tel', inputmode: 'tel', value: me.wave_payer || '', ok: 'Continuer', sub: `Tu vas payer ${F(o.cost)} pour « ${o.label} ». Ce numéro sert à reconnaître ton paiement.` });
+    const payer = store.get('wp_wave_payer') || me.wave_payer || await promptSheet('Payer par Wave', 'Ton numéro Wave (celui qui va payer)', { type: 'tel', inputmode: 'tel', value: me.wave_payer || '', ok: 'Continuer', sub: `Tu vas payer ${F(o.cost)} pour « ${o.label} ». Ce numéro sert à reconnaître ton paiement.` });
     if (!payer) return;
     let w; try { w = await api('/sell-wave', { body: { pricingId: o.id, phone, payer } }); store.set('wp_wave_payer', payer); } catch (x) { oops(x); return; }
     let stop = false, t = null;
@@ -1421,9 +1421,13 @@
       ${w.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(w.due)}</button>` : ''}
       ${w.num ? `<div class="card mt-10 tc"><div class="note">${w.url ? 'Ou envoie' : 'Envoie'} ${F(w.due)} par Wave au</div><div class="bigcode code fs-22">${esc(w.num)}</div><button class="btn soft mt-10" data-cn>Copier le numéro</button></div>` : ''}
       <div class="note tc mt-12" data-st>En attente du paiement…</div><div class="stack"><button class="btn ghost" data-x>Annuler cette vente</button>
-      <button class="btn ghost" data-pn>Mon numéro Wave : ${esc(w.payer)} · changer</button></div>`, (el, close) => {
+      <button class="btn ghost" data-pn>J'ai payé avec un autre numéro Wave</button></div>`, (el, close) => {
       if ($('[data-ow]', el)) $('[data-ow]', el).onclick = openWave;
-      $('[data-pn]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); store.set('wp_wave_payer', null); close(); waveSale(o, phone, me, v); };
+      $('[data-pn]', el).onclick = async () => {
+        const n = await promptSheet('Autre numéro Wave', 'Numéro Wave qui a payé', { type: 'tel', inputmode: 'tel', ok: 'Enregistrer', sub: `Le paiement de ${F(w.due)} sera recherché avec ce numéro.` });
+        if (!n) return;
+        try { const x = await api(`/sell-wave/${w.ref}/payer`, { body: { payer: n } }); store.set('wp_wave_payer', n); w.payer = x.payer; toast('Numéro enregistré : on vérifie le paiement'); } catch (er) { oops(er); }
+      };
       if ($('[data-cn]', el)) $('[data-cn]', el).onclick = () => copy(w.num);
       $('[data-x]', el).onclick = async () => { stop = true; clearTimeout(t); await api(`/sell-wave/${w.ref}/cancel`, { body: {} }).catch(() => {}); close(); toast('Vente annulée'); };
       const poll = async () => {

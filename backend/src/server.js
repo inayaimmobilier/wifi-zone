@@ -530,6 +530,7 @@ const migrated = (async () => {
     'alter table payments add column if not exists mgr_commission integer not null default 0',
     // vente payée par Wave par le vendeur (gérant, grossiste) : il paie « due » (prix − sa commission), pas le prix
     'alter table payments add column if not exists due integer',
+    'alter table resellers add column if not exists wave_phone text',   // numéro Wave avec lequel le vendeur paie vraiment
     'alter table payments add column if not exists shares_at timestamptz',
     // Vente sans vendeur (en ligne, comptoir, ticket papier du propriétaire) : la commission du gérant est créditée sur son solde
     `create or replace function pay_mgr() returns trigger language plpgsql as $$
@@ -3491,7 +3492,7 @@ app.get('/api/reseller/me', async (req, res) => {
   const allowed = (o) => !perms.pricings || perms.pricings.includes(o.id);
   res.json({ name: r.name, zone: r.zone_name, locality: r.locality, dial: r.dial_code, balance: r.balance, commission_pct: Number(r.commission_pct),
     level: r.is_manager ? 0 : (!r.parent_id || r.parent?.is_manager) ? 1 : 2, manager: r.is_manager, parent: r.parent?.name || null,
-    parent_manager: Boolean(r.parent?.is_manager), perms, today_shares: team, wave_sell: canWaveSell(r), wave_payer: r.phone || null, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
+    parent_manager: Boolean(r.parent?.is_manager), perms, today_shares: team, wave_sell: canWaveSell(r), wave_payer: r.wave_phone || r.phone || null, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
     recent: recent.map((h) => ({ ...h, phone: perms.phones ? h.phone : maskPhone(h.phone) })) });
 });
 
@@ -3575,7 +3576,7 @@ app.post('/api/reseller/sell-wave', rateLimit({ windowMs: 60_000, max: 10 }), as
     if (perms.pricings && !perms.pricings.includes(p.id)) throw new Error(`Le forfait « ${p.label} » ne fait pas partie de ceux que tu peux vendre.`);
     const { rows: [st] } = await c.query("select count(*)::int as n from tickets where pricing_id=$1 and status='free' and channel='online' and not disabled", [p.id]);
     if (!st.n) throw new Error(`Plus aucun code « ${p.label} » disponible pour l'instant. Réessaie dans 2 minutes.`);
-    const payer = normalizePhone(b.payer || r.phone || '', z.dial_code);
+    const payer = normalizePhone(b.payer || r.wave_phone || r.phone || '', z.dial_code);
     if (!payer) throw new Error('Indique le numéro Wave avec lequel tu vas payer.');
     let tel = '';
     if (String(b.phone || '').replace(/\D/g, '')) { tel = normalizePhone(b.phone, z.dial_code); if (!tel) throw new Error('Numéro du client invalide'); }
@@ -3601,6 +3602,15 @@ app.get('/api/reseller/sell-wave/:ref', async (req, res) => {
       from payments y left join tickets t on t.id=y.ticket_id where y.ref=$1 and y.reseller_id=$2 and y.due is not null`, [String(req.params.ref), req.rs.id]).catch(() => ({ rows: [] }));
   if (!y) return res.status(404).json({ error: 'Vente inconnue' });
   res.set('Cache-Control', 'no-store').json(y);
+});
+// « J'ai payé avec un autre numéro Wave » : la vente en attente est rattachée à ce numéro (et il est retenu)
+app.post('/api/reseller/sell-wave/:ref/payer', async (req, res) => {
+  const tel = normalizePhone(req.body?.payer || '', req.rs.dial_code);
+  if (!tel) return res.status(400).json({ error: 'Numéro Wave invalide' });
+  const { rowCount } = await db.query("update payments set pay_phone=$3 where ref=$1 and reseller_id=$2 and due is not null and status='pending'", [String(req.params.ref), req.rs.id, tel]).catch(() => ({ rowCount: 0 }));
+  if (!rowCount) return res.status(404).json({ error: 'Vente introuvable ou déjà traitée' });
+  await db.query('update resellers set wave_phone=$2 where id=$1', [req.rs.id, tel]).catch(() => {});
+  res.json({ ok: true, payer: tel });
 });
 app.post('/api/reseller/sell-wave/:ref/cancel', async (req, res) => {
   const { rowCount } = await db.query(`update payments set status='cancelled', completed_at=now() where ref=$1 and reseller_id=$2 and due is not null
@@ -4710,7 +4720,7 @@ async function wbCheck() {
         notify(`⚠️ Wave Business déconnecté — ${z.name}\n${msg}\nReconnecte-le dans le tableau de bord → Paiements par lien : en attendant, valide les paiements Wave à la main.`, z.id).catch(() => {});
       };
       if (!sid) { await off('Session illisible (mot de passe gérant changé ?)'); continue; }
-      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, phone, pay_phone, created_at from payments where zone_id=$1 and manual and status='pending'
+      const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, due, reseller_id, phone, pay_phone, created_at from payments where zone_id=$1 and manual and status='pending'
           and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id]);
       // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
       if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;
@@ -4722,6 +4732,7 @@ async function wbCheck() {
         continue;
       }
       let matched = 0;
+      const done = new Set();
       if (got.length && pend.length) {
         const { rows: used } = await db.query('select wave_tx from payments where wave_tx = any($1)', [got.map((g) => g.tx)]);
         const usedSet = new Set(used.map((u) => u.wave_tx));
@@ -4733,7 +4744,22 @@ async function wbCheck() {
           if (!g) continue;
           const { rowCount } = await db.query('update payments set wave_tx=$2 where id=$1 and wave_tx is null and status=$3', [p.id, g.tx, 'pending']).catch(() => ({ rowCount: 0 }));
           if (!rowCount) continue;
-          usedSet.add(g.tx);
+          usedSet.add(g.tx); done.add(p.id);
+          try { await WAVE.review(z.id, p.id, { action: 'ok' }, 'Wave Business (auto)'); matched++; }
+          catch (e) { console.error('wavebiz valider', e.message); }
+        }
+        // Vente payée par un vendeur (gérant, grossiste) depuis un AUTRE numéro Wave que celui indiqué : son montant est
+        // particulier (prix − commission, ex. 160 F). Reconnue au montant exact si aucun autre vendeur n'attend ce montant ;
+        // le numéro réellement utilisé est retenu pour ses prochaines ventes.
+        for (const p of pend.filter((q) => q.due != null && !done.has(q.id))) {
+          const same = pend.filter((q) => q.due != null && !done.has(q.id) && Number(q.due) === Number(p.due));
+          if (same.some((q) => q.reseller_id !== p.reseller_id)) continue;   // deux vendeurs attendent ce montant : à valider à la main
+          const g = got.filter((x) => !usedSet.has(x.tx) && x.amount === Number(p.due) && x.at >= new Date(new Date(p.created_at) - 2 * 60e3)).sort((a, b) => a.at - b.at)[0];
+          if (!g) continue;
+          const { rowCount } = await db.query('update payments set wave_tx=$2, pay_phone=$4 where id=$1 and wave_tx is null and status=$3', [p.id, g.tx, 'pending', g.mobile.replace(/\D/g, '')]).catch(() => ({ rowCount: 0 }));
+          if (!rowCount) continue;
+          usedSet.add(g.tx); done.add(p.id);
+          await db.query('update resellers set wave_phone=$2 where id=$1', [p.reseller_id, g.mobile.replace(/\D/g, '')]).catch(() => {});
           try { await WAVE.review(z.id, p.id, { action: 'ok' }, 'Wave Business (auto)'); matched++; }
           catch (e) { console.error('wavebiz valider', e.message); }
         }
