@@ -202,6 +202,8 @@ const accMode = () => el('isAcc').checked;
 // du portail : en-tête de la zone, annonce, service client, onglets Acheter / J'ai un code / Compte, aide, application, contact.
 // « Me connecter » passe par le portail du routeur (http://login.wifi) : il faut être sur le Wi-Fi de la zone.
 const SITE_MODE = !q.get('mac') && !/^https?:\/\//.test(login) && !window.Capacitor;
+let MW = null; try { MW = localStorage.getItem('mwApp'); } catch (e) {}
+if (SITE_MODE && !MW && !q.has('offer') && !q.has('compte') && zoneId) location.replace('/?zone=' + encodeURIComponent(zoneId));
 const HS = 'http://login.wifi/login';
 function tab(t) {
   document.querySelectorAll('#tabs [data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
@@ -389,7 +391,7 @@ const IOS_AFTER = '<li>Ton code : dans Safari, ouvre <b>' + location.host + '/re
 // Wave automatique dans la fenêtre du portail : lien à coller dans Chrome, le code s'affiche ici dès que Wave confirme
 function autoCaptive(d) {
   const N = esc(d.name || 'Wave');
-  el('payCard').hidden = true; el('man').hidden = false;
+  el('payCard').hidden = true; el('man').hidden = false; el('plans').hidden = el('accBox').hidden = true;
   el('man').innerHTML = '<div class="big">Paiement ' + N + ' · ' + fcfa(d.amount) + '</div><p class="center muted" style="margin:0">' + esc(chosen ? chosen.label : '') + '</p>' +
     '<p class="center" style="margin:8px 0;font-size:14px">Cette fenêtre Wi-Fi ne peut pas ouvrir l\'application ' + N + '.</p>' +
     '<ol class="steps">' + LINK_HELP + fcfa(d.amount) + '</b>.</li>' + (IOS_CNA ? IOS_AFTER : '<li>Reviens ici : ton code s\'affiche tout seul.</li>') + '</ol>' +
@@ -401,7 +403,7 @@ function autoCaptive(d) {
 }
 // ---- paiement par lien : 1) ouvrir le lien et payer, 2) capture (facultative), 3) le gérant valide -> le code s'affiche
 function manStep(m, note) {
-  el('payCard').hidden = true; el('man').hidden = false;
+  el('payCard').hidden = true; el('man').hidden = false; el('plans').hidden = el('accBox').hidden = true;
   const n = NAME[m.op] || 'Wave', num = String(m.num || '').replace(/\D/g, '');
   el('man').innerHTML = '<div class="big">Paiement ' + n + ' · ' + fcfa(m.amount) + '</div><p class="center muted" style="margin:0">' + esc(m.label) + '</p>' +
     '<ol class="steps">' + (m.url && CAPTIVE ? LINK_HELP + fcfa(m.amount) + '</b>.</li>'
@@ -437,7 +439,7 @@ function manStep(m, note) {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Annulation impossible');
       if (d.paid) return manPoll(m);
-      manSave(null); clearTimeout(manT); clearInterval(claimT); el('man').hidden = true; el('payCard').hidden = false;
+      manSave(null); clearTimeout(manT); clearInterval(claimT); manT = null; el('man').hidden = true; el('payCard').hidden = false; el('plans').hidden = false; el('accBox').hidden = SITE_MODE && !accMode();
     } catch (x) { el('mSt').textContent = '' + x.message; }
   };
   claimBox(m);
@@ -470,15 +472,35 @@ function claimBox(m) {
   draw(); claimT = setInterval(draw, 1000);
 }
 let manT = null;
+// fin de l'attente : plus de décompte ni de « Réclamer », plus de bouton « Annuler »
+function manStop() { clearTimeout(manT); clearInterval(claimT); manT = null; ['mClaim', 'mDrop', 'mProof'].forEach((i) => { const x = el(i); if (x) x.remove(); }); }
 async function manPoll(m) {
   clearTimeout(manT);
   try {
-    const d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json());
-    if (d.status === 'success' || d.status === 'paid_no_stock') { manSave(null); location.href = 'ticket.html?r=' + encodeURIComponent(m.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : ''); return; }
-    if (d.status === 'failed') { manSave(null); el('mSt').innerHTML = m.auto ? 'Paiement annulé ou expiré : recommence.' : 'Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
+    let d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json());
+    // demande mise de côté parce qu'une autre demande du même numéro a reçu le code : on affiche ce code-là
+    if (d.status === 'cancelled' && d.moved) { m.ref = d.moved; d = await fetch('/api/payment/' + encodeURIComponent(m.ref)).then((r) => r.json()); }
+    if (d.status === 'success' || d.status === 'paid_no_stock') {
+      manSave(null); manStop();
+      const go = 'ticket.html?r=' + encodeURIComponent(m.ref) + (/^https?:\/\//.test(login) ? '&login=' + encodeURIComponent(login) : '');
+      if (d.code) {   // le code tout de suite, ici ; la page du code (connexion, copie, image) s'ouvre juste après
+        const c = String(d.code).replace(/[^A-Z0-9]/g, '');
+        el('man').innerHTML = '<div class="center"><span class="ok-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span></div>' +
+          '<div class="big">Paiement reçu</div><p class="center muted" style="margin:0">Ton code Wi-Fi :</p><div class="code">' + c + '</div>' +
+          '<a class="btn" href="' + go + '">Voir mon code et me connecter</a>';
+        setTimeout(() => { location.href = go; }, 2500);
+      } else location.href = go;
+      return;
+    }
+    if (d.status === 'failed') { manSave(null); manStop(); el('mSt').innerHTML = m.auto ? 'Paiement annulé ou expiré : recommence.' : 'Paiement refusé par le gérant' + (d.note ? ' : ' + esc(d.note) : '') + '.'; return; }
+    if (d.status === 'cancelled') { manSave(null); manStop(); el('mSt').innerHTML = 'Cette demande est annulée. Si tu as payé, touche « J\'ai payé : retrouver mon code » ou appelle le service client.'; return; }
   } catch (e) {}
-  manT = setTimeout(() => manPoll(m), 5000);
+  manT = setTimeout(() => manPoll(m), 3000);
 }
+// retour depuis l'application Wave : on vérifie tout de suite, sans attendre le prochain tour
+['visibilitychange', 'focus', 'pageshow'].forEach((ev) => (ev === 'visibilitychange' ? document : window).addEventListener(ev, () => {
+  if (document.visibilityState === 'visible' && manT) { const m = (() => { try { return JSON.parse(localStorage.getItem('wzMan:' + zoneId) || 'null'); } catch (e) { return null; } })(); if (m && m.ref) manPoll(m); }
+}));
 function manSave(m) { try { m ? localStorage.setItem('wzMan:' + zoneId, JSON.stringify(m)) : localStorage.removeItem('wzMan:' + zoneId); } catch (e) {} }
 function manResume() { let m = null; try { m = JSON.parse(localStorage.getItem('wzMan:' + zoneId) || 'null'); } catch (e) {} if (m && m.ref) manStep(m); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

@@ -795,6 +795,7 @@ function adFull(a, done) {
   });
 })();
 
+var PROMO_UI = {};
 /* Promos gratuites (Tableau de bord > Promos) : le client touche le bouton, reçoit un code gratuit
    (une fois par téléphone ou par jour), on attend qu'il arrive sur le routeur puis on le connecte tout seul */
 (function () {
@@ -827,6 +828,7 @@ function adFull(a, done) {
     d.querySelector('b').textContent = p.t;
     d.querySelector('p').textContent = p.d + (p.r === 'daily' ? ' · une fois par jour' : ' · une fois par téléphone');
     var btn = d.querySelector('button'), msg = d.querySelector('.pm');
+    PROMO_UI[p.id] = [p, btn, msg];
     btn.onclick = function () {
       var ads = ADS.filter(function (a) { return a.a === 'trial'; });   // pub prévue pour les accès gratuits
       if (ads.length) adFull(adPick(ads), function () { promoClaim(p, btn, msg); }); else promoClaim(p, btn, msg);
@@ -834,6 +836,15 @@ function adFull(a, done) {
     box.appendChild(d);
   });
 })();
+/* Venu du site smartconnection.app (« Essai gratuit » ou une promo touchée là-bas, lien http://login.wifi/login#go=…) :
+   on la lance ici, où le routeur connaît le téléphone. La pub a déjà pu être vue : on ne la remontre pas pour une promo. */
+setTimeout(function () {   // après tout le script (bouton d'essai affiché plus bas)
+  var m = /go=(trial|promo)(?:&id=([\w-]+))?/.exec(location.hash || '');
+  if (!m || byId('err')) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  if (m[1] === 'trial') { var tb = byId('btn-trial'); if (tb && !byId('trial-box').hidden) tb.click(); return; }
+  var u = PROMO_UI[m[2]]; if (u) { tab('code'); promoClaim(u[0], u[1], u[2]); }
+}, 0);
 function promoClaim(p, btn, msg) {
   var say = function (t) { msg.hidden = false; msg.textContent = t; };
   btn.disabled = true; say('Un instant…');

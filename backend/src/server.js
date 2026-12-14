@@ -843,14 +843,49 @@ app.get(['/app', '/app/', '/app/index.html'], (req, res) => {
 app.get('/api/app-version', (_, res) => res.set('Cache-Control', 'no-store').json({ v: APP_V }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 // Accueil : envoie vers la page d'achat (directement s'il n'y a qu'une zone)
-app.get('/', async (_, res) => {
+// Site (smartconnection.app) : la page d'accueil EST le portail du Wi-Fi de la zone (même disposition, pubs, essai gratuit,
+// promos, onglets), adapté à Internet : connexion par le portail du routeur (http://login.wifi), sans adresse MAC.
+const HS_LOGIN = 'http://login.wifi/login';
+const SITE_SHIM = `<script>
+/* Version site du portail : pas de formulaire envoyé en clair depuis https (alerte du navigateur), on ouvre le portail du routeur */
+(function () {
+  var HS = '${HS_LOGIN}';
+  function nav(f) {
+    var p = [];
+    [].forEach.call(f.elements, function (e) { if (e.name && e.name !== 'dst' && e.name !== 'popup') p.push(encodeURIComponent(e.name) + '=' + encodeURIComponent(e.value)); });
+    location.href = HS + '?' + p.join('&');
+  }
+  HTMLFormElement.prototype.submit = function () { nav(this); };
+  window.addEventListener('submit', function (e) { if (e.defaultPrevented) return; e.preventDefault(); nav(e.target); });
+  // essai gratuit et promos à réclamer : liés au téléphone (adresse MAC), seul le portail du routeur les donne
+  var tb = document.getElementById('btn-trial');
+  if (tb) { var nb = tb.cloneNode(true); nb.href = HS + '#go=trial'; tb.parentNode.replaceChild(nb, tb); }
+  var tn = document.getElementById('trial-note'); if (tn && tn.textContent) tn.textContent += ' · sur le Wi-Fi de la zone';
+  window.promoClaim = function (p) { location.href = HS + '#go=promo&id=' + p.id; };
+  [].forEach.call(document.querySelectorAll('#promos .promo p'), function (x) { if (!x.parentNode.querySelector('.pcode')) x.textContent += ' · sur le Wi-Fi de la zone'; });
+})();
+</script>`;
+async function sitePortal(id, res) {
+  const { rows: [z] } = await db.query('select * from zones where id=$1', [id]);
+  if (!z) return false;
+  const page = portalPage(PUBLIC_URL, await withAds(z))
+    .replace(/\$\(if error\)[\s\S]*?\$\(endif\)/g, '')
+    .replace(/\$\(link-login-only-esc\)/g, encodeURIComponent(HS_LOGIN))
+    .replace(/\$\(link-login-only\)/g, HS_LOGIN)
+    .replace(/\$\([a-z-]+\)/g, '')
+    .replace(/<\/body>(?![\s\S]*<\/body>)/, SITE_SHIM + '</body>');
+  res.set('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(page);
+  return true;
+}
+app.get('/', async (req, res) => {
   try {
+    if (UUID.test(String(req.query.zone || '')) && await sitePortal(req.query.zone, res)) return;
     const { rows } = await db.query('select id, name from zones order by name');
-    if (rows.length === 1) return res.redirect('/acheter.html?zone=' + rows[0].id);
+    if (rows.length === 1) return void await sitePortal(rows[0].id, res);
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     res.send(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wi-Fi</title><link rel="stylesheet" href="style.css"></head><body><div class="wrap"><h1>Choisissez votre zone Wi-Fi</h1>
-${rows.map((z) => `<a class="offer" href="acheter.html?zone=${z.id}"><span>${esc(z.name)}</span></a>`).join('') || '<p>Aucune zone.</p>'}
+${rows.map((z) => `<a class="offer" href="/?zone=${z.id}"><span>${esc(z.name)}</span></a>`).join('') || '<p>Aucune zone.</p>'}
 </div></body></html>`);
   } catch (e) { res.status(500).send('Erreur'); }
 });
@@ -1230,7 +1265,15 @@ app.get('/api/payment/:key', limiter(60_000, 60, 3000), async (req, res) => {
     if (p.ticket_id) ({ rows: [{ code }] } = await db.query('select code from tickets where id=$1', [p.ticket_id]));
     if (p.account_id) ({ rows: [account] } = await db.query(
       'select login, greatest(credit_s-used_s,0)::int as remaining_s from accounts where id=$1', [p.account_id]));
-    res.json({ status: p.status, label: p.pricing_label, amount: p.amount, code, login: p.login_url, account,
+    let moved;
+    if (p.status === 'cancelled' && p.manual) {
+      const { rows: [m] } = await db.query(`select ref from payments where zone_id=$1 and manual and status in ('success','paid_no_stock') and id<>$2
+          and right(regexp_replace(coalesce(phone,''), '\\D', '', 'g'), 10) = right(regexp_replace(coalesce($3,''), '\\D', '', 'g'), 10)
+          and created_at between $4::timestamptz - interval '30 minutes' and $4::timestamptz + interval '30 minutes' order by completed_at desc limit 1`,
+        [p.zone_id, p.id, p.phone || '', p.created_at]).catch(() => ({ rows: [] }));
+      moved = m && m.ref;
+    }
+    res.json({ status: p.status, label: p.pricing_label, amount: p.amount, code, login: p.login_url, account, moved,
       manual: p.manual || undefined, proof: p.manual ? !!p.proof_at : undefined, note: p.manual && p.status === 'failed' ? p.review_note : undefined });
   } catch { res.status(400).json({ error: 'Paiement invalide' }); }
 });
