@@ -1,14 +1,14 @@
 {
   "monwifi": {
-    "code": 11,
-    "name": "1.10",
+    "code": 12,
+    "name": "1.11",
     "apk": "/client/MonWiFi.apk",
     "lan": "http://10.10.0.1/monwifi.apk",
     "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/client/MonWiFi.apk",
     "dl": 2,
     "ai": 3,
     "force": false,
-    "notes": "« Me connecter au Wi-Fi » marche même quand le téléphone est aussi en 4G : la connexion passe par le Wi-Fi."
+    "notes": "« Me connecter au Wi-Fi » se connecte directement au routeur, même quand le téléphone est aussi en 4G."
   },
   "wifipro": {
     "code": 7,

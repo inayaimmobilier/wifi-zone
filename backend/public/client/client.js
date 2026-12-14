@@ -1086,6 +1086,6 @@ document.addEventListener('click', async (e) => {
   } else if (st === 'nowifi') {
     alert('Ton téléphone n\'est pas connecté au Wi-Fi de la zone. Ouvre les réglages Wi-Fi, choisis le Wi-Fi de la zone (réponds « Rester connecté » s\'il dit « pas d\'accès internet »), puis reviens toucher ce bouton.');
   } else {
-    alert('Le routeur du Wi-Fi ne répond pas. Vérifie que tu es bien sur le Wi-Fi de la zone, puis réessaie.');
+    alert('Le routeur du Wi-Fi ne répond pas. Vérifie que tu es bien sur le Wi-Fi de la zone, puis réessaie.' + (r && r.error ? '\n\n(détail : ' + String(r.error).slice(0, 120) + ')' : ''));
   }
 }, true);

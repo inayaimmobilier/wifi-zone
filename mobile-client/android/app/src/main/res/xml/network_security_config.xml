@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tout passe en HTTPS, sauf le routeur de la zone (10.10.0.1, login.wifi) : sa page de connexion n'existe qu'en HTTP,
+     et « Me connecter au Wi-Fi » la contacte directement depuis l'application. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.10.0.1</domain>
+        <domain includeSubdomains="false">login.wifi</domain>
+    </domain-config>
+</network-security-config>

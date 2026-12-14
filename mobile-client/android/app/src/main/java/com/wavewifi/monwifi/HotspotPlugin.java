@@ -37,7 +37,7 @@ public class HotspotPlugin extends Plugin {
             } catch (Exception ignored) {}
             JSObject r = new JSObject();
             if (wifi == null) { r.put("state", "nowifi"); call.resolve(r); return; }
-            String body = null; int code = 0; String next = url;
+            String body = null, why = null; int code = 0; String next = url;
             for (int hop = 0; hop < 3 && next != null; hop++) {
                 HttpURLConnection h = null;
                 try {
@@ -54,11 +54,12 @@ public class HotspotPlugin extends Plugin {
                         body = out.toString("UTF-8");
                     }
                 } catch (Exception e) {
-                    next = null; body = null;
+                    next = null; body = null; why = e.getClass().getSimpleName() + ": " + e.getMessage();
                 } finally { if (h != null) h.disconnect(); }
             }
-            if (body == null) { r.put("state", "unreachable"); call.resolve(r); return; }
-            if (body.contains("<title>Connecté</title>") || body.contains("Vous êtes connecté")) {
+            if (body == null) { r.put("state", "unreachable"); if (why != null) r.put("error", why); call.resolve(r); return; }
+            // connecté, ou déjà connecté (le routeur renvoie alors la page « Mon accès Wi-Fi »)
+            if (body.contains("<title>Connecté</title>") || body.contains("Vous êtes connecté") || body.contains("<title>Mon accès Wi-Fi</title>")) {
                 r.put("state", "ok");
                 try { cm.reportNetworkConnectivity(wifi, true); } catch (Exception ignored) {}   // Android revérifie : internet passe par le Wi-Fi
             } else {
