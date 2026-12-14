@@ -1236,6 +1236,9 @@
     setTitle('Réglages de la zone', z.name);
     const opt = (list, val) => list.map(([k, l]) => `<option value="${k}" ${String(k) === String(val ?? '') ? 'selected' : ''}>${l}</option>`).join('');
     v.innerHTML = `${back()}
+      <div class="card"><h3>${I('wifi')} Nom du Wi-Fi</h3>
+        <label class="f">Nom que les clients voient sur leur téléphone</label><input class="in" id="zn" maxlength="32" value="${esc(z.ssid || '')}" placeholder="Ex : Smart Connection">
+        <p class="note">Lettres, chiffres, espaces, - _ . (32 au plus). Le routeur change le nom en quelques secondes : les téléphones connectés sont coupés et doivent choisir le nouveau nom. Réimprime ensuite les QR codes Wi-Fi.</p></div>
       <div class="card"><h3>${I('ticket')} Essai gratuit</h3>
         <label class="f">Durée par téléphone et par jour</label><select class="in" id="zt">${opt([[0, 'Désactivé'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']], z.trial_min || 0)}</select>
         <label class="f">Débit de l'essai (Mbit/s)</label><input class="in" id="ztr" type="number" inputmode="decimal" step="0.5" value="${z.trial_rate_k ? z.trial_rate_k / 1000 : 1}"></div>
@@ -1246,14 +1249,16 @@
         <label class="f">Réaction instantanée</label><select class="in" id="zv">${opt([[3, '3 secondes'], [5, '5 secondes (recommandé)'], [10, '10 secondes'], [0, 'Désactivée']], z.watch_s ?? 5)}</select>
         <label class="f">Synchro complète</label><select class="in" id="zs">${opt([[30, '30 secondes'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']], z.sync_interval_s || 30)}</select></div>
       <button class="btn" id="zg">Enregistrer</button>
-      <p class="note mt-12">Nom, Wi-Fi, numéro, débit total : Plus › Tableau de bord complet › Réglages.</p>`;
+      <p class="note mt-12">Nom de la zone, numéro, débit total : Plus › Tableau de bord complet › Réglages.</p>`;
     bindBack(v);
     $('#zg', v).onclick = async () => {
-      const w = $('#zw', v).value;
+      const w = $('#zw', v).value, ssid = $('#zn', v).value.trim();
+      if (ssid && !/^[A-Za-z0-9 _.\-]{1,32}$/.test(ssid)) return toast('Nom du Wi-Fi : lettres sans accent, chiffres, espaces, - _ . (32 au plus)', true);
+      if (ssid !== (z.ssid || '') && !await confirmSheet('Renommer le Wi-Fi en « ' + (ssid || z.name) + ' » ?', 'Tous les téléphones connectés seront coupés : ils devront choisir le nouveau nom dans leurs réglages Wi-Fi. Les QR codes Wi-Fi déjà imprimés ne marcheront plus.', 'Renommer')) return;
       if (w !== (z.wan2_port || '') && w && !await confirmSheet('Activer le secours 4G sur ' + w + ' ?', 'Ce port sort du réseau des clients : vérifie qu\'aucun point d\'accès n\'y est branché.', 'Activer')) return;
       try {
         await api('/zones/' + S.zone, { method: 'PATCH', body: { trial_min: +$('#zt', v).value, trial_rate_k: Math.round(parseFloat($('#ztr', v).value || '1') * 1000),
-          wan2_port: w || null, watch_s: +$('#zv', v).value, sync_interval_s: +$('#zs', v).value } });
+          wan2_port: w || null, watch_s: +$('#zv', v).value, sync_interval_s: +$('#zs', v).value, ...(ssid !== (z.ssid || '') ? { ssid } : {}) } });
         toast('Réglages enregistrés ✓ — appliqués par le routeur en quelques secondes'); VIEWS.zset(v);
       } catch (x) { oops(x); }
     };
