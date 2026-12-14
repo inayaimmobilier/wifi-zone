@@ -2864,7 +2864,7 @@ $('ptForm').onsubmit = async (e) => {
 
 // ---------------------------------------------------------------- revendeurs
 let RS = [];
-const MOVE = { credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte', commission:'Part sur une vente de son équipe', zone:'Commission sur une vente de la zone', transfert:'Transfert à son équipe', reprise:'Repris à son équipe' };
+const MOVE = { credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte', apport:'Commission : client apporté (QR code)', commission:'Part sur une vente de son équipe', zone:'Commission sur une vente de la zone', transfert:'Transfert à son équipe', reprise:'Repris à son équipe' };
 async function loadResellers() {
   const zid = ZID;
   const rows = await api('/resellers?zone=' + encodeURIComponent(zid));

@@ -553,12 +553,52 @@ const migrated = (async () => {
     `update support_threads t set phone=c.phone from clients c where c.id=t.client_id and t.phone is distinct from c.phone`,
     'alter table resellers add column if not exists wave_number text',   // numéro Wave déclaré par le vendeur (seul numéro accepté)
     'alter table payments add column if not exists shares_at timestamptz',
+    // QR code de chaque vendeur (et du gérant) : le client le scanne, son achat et son compte Mon Wi-Fi sont attribués au vendeur,
+    // qui touche sa commission après le paiement (même partage qu'une vente faite par lui)
+    'alter table resellers add column if not exists ref_code text',
+    'create unique index if not exists resellers_ref_code on resellers(ref_code) where ref_code is not null',
+    'alter table payments add column if not exists ref_rs integer references resellers(id) on delete set null',
+    'alter table clients add column if not exists ref_rs integer references resellers(id) on delete set null',
+    'create index if not exists payments_ref_rs on payments(ref_rs) where ref_rs is not null',
     // Vente sans vendeur (en ligne, comptoir, ticket papier du propriétaire) : la commission du gérant est créditée sur son solde
     `create or replace function pay_mgr() returns trigger language plpgsql as $$
-     declare m record; share integer; bal integer;
+     declare m record; me record; pa record; tp record; share integer; bal integer; cost integer; pcost integer; com integer; ps integer := 0; ts integer := 0; lbl text;
      begin
-       if new.status <> 'success' or new.reseller_id is not null or coalesce(new.amount, 0) <= 0 or new.mgr_commission <> 0 then return null; end if;
+       if new.status <> 'success' or new.reseller_id is not null or coalesce(new.amount, 0) <= 0 or new.mgr_commission <> 0 or new.commission <> 0 then return null; end if;
        if tg_op = 'UPDATE' and old.status = 'success' then return null; end if;
+       -- client apporté par le QR code d'un vendeur : sa commission, puis la part de chaque niveau au-dessus (comme shares())
+       if new.ref_rs is not null then
+         select id, commission_pct, parent_id, active, is_manager into me from resellers where id = new.ref_rs and zone_id = new.zone_id for update;
+         if found and me.active and not me.is_manager then
+           lbl := 'Client apporté · ' || coalesce(new.pricing_label, '') || coalesce(' · ' || new.phone, '');
+           cost := new.amount - round(new.amount * me.commission_pct / 100); com := new.amount - cost; pcost := cost;
+           if me.parent_id is not null then
+             select id, commission_pct, parent_id, active into pa from resellers where id = me.parent_id for update;
+             if found then
+               pcost := new.amount - round(new.amount * pa.commission_pct / 100);
+               if pa.active then ps := greatest(0, cost - pcost); end if;
+               if pa.parent_id is not null then
+                 select id, commission_pct, active into tp from resellers where id = pa.parent_id for update;
+                 if found and tp.active then ts := greatest(0, pcost - (new.amount - round(new.amount * tp.commission_pct / 100))); end if;
+               end if;
+             end if;
+           end if;
+           update payments set commission = com, parent_commission = ps, mgr_commission = ts where id = new.id;
+           if com > 0 then
+             update resellers set balance = balance + com where id = me.id returning balance into bal;
+             insert into reseller_moves(reseller_id, kind, amount, balance_after, payment_id, note) values (me.id, 'apport', com, bal, new.id, lbl);
+           end if;
+           if ps > 0 then
+             update resellers set balance = balance + ps where id = pa.id returning balance into bal;
+             insert into reseller_moves(reseller_id, kind, amount, balance_after, payment_id, note) values (pa.id, 'commission', ps, bal, new.id, lbl);
+           end if;
+           if ts > 0 then
+             update resellers set balance = balance + ts where id = tp.id returning balance into bal;
+             insert into reseller_moves(reseller_id, kind, amount, balance_after, payment_id, note) values (tp.id, 'commission', ts, bal, new.id, lbl);
+           end if;
+           return null;
+         end if;
+       end if;
        select id, commission_pct into m from resellers where zone_id = new.zone_id and is_manager and active limit 1 for update;
        if not found then return null; end if;
        share := round(new.amount * m.commission_pct / 100);
@@ -850,6 +890,8 @@ const SITE_SHIM = `<script>
 /* Version site du portail : pas de formulaire envoyé en clair depuis https (alerte du navigateur), on ouvre le portail du routeur */
 (function () {
   var HS = '${HS_LOGIN}';
+  // QR code d'un vendeur (?v=CODE) : gardé 30 jours, envoyé avec l'achat et l'ouverture du compte Mon Wi-Fi
+  try { var rv = new URLSearchParams(location.search).get('v'); if (rv) localStorage.setItem('wzRef', JSON.stringify({ c: rv, t: Date.now() })); } catch (e) {}
   function nav(f) {
     var p = [];
     [].forEach.call(f.elements, function (e) { if (e.name && e.name !== 'dst' && e.name !== 'popup') p.push(encodeURIComponent(e.name) + '=' + encodeURIComponent(e.value)); });
@@ -1205,7 +1247,33 @@ async function payThread(req, ref, zid) {
   const t = await supThread(req.body?.sup).catch(() => null);
   if (t && t.zone_id === zid) await db.query('update payments set thread_id=$2, client_id=coalesce(client_id, $3) where ref=$1', [ref, t.id, t.client_id]).catch(() => {});
 }
-async function payOwner(req, ref) { const me = await idAuth(req).catch(() => null); if (me) await db.query('update payments set client_id=$2 where ref=$1', [ref, me.id]).catch(() => {}); }
+async function payOwner(req, ref) {
+  const me = await idAuth(req).catch(() => null); if (me) await db.query('update payments set client_id=$2 where ref=$1', [ref, me.id]).catch(() => {});
+  await payRef(ref, req.body?.ref).catch((e) => console.error('apport', e.message));
+}
+const refCode = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+async function payRef(ref, code) {
+  await db.query(`update payments y set ref_rs = coalesce(
+      (select r.id from resellers r where r.zone_id=y.zone_id and r.active and r.ref_code=$2 and $2 <> ''),
+      (select r.id from clients c join resellers r on r.id=c.ref_rs where r.zone_id=y.zone_id and r.active
+         and (c.id=y.client_id or right(regexp_replace(c.phone, '\\D', '', 'g'), 10)=right(regexp_replace(coalesce(y.phone, ''), '\\D', '', 'g'), 10))
+       order by (c.id=y.client_id) desc limit 1))
+    where ref=$1 and reseller_id is null and status='pending'`, [ref, refCode(code)]);
+}
+// code personnel d'un vendeur (6 caractères faciles à lire), créé à la première demande
+async function rsRefCode(id) {
+  const { rows: [x] } = await db.query('select ref_code from resellers where id=$1', [id]);
+  if (x?.ref_code) return x.ref_code;
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  for (let i = 0; i < 8; i++) {
+    const c = Array.from(crypto.randomBytes(6), (b) => A[b % A.length]).join('');
+    const { rowCount } = await db.query('update resellers set ref_code=$2 where id=$1 and ref_code is null', [id, c]).catch(() => ({ rowCount: 0 }));
+    if (rowCount) return c;
+    const { rows: [y] } = await db.query('select ref_code from resellers where id=$1', [id]);
+    if (y?.ref_code) return y.ref_code;
+  }
+  return null;
+}
 app.post('/api/pay', payLimiter, async (req, res) => {
   let z, p, tel, account;
   try { ({ z, p, tel, account } = await payCheck(req.body || {})); }
@@ -3102,6 +3170,7 @@ app.post('/api/client/id/register', idLimiter, async (req, res) => {
        on conflict (phone) do nothing returning *`, [tel, last, first, pinHash(b.pin), zone]);
     if (!c) throw new Error('Ce numéro a déjà un compte : entre ton code de verrouillage');
     await db.query('update tickets set client_id=$1 where client_id is null and shared_phone=$2', [c.id, tel]).catch(() => {});
+    if (refCode(b.ref)) await db.query('update clients set ref_rs=(select id from resellers where ref_code=$2 and active and ($3::uuid is null or zone_id=$3)) where id=$1 and ref_rs is null', [c.id, refCode(b.ref), zone]).catch(() => {});
     res.json(await idSession(c, zone));
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -3617,14 +3686,16 @@ app.get('/api/reseller/me', async (req, res) => {
     db.query(`select y.completed_at, y.pricing_label as label, y.amount, y.commission, y.phone, t.code, a.login as account
                 from payments y left join tickets t on t.id=y.ticket_id left join accounts a on a.id=y.account_id
                where y.reseller_id=$1 and y.status='success' order by y.completed_at desc limit 30`, [r.id]),
-    db.query(`select coalesce(sum(amount) filter (where kind='commission'),0)::int as team, coalesce(sum(amount) filter (where kind='zone'),0)::int as zone
-                from reseller_moves where reseller_id=$1 and kind in ('commission','zone') and created_at::date = now()::date`, [r.id]),
+    db.query(`select coalesce(sum(amount) filter (where kind='commission'),0)::int as team, coalesce(sum(amount) filter (where kind='zone'),0)::int as zone,
+                coalesce(sum(amount) filter (where kind='apport'),0)::int as apport, count(*) filter (where kind='apport')::int as apports
+                from reseller_moves where reseller_id=$1 and kind in ('commission','zone','apport') and created_at::date = now()::date`, [r.id]),
   ]);
+  const ref_code = await rsRefCode(r.id).catch(() => null);
   const perms = rsPerms(r);
   const allowed = (o) => !perms.pricings || perms.pricings.includes(o.id);
   res.json({ name: r.name, zone: r.zone_name, locality: r.locality, dial: r.dial_code, balance: r.balance, commission_pct: Number(r.commission_pct),
     level: r.is_manager ? 0 : (!r.parent_id || r.parent?.is_manager) ? 1 : 2, manager: r.is_manager, parent: r.parent?.name || null,
-    parent_manager: Boolean(r.parent?.is_manager), perms, today_shares: team, wave_sell: canWaveSell(r), wave_payer: r.wave_number || null, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
+    parent_manager: Boolean(r.parent?.is_manager), perms, today_shares: team, ref_code, zone_id: r.zone_id, wave_sell: canWaveSell(r), wave_payer: r.wave_number || null, offers: offers.filter(allowed).map((o) => ({ ...o, cost: costOf(o.price, r.commission_pct) })), today: day,
     recent: recent.map((h) => ({ ...h, phone: perms.phones ? h.phone : maskPhone(h.phone) })) });
 });
 

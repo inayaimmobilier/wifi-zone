@@ -118,7 +118,7 @@ $('idRegF').onsubmit = async (e) => {
   $('idGo3').disabled = true; $('idGo3').textContent = 'Création…';
   try {
     idDone(await api('/client/id/register', { method: 'POST', body: JSON.stringify({ phone: idTel, zone: LS.get('mwZone') || undefined,
-      last_name: $('idLast').value, first_name: $('idFirst').value, pin }) }));
+      last_name: $('idLast').value, first_name: $('idFirst').value, pin, ref: (() => { try { const r = JSON.parse(localStorage.getItem('wzRef') || 'null'); return r && Date.now() - r.t < 30 * 864e5 ? r.c : undefined; } catch (e) { return undefined; } })() }) }));
     $('idPin1').value = $('idPin2').value = '';
   } catch (x) { idErr('idErr3', x.message); }
   $('idGo3').disabled = false; $('idGo3').textContent = 'Créer mon compte';

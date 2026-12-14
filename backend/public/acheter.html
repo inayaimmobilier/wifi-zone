@@ -169,6 +169,9 @@
 <script>
 const q = new URLSearchParams(location.search);
 const zoneId = q.get('zone'), login = q.get('login') || '';
+// code du vendeur qui a fait scanner son QR code (gardé 30 jours) : l'achat lui est attribué
+try { if (q.get('v')) localStorage.setItem('wzRef', JSON.stringify({ c: q.get('v'), t: Date.now() })); } catch (e) {}
+const REF = (() => { try { const r = JSON.parse(localStorage.getItem('wzRef') || 'null'); return r && Date.now() - r.t < 30 * 864e5 ? r.c : undefined; } catch (e) { return undefined; } })();
 if (!zoneId) location.replace('/');
 try { if (localStorage.getItem('mwApp') && window.Capacitor) document.getElementById('mwBack').hidden = false; } catch (e) {}
 let chosen = null;
@@ -541,7 +544,7 @@ el('pay').onclick = async () => {
   try {
     if (OP && byLink(OP)) {
       const r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, account: account || undefined, mac: q.get('mac') || undefined, captive: CAPTIVE || undefined }) });
+        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, ref: REF, account: account || undefined, mac: q.get('mac') || undefined, captive: CAPTIVE || undefined }) });
       const d = await r.json();
       if (r.status === 409 && d.pending) return resumePending(d.pending);
       if (!r.ok) throw new Error(d.error || 'Erreur');
@@ -561,7 +564,7 @@ el('pay').onclick = async () => {
     }
     const r = await fetch('/api/pay', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, op: OP || undefined, account: account || undefined, mac: q.get('mac') || undefined })
+      body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, login, ref: REF, op: OP || undefined, account: account || undefined, mac: q.get('mac') || undefined })
     });
     const d = await r.json();
     if (r.status === 409 && d.pending) return resumePending(d.pending);

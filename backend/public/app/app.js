@@ -157,6 +157,23 @@
     if (mount) mount($('.sheet', layer), close);
     return close;
   }
+  // QR code à faire scanner par le client : le site s'ouvre sur son téléphone. Celui d'un vendeur (ou du gérant) porte son
+  // code personnel : l'achat du client, et son compte Mon Wi-Fi s'il en ouvre un, sont enregistrés chez lui (commission
+  // ajoutée à son solde après le paiement). Celui de l'administrateur n'en porte pas : la vente reste à la zone.
+  async function showQr() {
+    const adm = S.role === 'admin';
+    const me = adm ? null : (S.me?.ref_code ? S.me : await loadMe());
+    const zid = adm ? S.zone : me?.zone_id, code = adm ? '' : me?.ref_code || '';
+    const url = 'https://smartconnection.app/?zone=' + encodeURIComponent(zid || '') + (code ? '&v=' + code : '');
+    let svg = '';
+    try { const c = qrcode(0, 'M'); c.addData(url); c.make(); svg = c.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { svg = '<p class="note">QR indisponible : relance l\'application.</p>'; }
+    sheet(`<h2 class="tc">${adm ? 'QR code de la zone' : 'Mon QR code'}</h2>
+      <div style="background:#fff;padding:10px;border-radius:12px;width:min(300px,78vw);margin:6px auto 8px">${svg}</div>
+      ${code ? `<p class="tc" style="margin:0 0 6px">Mon code vendeur : <b style="font-family:var(--pds-font-mono,monospace);font-size:20px;letter-spacing:.18em">${esc(code)}</b></p>` : ''}
+      <div class="sub">${adm ? 'Le client scanne avec l\'appareil photo de son téléphone : le site s\'ouvre, il achète et paie avec son propre compte (Wave, Orange, MTN, Moov). Sans code vendeur : la vente reste à la zone.'
+        : 'Fais scanner ce code par le client avec l\'appareil photo de son téléphone : le site s\'ouvre, il achète et paie avec son propre compte (Wave, Orange, MTN, Moov). L\'achat est enregistré chez toi, et son compte Mon Wi-Fi s\'il en ouvre un : ta commission est ajoutée à ton solde dès que son paiement est confirmé, pour cet achat et ses achats suivants.'}</div>
+      <div class="stack"><button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => { $('[data-x]', el).onclick = close; });
+  }
   function confirmSheet(title, text, okLabel, danger) {
     return new Promise((res) => {
       sheet(`<h2>${esc(title)}</h2><div class="sub">${esc(text)}</div><div class="stack">
@@ -640,6 +657,7 @@
       setTitle('Plus', zoneObj().name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
+          ${it('myqr', 'store', 'QR code de la zone', 'Le client scanne avec son téléphone : il achète et paie lui-même')}
           ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
           ${it('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces')}
           ${it('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, vérifier, valider')}
@@ -672,6 +690,7 @@
       setTitle('Plus', S.me?.name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="list">
+          ${it('myqr', 'store', 'Mon QR code', 'Le client scanne et paie avec son téléphone : commission pour toi')}
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
           ${it('rpaper', 'ticket', 'Tickets papier', 'Lots confiés par le gérant : codes à vendre en espèces')}
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
@@ -689,6 +708,7 @@
       if (s === 'logout') { if (await confirmSheet('Se déconnecter ?', 'Tu devras retaper ton identifiant et ton mot de passe.', 'Se déconnecter', true)) logout('', true); return; }
       if (s === 'full') { location.href = '/admin.html#home'; return; }
       if (s === 'qrwifi') { location.href = '/qr-wifi.html?zone=' + encodeURIComponent(S.zone || ''); return; }
+      if (s === 'myqr') { showQr(); return; }
       if (s === 'qrsite') { location.href = '/qr-site.html?zone=' + encodeURIComponent(S.zone || ''); return; }
       if (s === 'wavenum') { if (await setWaveNumber(S.me)) VIEWS.more(v); return; }
       go('more', s);
@@ -1517,11 +1537,12 @@
     const me = await loadMe();
     setTitle(me.name, me.zone + (me.manager ? ' · gérant' : me.level === 2 && me.parent ? ' · revendeur de ' + me.parent : me.perms?.subs ? ' · grossiste' : ''));
     let chosen = null;
-    v.innerHTML = `${balanceCard(me)}${me.perms?.sell ? `<div class="sec-title">Choisis le forfait</div>
+    v.innerHTML = `${balanceCard(me)}<button class="btn ghost mb-12" id="myqr">${I('store')} Mon QR code</button>${me.perms?.sell ? `<div class="sec-title">Choisis le forfait</div>
       <div class="offers">${me.offers.map((o) => `<button class="offer" data-o="${o.id}" ${o.stock > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div>
         <small>tu paies ${F(o.cost)} · +${F(o.price - o.cost)}${o.stock > 0 ? '' : ' · épuisé'}</small></button>`).join('')}</div>
       <label class="f">Numéro du client (facultatif)</label><input class="in" id="sp" type="tel" inputmode="tel" placeholder="07 00 00 00 00">
       <button class="btn mt-14" id="sg" disabled>Choisis un forfait</button>` : `<div class="card">${emptyBox('ban', 'Le gérant ne t\'a pas donné le droit de vendre des codes.')}</div>`}`;
+    $('#myqr', v).onclick = () => showQr();
     if (!me.perms?.sell) return;
     $('.offers', v).onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b || b.disabled) return;
       $$('.offer', v).forEach((x) => x.classList.toggle('sel', x === b)); chosen = me.offers.find((o) => String(o.id) === b.dataset.o);
@@ -2155,7 +2176,7 @@
   VIEWS.rmoves = async (v) => {
     setTitle('Mon solde', S.me?.name);
     const m = await api('/moves');
-    const K = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert', reprise: 'Reprise' };
+    const K = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', apport: 'Commission : client apporté (QR code)', commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert', reprise: 'Reprise' };
     v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
       <div class="rt"><b style="color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}</b><span class="note">solde ${F(x.balance_after)}</span></div></div>`).join('') || emptyBox('wallet', 'Aucun mouvement.')}</div>`;
     bindBack(v);
