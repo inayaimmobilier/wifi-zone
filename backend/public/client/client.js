@@ -1060,3 +1060,32 @@ document.addEventListener('click', (e) => {
     <button class="btn" id="iosOk">J’ai compris</button>`);
   $('iosOk').onclick = closeSheet;
 });
+
+// « Me connecter au Wi-Fi » dans l'application Android (version 1.10 et plus) : la connexion au routeur passe par
+// le Wi-Fi, faite par l'application. Le navigateur, lui, part par les données mobiles quand le Wi-Fi n'a pas encore
+// internet : page blanche. Ancienne application ou navigateur : le lien s'ouvre comme avant.
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest('a[href^="http://10.10.0.1/login?"]');
+  const HS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.WZHotspot;
+  if (!a || !HS) return;
+  e.preventDefault(); e.stopPropagation();
+  if (a.dataset.busy) return;
+  const label = a.textContent; a.dataset.busy = '1'; a.textContent = 'Connexion au Wi-Fi…';
+  let r = null; try { r = await HS.login({ url: a.href }); } catch (x) {}
+  a.textContent = label; delete a.dataset.busy;
+  const st = r && r.state;
+  if (st === 'ok') {
+    toast('Connecté au Wi-Fi ✓ Internet marche.');
+    try { if (typeof closeSheet === 'function') closeSheet(); } catch (x) {}
+    setTimeout(() => location.reload(), 1500);
+  } else if (st === 'refused') {
+    const m = String(r.error || '');
+    alert(/already|déjà|no more sessions/i.test(m) ? 'Ce code est déjà utilisé sur un autre téléphone.' : /expired|expir|limit|uptime/i.test(m) ? 'Le temps de ce code est terminé.'
+      : /invalid|incorrect|not found|introuvable/i.test(m) ? 'Le Wi-Fi ne reconnaît pas ce code. Si tu viens de l\'acheter, attends une minute puis réessaie.'
+      : 'Le Wi-Fi a refusé ce code' + (m ? ' : ' + m : '.'));
+  } else if (st === 'nowifi') {
+    alert('Ton téléphone n\'est pas connecté au Wi-Fi de la zone. Ouvre les réglages Wi-Fi, choisis le Wi-Fi de la zone (réponds « Rester connecté » s\'il dit « pas d\'accès internet »), puis reviens toucher ce bouton.');
+  } else {
+    alert('Le routeur du Wi-Fi ne répond pas. Vérifie que tu es bien sur le Wi-Fi de la zone, puis réessaie.');
+  }
+}, true);

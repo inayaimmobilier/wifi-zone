@@ -55,6 +55,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(UpdatePlugin.class);   // barre de progression de la mise à jour
+        registerPlugin(HotspotPlugin.class);  // « Me connecter au Wi-Fi » par le Wi-Fi, même sans internet
         super.onCreate(savedInstanceState);
         // Android 15 affiche l'application sous la barre d'état et sous les boutons du téléphone (« bord à bord ») :
         // on garde ces zones hors de l'application, peintes aux couleurs de l'en-tête (haut) et du menu (bas).

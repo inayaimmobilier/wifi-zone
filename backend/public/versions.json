@@ -1,14 +1,14 @@
 {
   "monwifi": {
-    "code": 7,
-    "name": "1.6",
+    "code": 11,
+    "name": "1.10",
     "apk": "/client/MonWiFi.apk",
     "lan": "http://10.10.0.1/monwifi.apk",
     "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/client/MonWiFi.apk",
     "dl": 2,
     "ai": 3,
     "force": false,
-    "notes": "Les prochaines mises à jour se téléchargent par le Wi-Fi de la zone, même sans forfait."
+    "notes": "« Me connecter au Wi-Fi » marche même quand le téléphone est aussi en 4G : la connexion passe par le Wi-Fi."
   },
   "wifipro": {
     "code": 7,
