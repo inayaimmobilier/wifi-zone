@@ -555,6 +555,8 @@ el('pay').onclick = async () => {
       const m = { ref: d.ref, url: d.url || null, num: d.num || null, amount: d.amount, op: d.op || OP, label: chosen.label };
       manSave(m); manStep(m);
       el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price);
+      // Wave (ou lien de paiement) : l'application s'ouvre tout de suite ; au retour, la page d'attente est déjà là
+      if (m.url && !CAPTIVE) location.href = m.url;
       return;
     }
     const r = await fetch('/api/pay', {
