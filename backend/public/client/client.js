@@ -268,7 +268,7 @@ async function showLogin() {
   ZONE = z; const wa = waLink(`Bonjour, je voudrais un forfait Wi-Fi (${z.name}).`); $('gWa').hidden = !wa; if (wa) $('gWa').href = wa;
   $('gTrial').hidden = !(z.trial_min > 0);
   $('gTrialTxt').textContent = 'Essai gratuit ' + z.trial_min + ' min';
-  $('gTrial').onclick = (e) => { e.preventDefault(); toast('La page Wi-Fi s’ouvre : touche « Essai gratuit ».'); setTimeout(() => openOut('http://login.wifi/login'), 600); };
+  $('gTrial').onclick = (e) => { e.preventDefault(); toast('La page Wi-Fi s’ouvre : touche « Essai gratuit ».'); setTimeout(() => openOut('http://10.10.0.1/login'), 600); };
   renderPromos(d.promos || [], d.here);
   ADS.set(d.ads || [], $('gBan'));
 }
@@ -290,7 +290,7 @@ document.addEventListener('click', async (e) => {
     catch (x) { toast(x.message); c.disabled = false; }
     return;
   }
-  if (e.target.closest('[data-pfree]')) { toast('La page Wi-Fi s’ouvre : touche « J’en profite ».'); setTimeout(() => openOut('http://login.wifi/login'), 600); }
+  if (e.target.closest('[data-pfree]')) { toast('La page Wi-Fi s’ouvre : touche « J’en profite ».'); setTimeout(() => openOut('http://10.10.0.1/login'), 600); }
 });
 
 // ---------- publicités : bannière qui défile et plein écran à l'ouverture (comme la page Wi-Fi)
@@ -856,7 +856,7 @@ async function paidSheet(ref, n = 0) {
         <h3 class="center" style="margin-top:14px">Voici ton code Wi-Fi</h3>
         <div class="bigcode code">${esc(d.code)}</div>
         <p class="center small muted" style="margin:0 0 10px">Il est rangé dans « Mes codes ». Le temps démarre seulement à ta 1ʳᵉ connexion.</p>
-        <a class="btn" href="http://login.wifi/login?username=${encodeURIComponent(d.code)}&password=${encodeURIComponent(d.code)}" style="text-decoration:none">Me connecter maintenant</a>
+        <a class="btn" href="http://10.10.0.1/login?username=${encodeURIComponent(d.code)}&password=${encodeURIComponent(d.code)}" style="text-decoration:none">Me connecter maintenant</a>
         <button class="btn alt" id="sUse">Suivre ce code dans l’application</button>
         <button class="btn alt" id="sCopy">Copier le code</button>
         <button class="btn alt" id="sLaterUse" style="background:none">Plus tard (je le garde pour après)</button>`);
@@ -918,8 +918,8 @@ let codesOpen = false, CODES = [];
 const codeOk = (c) => c.current ? !(ME && (ME.expired || ME.disabled)) : c.state === 'new' || c.state === 'used';
 // Le routeur ne change pas de code sur un téléphone déjà connecté : il réaffiche la session en cours
 const ALREADY = '<p class="center small muted" style="margin-top:10px">Déjà connecté au Wi-Fi avec un autre code ? La page Wi-Fi affichera cet autre code : touche « Me déconnecter » sur cette page, puis reviens ici et touche à nouveau le bouton.</p>';
-const hsLink = (code) => 'http://login.wifi/login?username=' + encodeURIComponent(code) + '&password=' + encodeURIComponent(code);
-function acctLink(m) { return 'http://login.wifi/login?username=' + encodeURIComponent(m.login) + '&password=' + encodeURIComponent(m.hs_pw || ''); }
+const hsLink = (code) => 'http://10.10.0.1/login?username=' + encodeURIComponent(code) + '&password=' + encodeURIComponent(code);
+function acctLink(m) { return 'http://10.10.0.1/login?username=' + encodeURIComponent(m.login) + '&password=' + encodeURIComponent(m.hs_pw || ''); }
 // toucher un code de la liste : me connecter avec, le suivre dans l'application, ou ajouter son temps au code actuel
 function connectSheet(code) {
   sheet(`<div class="ok-ic">✓</div><h3 class="center">Code ${esc(code)} enregistré</h3>

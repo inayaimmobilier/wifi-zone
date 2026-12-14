@@ -78,7 +78,7 @@ function render() {
   const v = Object.fromEntries(KEYS.map((k) => [k, $(k).value.trim()]));
   try { localStorage.setItem('qrwifi', JSON.stringify(v)); } catch (e) {}
   const code = qr(`WIFI:T:nopass;S:${wifiEsc(v.ssid || 'Wi-Fi')};;`);
-  const portal = qr('http://login.wifi/login'), p2 = (big) => `<div class="p2"><div class="qr2">${portal}</div><div><b>La page Wi-Fi ne s'ouvre pas ?</b><span>${big ? 'Touchez la notification « Se connecter au réseau Wi-Fi », ou une fois connecté, scannez ce 2e code' : 'Une fois connecté, scannez ce 2e code'} (ou ouvrez <b style="display:inline;font-size:inherit">login.wifi</b> dans le navigateur).</span></div></div>`;
+  const portal = qr('http://10.10.0.1/login'), p2 = (big) => `<div class="p2"><div class="qr2">${portal}</div><div><b>La page Wi-Fi ne s'ouvre pas ?</b><span>${big ? 'Touchez la notification « Se connecter au réseau Wi-Fi », ou une fois connecté, scannez ce 2e code' : 'Une fois connecté, scannez ce 2e code'} (ou ouvrez <b style="display:inline;font-size:inherit">10.10.0.1</b> dans le navigateur).</span></div></div>`;
   const help = v.wa ? `Besoin d'aide ? WhatsApp <b>${esc(v.wa)}</b>` : '';
   if (v.fmt === 'cards') {
     $('sheet').innerHTML = `<div class="cards">${Array.from({ length: 4 }, () => `<div class="card"><h2>${esc(v.title)}</h2>

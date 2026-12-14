@@ -157,7 +157,7 @@ function bubble(m, prev) {
     const c = document.createElement('div'); c.className = 'codec';
     const st = LS.get('mwCode:' + m.id);
     c.innerHTML = '<div class="cd">' + m.code + '</div><div class="ok">' + (st === 'ok' ? '✓ Enregistré dans Mon Wi-Fi' : st === 'added' ? '✓ Ajouté à ton compte' : st === 'acct' ? '' : 'Enregistrement…') + '</div>' +
-      '<a href="http://login.wifi/login?username=' + m.code + '&password=' + m.code + '">Me connecter au Wi-Fi</a>' + (st === 'acct' ? ' <button type="button" data-add="' + m.id + '">Ajouter à mon compte</button> <button type="button" data-use="' + m.id + '">Utiliser seul</button>' : '');
+      '<a href="http://10.10.0.1/login?username=' + m.code + '&password=' + m.code + '">Me connecter au Wi-Fi</a>' + (st === 'acct' ? ' <button type="button" data-add="' + m.id + '">Ajouter à mon compte</button> <button type="button" data-use="' + m.id + '">Utiliser seul</button>' : '');
     d.appendChild(c);
   }
   const meta = document.createElement('span'); meta.className = 'meta';

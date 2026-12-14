@@ -885,7 +885,7 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 // Accueil : envoie vers la page d'achat (directement s'il n'y a qu'une zone)
 // Site (smartconnection.app) : la page d'accueil EST le portail du Wi-Fi de la zone (même disposition, pubs, essai gratuit,
 // promos, onglets), adapté à Internet : connexion par le portail du routeur (http://login.wifi), sans adresse MAC.
-const HS_LOGIN = 'http://login.wifi/login';
+const HS_LOGIN = 'http://10.10.0.1/login';   // adresse du routeur : marche même quand le téléphone ne trouve pas « login.wifi »
 const SITE_SHIM = `<script>
 /* Version site du portail : pas de formulaire envoyé en clair depuis https (alerte du navigateur), on ouvre le portail du routeur */
 (function () {

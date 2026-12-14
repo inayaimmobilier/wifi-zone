@@ -207,7 +207,7 @@ const accMode = () => el('isAcc').checked;
 const SITE_MODE = !q.get('mac') && !/^https?:\/\//.test(login) && !window.Capacitor;
 let MW = null; try { MW = localStorage.getItem('mwApp'); } catch (e) {}
 if (SITE_MODE && !MW && !q.has('offer') && !q.has('compte') && zoneId) location.replace('/?zone=' + encodeURIComponent(zoneId));
-const HS = 'http://login.wifi/login';
+const HS = 'http://10.10.0.1/login';   // adresse du routeur : marche même quand le téléphone ne trouve pas « login.wifi »
 function tab(t) {
   document.querySelectorAll('#tabs [data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
   ['buy', 'code', 'acc'].forEach((k) => { el('p-' + k).hidden = k !== t; });

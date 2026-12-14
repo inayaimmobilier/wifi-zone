@@ -33,14 +33,15 @@ async function poll() {
       login = login || d.login;
       // Connexion en 1 clic : le hotspot MikroTik accepte /login?username=..&password=.. (HTTP PAP) ;
       // sans adresse du routeur connue, celle du portail de la zone (login.wifi) — il faut être sur le Wi-Fi de la zone
-      const base = /^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '') ? login : 'http://login.wifi/login';
+      // adresse du routeur (10.10.0.1) plutôt que le nom login.wifi, que beaucoup de téléphones ne trouvent pas
+      const base = (/^http:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login || '') ? login : 'http://10.10.0.1/login').replace('//login.wifi/', '//10.10.0.1/');
       const auto = base + '?username=' + code + '&password=' + code;
       show(OK + '<p>Paiement reçu — ' + d.label.replace(/[<>&]/g, '') + '</p>' +
         '<p class="muted">Ton code Wi-Fi :</p><div class="code">' + code + '</div>' +
         '<a class="btn" href="' + auto + '">Me connecter avec ce code</a>' +
         '<button class="btn alt" type="button" id="tCopy" style="margin-top:10px">Copier le code</button>' +
         '<button class="btn alt" type="button" id="tImg" style="margin-top:10px">Enregistrer le code en image</button>' +
-        '<p class="muted" style="font-size:14px">« Me connecter » marche quand le téléphone est sur le Wi-Fi de la zone. Quand ton temps sera fini, coupe puis rallume le Wi-Fi : la page Wi-Fi reviendra.</p>' +
+        '<p class="muted" style="font-size:14px">« Me connecter » marche quand le téléphone est connecté au Wi-Fi de la zone. Si la page ne s\'ouvre pas : ouvre les réglages Wi-Fi, connecte-toi au Wi-Fi de la zone (réponds « Rester connecté » si le téléphone dit « pas d\'accès internet »), coupe un instant les données mobiles, puis touche à nouveau le bouton. Tu peux aussi copier le code et le taper sur la page Wi-Fi.</p>' +
         '<div id="mwBack"></div>');
       document.getElementById('tCopy').onclick = () => copyCode(code);
       document.getElementById('tImg').onclick = () => saveImage(code, d.label || '');
