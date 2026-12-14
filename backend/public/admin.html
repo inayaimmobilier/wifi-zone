@@ -1154,8 +1154,9 @@ const OPS = { OM_CI:'Orange Money', MTN_CI:'MTN MoMo', MOOV_CI:'Moov Money', WAV
   freemoney_sn:'Free Money', orange_ml:'Orange Money', moov_ml:'Moov Money', orange_bf:'Orange Money',
   moov_bf:'Moov Money', moov_tg:'Moov Money', togocel:'T-Money', inconnu:'Non précisé',
   PAPIER:'Ticket papier', ESPECES:'Espèces', MOMO_DIRECT:'Mobile Money direct', REVENDEUR:'Revendeur' };
-const CHANNELS = { en_ligne:'En ligne (CinetPay)', papier:'Tickets papier', direct:'Vente directe (appel, WhatsApp)',
-  compte:'Recharges de comptes', revendeur:'Revendeurs (espace revendeur)' };
+const CHANNELS = { gerant:'Gérant (vendu par lui-même)', revendeur:'Revendeurs', papier:'Tickets papier', direct:'Vente directe (comptoir, appel, WhatsApp)',
+  portail:'Clients eux-mêmes · portail Wi-Fi', monwifi:'Clients eux-mêmes · application Mon Wi-Fi', site:'Clients eux-mêmes · site', en_ligne:'En ligne', compte:'Recharges de comptes' };
+const ORIGIN_TXT = { gerant:'gérant', revendeur:'revendeur', papier:'ticket papier', direct:'comptoir', portail:'client · portail', monwifi:'client · Mon Wi-Fi', site:'client · site' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
 const CATS = { smartphone:'Smartphone', ordinateur:'Ordinateur', tv:'TV', famille:'Famille' };
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
@@ -1620,7 +1621,7 @@ function hours(h) {
 function payRows(rows) {
   return `<tr><th>Date</th><th>Téléphone</th><th>Forfait</th><th class="n">Montant</th><th>Opérateur</th><th>Statut</th><th>Code</th></tr>` +
     (rows.length ? rows.map((p) => `<tr><td>${dt(p.completed_at || p.created_at)}</td><td>${esc(p.phone || '—')}</td><td>${esc(p.label)}</td>
-      <td class="n">${F(p.amount)}</td><td>${esc(OPS[p.method] || p.method || '—')}${p.reseller ? `<div class="muted" style="font-size:12px">${esc(p.reseller)}</div>` : ''}${p.account ? `<div class="muted" style="font-size:12px">compte ${esc(p.account)}</div>` : ''}</td>
+      <td class="n">${F(p.amount)}</td><td>${esc(OPS[p.method] || p.method || '—')}${p.origin ? `<div class="muted" style="font-size:12px">${esc(ORIGIN_TXT[p.origin] || '')}${p.reseller ? ' ' + esc(p.reseller) : ''}${p.via ? ' · QR de ' + esc(p.via) : ''}</div>` : p.reseller ? `<div class="muted" style="font-size:12px">${esc(p.reseller)}</div>` : ''}${p.account ? `<div class="muted" style="font-size:12px">compte ${esc(p.account)}</div>` : ''}</td>
       <td><span class="chip ${esc(p.status)}">${STAT[p.status] || esc(p.status)}</span>
         ${p.status === 'pending' ? `<button class="small ghost" data-recheck="${esc(p.id)}">Vérifier</button>` : ''}</td>
       <td><span class="code" style="font-size:14px">${esc(p.code || '')}</span></td></tr>`).join('')

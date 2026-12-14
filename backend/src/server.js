@@ -3606,10 +3606,21 @@ function capPerms(child, parent) {
 }
 const maskPhone = (p) => (p ? String(p).replace(/^(\d*?)(\d{2})\d{4}(\d{2})$/, '$1$2••••$3') : p);
 
+// Ventes qui rapportent à un vendeur : les siennes, et celles de son équipe ou de la zone (gérant) sur lesquelles il touche une part.
+// « Gagné » = sa commission sur ses ventes, sa part sur les autres. Les jours suivent l'heure de la zone (minuit à minuit).
+const rsTz = (r) => TIMEZONES[r.country] || 'Africa/Abidjan';
+// Origine d'une vente : le gérant lui-même, un revendeur, le propriétaire (comptoir, ticket papier), ou le client lui-même
+// (portail captif du Wi-Fi, application Mon Wi-Fi, site smartconnection.app). y = payments.
+const ORIGIN = (y) => `(case when ${y}.reseller_id is not null then (case when (select is_manager from resellers o where o.id=${y}.reseller_id) then 'gerant' else 'revendeur' end)
+  when ${y}.method='PAPIER' then 'papier' when ${y}.method in ('ESPECES','MOMO_DIRECT') then 'direct'
+  when ${y}.client_id is not null then 'monwifi' when ${y}.mac is not null or ${y}.login_url is not null then 'portail' else 'site' end)`;
+const RS_MINE = `(y.reseller_id=$1 or exists(select 1 from reseller_moves m where m.payment_id=y.id and m.reseller_id=$1 and m.kind in ('commission','zone','apport')))`;
+const RS_EARN = `(case when y.reseller_id=$1 then coalesce(y.commission,0) else coalesce((select sum(m.amount) from reseller_moves m where m.payment_id=y.id and m.reseller_id=$1 and m.kind in ('commission','zone','apport')),0) end)`;
+const rsSince = (r, days) => `(y.completed_at at time zone '${rsTz(r)}')::date > (now() at time zone '${rsTz(r)}')::date - ${Math.max(1, parseInt(days, 10) || 1)}`;
 async function reseller(req, res, next) {
   const tok = (req.get('Authorization') || '').replace(/^Bearer /, '');
   const { rows: [r] } = tok ? await db.query(`
-    select r.*, z.name as zone_name, z.locality, z.dial_code from reseller_sessions s
+    select r.*, z.name as zone_name, z.locality, z.dial_code, z.country from reseller_sessions s
       join resellers r on r.id=s.reseller_id join zones z on z.id=r.zone_id
      where s.token_hash=$1 and s.expires_at > now()`, [sha(tok)]).catch(() => ({ rows: [] })) : { rows: [] };
   if (!r) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
@@ -3681,14 +3692,14 @@ app.get('/api/reseller/me', async (req, res) => {
     db.query(`select p.id, p.label, p.price, p.uptime, p.category, p.data_mb,
                 (select count(*) from tickets t where t.pricing_id=p.id and t.status='free' and t.channel='online' and not t.disabled)::int as stock
                 from pricings p where p.zone_id=$1 and p.active order by p.sort, p.price`, [r.zone_id]),
-    db.query(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross, coalesce(sum(commission),0)::int as earned
-                from payments where reseller_id=$1 and status='success' and completed_at::date = now()::date`, [r.id]),
+    db.query(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross, coalesce(sum(commission) filter (where y.reseller_id=$1),0)::int as earned
+                from payments y where ${RS_MINE} and y.status='success' and ${rsSince(r, 1)}`, [r.id]),
     db.query(`select y.completed_at, y.pricing_label as label, y.amount, y.commission, y.phone, t.code, a.login as account
                 from payments y left join tickets t on t.id=y.ticket_id left join accounts a on a.id=y.account_id
                where y.reseller_id=$1 and y.status='success' order by y.completed_at desc limit 30`, [r.id]),
     db.query(`select coalesce(sum(amount) filter (where kind='commission'),0)::int as team, coalesce(sum(amount) filter (where kind='zone'),0)::int as zone,
                 coalesce(sum(amount) filter (where kind='apport'),0)::int as apport, count(*) filter (where kind='apport')::int as apports
-                from reseller_moves where reseller_id=$1 and kind in ('commission','zone','apport') and created_at::date = now()::date`, [r.id]),
+                from reseller_moves where reseller_id=$1 and kind in ('commission','zone','apport') and (created_at at time zone '${rsTz(r)}')::date = (now() at time zone '${rsTz(r)}')::date`, [r.id]),
   ]);
   const ref_code = await rsRefCode(r.id).catch(() => null);
   const perms = rsPerms(r);
@@ -3847,10 +3858,12 @@ app.get('/api/reseller/codes', needPerm('codes'), async (req, res) => {
   const r = req.rs, perms = rsPerms(r), days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
   const [{ rows }, { rows: [st] }] = await Promise.all([
     db.query(`select t.code, t.disabled, t.expired, t.first_used_at, ${T_EXPIRES} as expires_at, y.completed_at as sold_at, t.shared_phone, t.shared_at, t.share_log,
-                     y.pricing_label as label, y.amount, y.commission, y.phone
+                     y.pricing_label as label, y.amount, ${RS_EARN}::int as commission, y.phone, (y.reseller_id is distinct from $1) as other,
+                     (select name from resellers s where s.id=y.reseller_id) as seller, y.method,
+                     case when y.reseller_id=$1 then 'moi' else ${ORIGIN('y')} end as origin, (select name from resellers q2 where q2.id=y.ref_rs) as via
                 from payments y join tickets t on t.id=y.ticket_id join pricings p on p.id=t.pricing_id
-               where y.reseller_id=$1 and y.status='success' and y.completed_at > now() - ($2::int * interval '1 day')
-               order by y.completed_at desc limit 300`, [r.id, days]),
+               where ${RS_MINE} and y.status='success' and ${rsSince(r, days)}
+               order by y.completed_at desc limit 300`, [r.id]),
     db.query("select sessions from router_status where zone_id=$1 and reported_at > now() - interval '10 minutes'", [r.zone_id]),
   ]);
   const online = new Set((st?.sessions || []).map((x) => x.user));
@@ -3875,18 +3888,20 @@ app.post('/api/reseller/codes/disable', needPerm('suspend'), async (req, res) =>
 });
 // Mes statistiques : aujourd'hui, 7 jours, 30 jours, par forfait, par jour
 app.get('/api/reseller/stats', needPerm('stats'), async (req, res) => {
-  const id = req.rs.id;
-  const per = (d) => db.query(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross, coalesce(sum(commission),0)::int as earned
-      from payments where reseller_id=$1 and status='success' and completed_at > ${d}`, [id]).then((x) => x.rows[0]);
-  const [today, week, month, { rows: byPricing }, { rows: byDay }] = await Promise.all([
-    per("now()::date"), per("now() - interval '7 days'"), per("now() - interval '30 days'"),
-    db.query(`select pricing_label as label, count(*)::int as n, sum(amount)::int as gross, sum(commission)::int as earned from payments
-       where reseller_id=$1 and status='success' and completed_at > now() - interval '30 days' group by 1 order by 3 desc`, [id]),
+  const id = req.rs.id, tz = rsTz(req.rs);
+  const per = (n) => db.query(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross, coalesce(sum(${RS_EARN}),0)::int as earned
+      from payments y where ${RS_MINE} and y.status='success' and ${rsSince(req.rs, n)}`, [id]).then((x) => x.rows[0]);
+  const [today, week, month, { rows: byPricing }, { rows: byDay }, { rows: byOrigin }] = await Promise.all([
+    per(1), per(7), per(30),
+    db.query(`select pricing_label as label, count(*)::int as n, sum(amount)::int as gross, sum(${RS_EARN})::int as earned from payments y
+       where ${RS_MINE} and y.status='success' and ${rsSince(req.rs, 30)} group by 1 order by 3 desc`, [id]),
     db.query(`select to_char(d, 'YYYY-MM-DD') as day, coalesce(sum(y.amount),0)::int as gross, count(y.id)::int as n
-       from generate_series(now()::date - 13, now()::date, interval '1 day') d
-       left join payments y on y.reseller_id=$1 and y.status='success' and y.completed_at::date = d::date group by d order by d`, [id]),
+       from generate_series((now() at time zone '${tz}')::date - 13, (now() at time zone '${tz}')::date, interval '1 day') d
+       left join payments y on ${RS_MINE} and y.status='success' and (y.completed_at at time zone '${tz}')::date = d::date group by d order by d`, [id]),
+    db.query(`select case when y.reseller_id=$1 then 'moi' else ${ORIGIN('y')} end as origin, count(*)::int as n, sum(y.amount)::int as gross, sum(${RS_EARN})::int as earned
+       from payments y where ${RS_MINE} and y.status='success' and ${rsSince(req.rs, 30)} group by 1 order by 3 desc`, [id]),
   ]);
-  res.json({ today, week, month, byPricing, byDay });
+  res.json({ today, week, month, byPricing, byDay, byOrigin });
 });
 // Mouvements de mon solde
 app.get('/api/reseller/moves', async (req, res) => {
@@ -4375,7 +4390,8 @@ app.get('/api/admin/stats', async (req, res) => {
            from pricings p left join tickets t on t.pricing_id=p.id
           where p.zone_id=$1 and not p.promo and not p.archived group by p.id order by p.sort, p.price`),
       q(`select p.id, p.created_at, p.completed_at, p.phone, p.amount, p.pricing_label as label,
-                p.method, p.status, t.code, r.name as reseller, a.login as account
+                p.method, p.status, t.code, r.name as reseller, a.login as account, ${ORIGIN('p')} as origin,
+                (select name from resellers q2 where q2.id=p.ref_rs) as via
            from payments p left join tickets t on t.id=p.ticket_id
            left join resellers r on r.id=p.reseller_id left join accounts a on a.id=p.account_id
           where p.zone_id=$1 order by p.created_at desc limit 40`),
@@ -4383,7 +4399,7 @@ app.get('/api/admin/stats', async (req, res) => {
           where zone_id=$1 and status='paid_no_stock' order by created_at`),
       q(`select count(*)::int as n from payments
           where zone_id=$1 and status='pending' and created_at between now()-interval '1 day' and now()-interval '10 minutes'`),
-      q(`select case when reseller_id is not null then 'revendeur' when account_id is not null then 'compte' when method='PAPIER' then 'papier' when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as channel,
+      q(`select ${ORIGIN('payments')} as channel,
                 count(*)::int as tickets, sum(amount)::int as gross
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),

@@ -235,10 +235,16 @@
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pin));
     return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  let hiddenAt = 0, locked = false;
+  // Code de verrouillage obligatoire : WiFi Pro se verrouille quand on y revient après le délai choisi (1 min par défaut),
+  // et après 5 minutes sans toucher l'écran, application ouverte. Un téléphone perdu ou prêté ne donne accès à rien.
+  const LOCK_D = 'wp_lockd', LOCK_IDLE = 5 * 60_000;
+  const lockDelay = () => { const raw = store.get(LOCK_D); if (raw === null || raw === undefined || raw === '') return 60_000; const d = Number(raw); return Number.isFinite(d) && d >= 0 && d <= 5 * 60_000 ? d : 60_000; };
+  let hiddenAt = 0, locked = false, lastTouch = Date.now();
+  ['pointerdown', 'keydown', 'touchstart', 'scroll'].forEach((ev) => document.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true, capture: true }));
+  setInterval(() => { if (!document.hidden && !locked && S.token && store.get(PIN_KEY) && Date.now() - lastTouch > LOCK_IDLE) lockScreen(); }, 15_000);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hiddenAt = Date.now();
-    else if (store.get(PIN_KEY) && S.token && hiddenAt && Date.now() - hiddenAt > 2 * 60_000) lockScreen();
+    else if (store.get(PIN_KEY) && S.token && hiddenAt && Date.now() - hiddenAt >= Math.max(3_000, lockDelay())) lockScreen();
     else if (S.token && hiddenAt && Date.now() - hiddenAt > 10_000 && ['home', 'live'].includes(S.view) && !S.sub && !$('#sheet-layer').innerHTML) render(true);
   });
   function pinPad(title, sub, onDone) {
@@ -263,24 +269,26 @@
     let tries = 0;
     const el = pinPad('WiFi Pro verrouillé', 'Entre ton code PIN', async (pin) => {
       const [salt, h] = String(store.get(PIN_KEY)).split(':');
-      if (await hashPin(pin, salt) === h) { locked = false; return true; }
+      if (await hashPin(pin, salt) === h) { locked = false; lastTouch = Date.now(); return true; }
       if (++tries >= 5) { locked = false; store.set(PIN_KEY, null); el.remove(); logout('Trop d\'essais de code PIN : reconnecte-toi avec ton mot de passe.', true); return true; }
       return false;
     });
     const q = $('[data-q]', el); q.textContent = 'Déconnexion';
     q.onclick = (e) => { e.stopPropagation(); locked = false; el.remove(); store.set(PIN_KEY, null); logout('', true); };
   }
-  function setPin() {
-    pinPad('Nouveau code PIN', 'Choisis 4 chiffres', async (p1) => {
+  function setPin(forced) {
+    const first = pinPad(forced ? 'Choisis ton code de verrouillage' : 'Nouveau code PIN', forced ? '4 chiffres, demandés à chaque retour dans WiFi Pro. Ne le donne à personne.' : 'Choisis 4 chiffres', async (p1) => {
       if (p1 === null) return true;
-      setTimeout(() => pinPad('Confirme le code PIN', 'Retape les 4 chiffres', async (p2) => {
+      if (/^(\d)\1{3}$|^(0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321|3210)$/.test(p1)) { toast('Code trop facile à deviner : choisis-en un autre', true); return false; }
+      setTimeout(() => pinPad('Confirme le code', 'Retape les 4 chiffres', async (p2) => {
         if (p2 === null) return true;
-        if (p2 !== p1) { toast('Les deux codes ne correspondent pas', true); return true; }
+        if (p2 !== p1) { toast('Les deux codes ne correspondent pas : recommence', true); if (forced) setTimeout(() => setPin(true), 50); return true; }
         const salt = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
-        store.set(PIN_KEY, salt + ':' + await hashPin(p1, salt)); toast('Code PIN activé ✓'); render(); return true;
+        store.set(PIN_KEY, salt + ':' + await hashPin(p1, salt)); lastTouch = Date.now(); toast('Code de verrouillage enregistré ✓'); render(); return true;
       }), 50);
       return true;
     });
+    if (!forced) { const q = $('[data-q]', first); q.textContent = 'Annuler'; }
   }
 
   // ====================================================================== COQUILLE
@@ -636,7 +644,7 @@
     const st = await api(`/stats?${zq()}&days=${salesDays}`);
     const total = (st.daily || []).reduce((a, d) => ({ g: a.g + d.gross, n: a.n + d.net, t: a.t + d.tickets }), { g: 0, n: 0, t: 0 });
     const mx = Math.max(1, ...(st.daily || []).map((d) => d.gross));
-    const CH = { revendeur: 'Revendeurs', compte: 'Comptes', papier: 'Papier', direct: 'Vente directe', en_ligne: 'En ligne' };
+    const CH = { gerant: 'Gérant (lui-même)', revendeur: 'Revendeurs', papier: 'Tickets papier', direct: 'Vente directe (comptoir)', portail: 'Clients · portail Wi-Fi', monwifi: 'Clients · Mon Wi-Fi', site: 'Clients · site', compte: 'Comptes', en_ligne: 'En ligne' };
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']].map(([d, l]) => `<button class="chip ${salesDays === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
       <div class="kpis"><div class="kpi hero tap" data-go="codes" data-filter="sold"><small>Chiffre d'affaires</small><b>${F(total.g)}</b><span>${N(total.t)} ventes · net ${F(total.n)}</span></div></div>
       <div class="card"><h3>Ventes par jour</h3><div class="bars">${(st.daily || []).slice(-30).map((d) => `<div title="${d.day} : ${F(d.gross)}" style="height:${Math.round(d.gross / mx * 100)}%"></div>`).join('')}</div></div>
@@ -644,7 +652,7 @@
       <div class="sec-title">Par canal</div><div class="list">${(st.byChannel || []).map((c) => `<div class="item" data-go="codes" data-filter="${c.channel === 'papier' ? 'paper' : 'sold'}"><div class="tx"><b>${CH[c.channel] || esc(c.channel)}</b><span>${N(c.tickets)} vente(s)</span></div><div class="rt"><b>${F(c.gross)}</b></div></div>`).join('') || emptyBox('chart', 'Aucune vente sur la période')}</div>
       <div class="sec-title">Par forfait</div><div class="list">${(st.byPricing || []).map((p) => `<div class="item" data-go="codes" data-filter="sold" data-pricing="${(st.stock || []).find((x) => x.label === p.label)?.id || ''}"><div class="tx"><b>${esc(p.label)}</b><span>${N(p.tickets)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b></div></div>`).join('') || emptyBox('tag', '—')}</div>
       <div class="sec-title">Dernières ventes</div><div class="list">${(st.recent || []).slice(0, 25).map((p) => `<div class="item" ${p.code ? `data-go="codes" data-filter="all" data-q="${esc(p.code)}"` : 'data-info="1"'}><div class="tx"><b>${esc(p.label)} ${p.code ? `· <span class="code">${esc(p.code)}</span>` : ''}</b>
-        <span>${dt(p.completed_at || p.created_at)} · ${esc(p.reseller ? 'Revendeur ' + p.reseller : p.account ? 'Compte ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
+        <span>${dt(p.completed_at || p.created_at)} · ${esc(p.origin ? origLine(p) : p.reseller ? 'Revendeur ' + p.reseller : p.account ? 'Compte ' + p.account : p.method || '')} ${p.phone ? '· ' + esc(p.phone) : ''}</span></div>
         <div class="rt"><b>${F(p.amount)}</b><span class="badge ${p.status === 'success' ? 'b-ok' : p.status === 'pending' ? 'b-warn' : 'b-bad'}">${p.status === 'success' ? 'payé' : esc(p.status)}</span></div></div>`).join('') || emptyBox('cash', '—')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { salesDays = +b.dataset.d; VIEWS.sales(v); } };
     $('#sell', v).onclick = () => go('sell');
@@ -682,7 +690,7 @@
           ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
           ${it('full', 'globe', 'Tableau de bord complet', 'Équipements, portail, réglages avancés')}</div>
         <div class="sec-title">Sécurité</div><div class="list">
-          ${it('security', 'lock', 'Sécurité', (pin ? 'Code PIN actif' : 'Code PIN non activé') + ' · appareils connectés')}
+          ${it('security', 'lock', 'Sécurité', 'Code de verrouillage · appareils connectés')}
           <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
         <p class="note tc mt-18">WiFi Pro · gérant · <span id="appver"></span></p>`;
     } else {
@@ -697,7 +705,7 @@
           ${p.subs ? it('rsubs', 'store', S.me?.manager ? 'Mon équipe' : 'Mes revendeurs', S.me?.manager ? 'Grossistes et revendeurs, solde, droits' : 'Créer, transférer du solde, droits') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${S.me?.wave_sell ? it('wavenum', 'wallet', 'Mon numéro Wave', S.me.wave_payer ? 'Je paie depuis le ' + esc(telFmt(S.me.wave_payer, S.me.dial)) : 'À déclarer pour vendre en payant par Wave') : ''}
-          ${it('security', 'lock', 'Sécurité', pin ? 'Code PIN actif' : 'Code PIN non activé')}
+          ${it('security', 'lock', 'Sécurité', 'Code de verrouillage')}
           <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
         <p class="note tc mt-18"><span id="appver"></span> · WiFi Pro · ${(S.me?.manager ? 'gérant de la zone' : S.me?.level === 2 ? 'revendeur' + (S.me.parent ? ' de ' + esc(S.me.parent) : '') : p.subs ? 'grossiste' : 'revendeur')}</p>`;
     }
@@ -1435,15 +1443,19 @@
     const pin = !!store.get(PIN_KEY);
     let sess = [];
     if (S.role === 'admin') sess = await api('/sessions').catch(() => []);
-    v.innerHTML = `${back()}<div class="card"><h3>${I('lock')} Code PIN</h3><p class="note">Demandé quand tu reviens dans l'application après 2 minutes. 5 erreurs = déconnexion.</p>
-        <button class="btn ${pin ? 'danger' : ''}" id="pin">${pin ? 'Désactiver le code PIN' : 'Activer un code PIN'}</button></div>
+    v.innerHTML = `${back()}<div class="card"><h3>${I('lock')} Code de verrouillage</h3><p class="note">Obligatoire. Demandé quand tu reviens dans WiFi Pro après le délai choisi, et après 5 minutes sans toucher l'écran. 5 erreurs = déconnexion. Code oublié : « Déconnexion » sur l'écran verrouillé, puis reconnecte-toi avec ton mot de passe.</p>
+        <label class="f">Verrouiller quand je quitte l'application</label>
+        <div class="chips" id="ld">${[[0, 'Tout de suite'], [60_000, 'Après 1 min'], [120_000, 'Après 2 min'], [300_000, 'Après 5 min']].map(([d, l]) => `<button class="chip ${lockDelay() === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
+        <div class="grid2"><button class="btn soft" id="pin">Changer le code</button><button class="btn ghost" id="lnow">Verrouiller maintenant</button></div></div>
       ${S.role === 'admin' ? `<div class="card"><h3>${I('phone')} Appareils connectés au compte gérant</h3><div class="list" style="box-shadow:none">${sess.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${esc(x.device || 'Appareil')}</b><span>connecté ${dt(x.created_at)} · actif ${ago(x.last_seen_at)}</span></div></div>`).join('') || emptyBox('phone', '—')}</div>
         <button class="btn danger" id="rev">Déconnecter tous les autres appareils</button>
         <p class="note">À faire si un téléphone est perdu ou volé. Pour changer le mot de passe du gérant : variable ADMIN_PASSWORD sur Railway.</p></div>` : ''}
       <div class="card"><h3>${I('shield')} Protection</h3><p class="note">Connexion chiffrée (HTTPS). Aucun mot de passe n'est gardé dans l'application : seulement une session, révocable à distance.
         Trop d'erreurs de mot de passe bloquent l'accès 30 minutes.</p></div>`;
     bindBack(v);
-    $('#pin', v).onclick = () => { if (pin) { store.set(PIN_KEY, null); toast('Code PIN désactivé'); VIEWS.security(v); } else setPin(); };
+    $('#pin', v).onclick = () => setPin(!pin);
+    $('#lnow', v).onclick = () => lockScreen();
+    $('#ld', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (!b) return; store.set(LOCK_D, +b.dataset.d); toast('Enregistré ✓'); VIEWS.security(v); };
     if ($('#rev', v)) $('#rev', v).onclick = async () => { if (!await confirmSheet('Déconnecter les autres appareils ?', 'Ils devront se reconnecter avec le mot de passe.', 'Déconnecter', true)) return;
       try { const r = await api('/sessions/revoke', { body: {} }); toast(`${r.revoked} appareil(s) déconnecté(s) ✓`); VIEWS.security(v); } catch (x) { oops(x); } };
   };
@@ -1456,7 +1468,7 @@
     return `<div class="kpis"><div class="kpi hero tap" data-go="more" data-sub="rmoves"><small>Mon solde</small><b>${F(me.balance)}</b>
       <span>commission ${me.commission_pct} %${p.daily_limit ? ` · plafond ${F(me.today.gross)} / ${F(p.daily_limit)}` : ''}${p.overdraft ? ` · découvert ${F(p.overdraft)}` : ''}</span></div>
       <div class="kpi tap" ${me.perms?.codes ? 'data-go="rcodes" data-days="1"' : ''}><small>Ventes aujourd'hui</small><b>${N(me.today.n)}</b><span>${F(me.today.gross)}</span></div>
-      <div class="kpi tap" ${me.perms?.stats ? 'data-go="rstats"' : ''}><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned + (me.today_shares?.team || 0) + (me.today_shares?.zone || 0))}</b></div></div>`;
+      <div class="kpi tap" ${me.perms?.stats ? 'data-go="rstats"' : ''}><small>Gagné aujourd'hui</small><b style="color:var(--ok)">${F(me.today.earned + (me.today_shares?.team || 0) + (me.today_shares?.zone || 0) + (me.today_shares?.apport || 0))}</b></div></div>`;
   }
   // Gérant / grossiste : payer son prix par Wave (sans solde) ou par son solde
   function sellHow(o, me) {
@@ -1589,23 +1601,33 @@
       });
     };
   };
+  // d'où vient la vente (même liste pour le propriétaire et les vendeurs)
+  const ORIG = { moi: 'Vendu par toi', gerant: 'Vendu par le gérant', revendeur: 'Vendu par un revendeur', papier: 'Ticket papier', direct: 'Vente directe (comptoir)',
+    portail: 'Acheté par le client · portail Wi-Fi', monwifi: 'Acheté par le client · Mon Wi-Fi', site: 'Acheté par le client · site' };
+  const origLine = (c) => c.origin === 'gerant' || c.origin === 'revendeur' ? (c.origin === 'gerant' ? 'Gérant ' : 'Revendeur ') + (c.seller || c.reseller || '')
+    : (ORIG[c.origin] || '') + (c.via ? ' · QR de ' + c.via : '');
+  let rOrig = '';
   VIEWS.rcodes = async (v) => {
     setTitle('Mes codes', S.me?.name);
     const d = await api('/codes?days=' + rDays);
+    const grp = (o) => o === 'moi' ? 'moi' : ['gerant', 'revendeur'].includes(o) ? 'equipe' : ['portail', 'monwifi', 'site'].includes(o) ? 'client' : 'autre';
+    const all = d.rows; d.rows = rOrig ? all.filter((c) => grp(c.origin) === rOrig) : all;
     const st = (c) => c.disabled ? '<span class="badge b-bad">Suspendu</span>' : c.expired || (c.expires_at && new Date(c.expires_at) < new Date()) ? '<span class="badge b-mu">Terminé</span>'
       : c.online ? '<span class="badge b-br"><i class="dot ok"></i>Connecté</span>' : c.first_used_at ? '<span class="badge b-ok">En cours</span>' : '<span class="badge b-ok">Pas utilisé</span>';
     v.innerHTML = `<div class="chips">${[[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours']].map(([x, l]) => `<button class="chip ${rDays === x ? 'on' : ''}" data-d="${x}">${l}</button>`).join('')}</div>
-      <div class="list">${d.rows.length ? d.rows.map((c, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(c.code)}</b><span>${esc(c.label)} · ${dt(c.sold_at)}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
+      ${all.some((c) => c.other) ? `<div class="chips" id="ro">${[['', 'Tout'], ['moi', 'Par moi'], ['equipe', 'Mon équipe'], ['client', 'Clients eux-mêmes'], ['autre', 'Autres']].filter(([k]) => !k || all.some((c) => grp(c.origin) === k)).map(([k, l]) => `<button class="chip ${rOrig === k ? 'on' : ''}" data-o="${k}">${l} (${k ? all.filter((c) => grp(c.origin) === k).length : all.length})</button>`).join('')}</div>` : ''}
+      <div class="list">${d.rows.length ? d.rows.map((c, i) => `<div class="item" data-i="${i}"><div class="tx"><b class="code">${esc(c.code)}</b><span>${esc(c.label)} · ${dt(c.sold_at)}${c.other ? '<br>' + esc(origLine(c)) : ''}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
         <div class="rt">${st(c)}${sharedBadge(c)}<span class="note" style="display:block">+${F(c.commission)}</span></div></div>`).join('') : emptyBox('ticket', 'Aucun code vendu sur cette période.')}</div>`;
     $('.chips', v).onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) { rDays = +b.dataset.d; VIEWS.rcodes(v); } };
+    if ($('#ro', v)) $('#ro', v).onclick = (e) => { const b = e.target.closest('[data-o]'); if (b) { rOrig = b.dataset.o; VIEWS.rcodes(v); } };
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
       const c = d.rows[+it.dataset.i];
       const msg = `Votre code Wi-Fi ${S.me?.zone || ''} : ${c.code} (${c.label}). Connectez-vous au Wi-Fi puis tapez ce code.`;
       sheet(`<h2 class="code fs-26">${esc(c.code)}</h2><div class="sub">${esc(c.label)} · ${F(c.amount)} ${st(c)}</div>
-        <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b>${sharedLine(c)}</div>
-        <div class="stack">${canApp(c) && !c.expired && !c.disabled && !c.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
-          ${d.can_suspend && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</div>`, (el, close) => {
+        <div class="kv"><span>Vendu</span><b>${dt(c.sold_at)}</b><span>1re connexion</span><b>${dt(c.first_used_at)}</b><span>Fin</span><b>${c.expires_at ? dt(c.expires_at) : '—'}</b><span>Client</span><b>${esc(c.phone || '—')}</b><span>Origine</span><b>${esc(c.other ? origLine(c) : 'Vendu par toi')}</b>${sharedLine(c)}</div>
+        <div class="stack">${!c.other && canApp(c) && !c.expired && !c.disabled && !c.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
+          ${d.can_suspend && !c.other && !c.expired ? `<button class="btn ${c.disabled ? 'soft' : 'danger'}" data-s>${c.disabled ? 'Réactiver' : 'Suspendre'}</button>` : ''}</div>`, (el, close) => {
         $('[data-c]', el).onclick = () => { copyCode(msg, c.code); setTimeout(() => VIEWS.rcodes(v), 600); }; $('[data-w]', el).onclick = () => waCode(msg, c.shared_phone || c.phone, c.code);
         if ($('[data-sh]', el)) $('[data-sh]', el).onclick = async () => { close(); if (await shareToApp(c, (n) => api('/codes/share', { body: { code: c.code, phone: n } }))) VIEWS.rcodes(v); };
         if ($('[data-s]', el)) $('[data-s]', el).onclick = async () => { try { await api('/codes/disable', { body: { code: c.code, disabled: !c.disabled } }); close(); toast('Enregistré ✓'); VIEWS.rcodes(v); } catch (x) { oops(x); } };
@@ -1619,6 +1641,7 @@
     const k = (t, x, n) => `<div class="kpi tap" ${S.me?.perms?.codes ? `data-go="rcodes" data-days="${n}"` : ''}><small>${t}</small><b>${F(x.gross)}</b><span>${N(x.n)} vente(s) · <b style="display:inline;font-size:12px;color:var(--ok)">+${F(x.earned)}</b></span></div>`;
     v.innerHTML = `<div class="kpis">${k('Aujourd\'hui', d.today, 1)}${k('7 jours', d.week, 7)}${k('30 jours', d.month, 30)}</div>
       <div class="card"><h3>14 derniers jours</h3><div class="bars">${d.byDay.map((x) => `<div title="${x.day} : ${F(x.gross)}" style="height:${Math.round(x.gross / mx * 100)}%"></div>`).join('')}</div></div>
+      ${(d.byOrigin || []).length > 1 || (d.byOrigin || []).some((o) => o.origin !== 'moi') ? `<div class="sec-title">D'où viennent les ventes (30 jours)</div><div class="list">${d.byOrigin.map((o) => `<div class="item" data-info="1"><div class="tx"><b>${esc(ORIG[o.origin] || o.origin)}</b><span>${N(o.n)} vente(s) · ${F(o.gross)}</span></div><div class="rt"><b style="color:var(--ok)">+${F(o.earned)}</b></div></div>`).join('')}</div>` : ''}
       <div class="sec-title">Par forfait (30 jours)</div><div class="list">${d.byPricing.map((p) => `<div class="item" ${S.me?.perms?.codes ? 'data-go="rcodes" data-days="30"' : 'data-info="1"'}><div class="tx"><b>${esc(p.label)}</b><span>${N(p.n)} vente(s)</span></div><div class="rt"><b>${F(p.gross)}</b><span class="note">+${F(p.earned)}</span></div></div>`).join('') || emptyBox('chart', 'Pas encore de ventes.')}</div>`;
   };
   VIEWS.raccounts = async (v) => {
@@ -2241,7 +2264,7 @@
     render();
     clearInterval(S.timer);
     S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub && document.activeElement?.id !== 'lq') render(true); }, 10_000);
-    if (store.get(PIN_KEY)) lockScreen();
+    if (store.get(PIN_KEY)) lockScreen(); else setPin(true);
     if (S.role === 'admin') alertsAuto();
   }
   // ---------- alertes de vente (application Android) : service qui sonne à chaque vente, même application fermée
