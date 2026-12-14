@@ -649,7 +649,8 @@
           ${it('plans', 'tag', 'Forfaits', 'Prix, débit, mise en vente')}
           ${it('promos', 'ticket', 'Promos gratuites', 'Accès offerts : 24 h, 3 jours… sur le portail')}
           ${it('ads', 'tag', 'Portail & publicités', 'Bannières, plein écran, vidéos, statistiques')}
-          ${it('qrwifi', 'wifi', 'QR code Wi-Fi à imprimer', 'Le client scanne : connecté au Wi-Fi, portail ouvert')}</div>
+          ${it('qrwifi', 'wifi', 'QR code Wi-Fi à imprimer', 'Le client scanne : connecté au Wi-Fi, portail ouvert')}
+          ${it('qrsite', 'store', 'QR code du site à imprimer', 'Pour le point de vente : le client scanne, le site s\'ouvre')}</div>
         <div class="sec-title">Réseau</div><div class="list">
           ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
           ${it('devices', 'shield', 'Accès libres', 'Appareils sans code, ou bloqués')}
@@ -688,6 +689,7 @@
       if (s === 'logout') { if (await confirmSheet('Se déconnecter ?', 'Tu devras retaper ton identifiant et ton mot de passe.', 'Se déconnecter', true)) logout('', true); return; }
       if (s === 'full') { location.href = '/admin.html#home'; return; }
       if (s === 'qrwifi') { location.href = '/qr-wifi.html?zone=' + encodeURIComponent(S.zone || ''); return; }
+      if (s === 'qrsite') { location.href = '/qr-site.html?zone=' + encodeURIComponent(S.zone || ''); return; }
       if (s === 'wavenum') { if (await setWaveNumber(S.me)) VIEWS.more(v); return; }
       go('more', s);
     };

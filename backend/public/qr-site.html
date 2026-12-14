@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>QR code du site</title>
+<script src="/vendor/qrcode.js"></script>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+/* QR code à coller dans le point de vente : le client le scanne, le site (smartconnection.app) s'ouvre dans son navigateur.
+   Marche avec les données mobiles : pas besoin d'être déjà sur le Wi-Fi. */
+:root{--c1:#0E5A49;--c2:#EE9A1F;--ink:#16150F;--fd:var(--pds-font-display);--fm:var(--pds-font-mono)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font-family:var(--pds-font-body);background:#EEF0EC;color:var(--ink)}
+.bar{background:#fff;border-bottom:2px solid #121815;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end}
+.bar label{display:flex;flex-direction:column;font:700 12px var(--fd);letter-spacing:.08em;text-transform:uppercase;color:#5F6B65;gap:3px}
+.bar input,.bar select{font:inherit;font-family:var(--pds-font-body);letter-spacing:0;text-transform:none;font-size:14px;color:#121815;padding:0 9px;min-height:40px;border:1px solid #DCE1DD;border-radius:6px;min-width:0}
+.bar button{font:700 16px var(--fd);letter-spacing:.04em;background:#137A5F;color:#fff;border:0;border-radius:6px;padding:0 18px;min-height:44px;cursor:pointer}
+.bar .hint{font-size:13px;color:#5F6B65;flex-basis:100%;margin:0}
+.bar .hint a{color:#137A5F;font-weight:700;word-break:break-all}
+.wrap{padding:16px;overflow:auto}
+.sheet{width:210mm;height:297mm;margin:0 auto;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.15);overflow:hidden}
+.qr svg{width:100%;height:100%;display:block}
+/* ---- une grande affiche ---- */
+.big{height:100%;display:flex;flex-direction:column;align-items:center;text-align:center;padding:14mm 14mm 10mm}
+.big .kicker{display:inline-block;font:700 4.6mm var(--fd);letter-spacing:.3em;color:var(--ink);background:var(--c2);padding:.6mm 2.6mm;text-transform:uppercase}
+.big h1{margin:3mm 0 1mm;font:700 16mm/.95 var(--fd);text-transform:uppercase;letter-spacing:.005em}
+.big .sub{font-size:6mm;margin:0 0 7mm;color:#3d4843}
+.big .qr{width:120mm;height:120mm;padding:6mm;border:1.2mm solid var(--ink);border-radius:3mm}
+.big .url{margin-top:5mm;font:700 8mm var(--fm);color:#fff;background:var(--c1);padding:2mm 7mm;border-radius:2mm}
+.big .pv{margin-top:4mm;font:700 6mm var(--fd);letter-spacing:.04em;text-transform:uppercase}
+.big .steps{margin-top:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;width:100%}
+.big .st{border:.4mm solid var(--ink);border-radius:2mm;padding:4mm 3mm;font-size:4.2mm;line-height:1.35}
+.big .st b{display:block;width:8mm;height:8mm;margin:0 auto 2mm;border-radius:1.2mm;background:var(--ink);color:#fff;font:700 5.4mm/8mm var(--fd)}
+.big .help{margin-top:5mm;font-size:4.2mm;color:#5b655f}
+/* ---- 4 autocollants par page ---- */
+.cards{height:100%;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+.card{border:.3mm dashed #c9d2cd;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6mm;gap:3mm}
+.card h2{margin:0;font:700 7.4mm/1.05 var(--fd);text-transform:uppercase}
+.card .qr{width:62mm;height:62mm}
+.card .url{font:700 4.8mm var(--fm);color:#fff;background:var(--c1);padding:1mm 4mm;border-radius:1.5mm}
+.card small{font-size:3.4mm;color:#4a5550}
+@media print{
+  body{background:#fff}.bar{display:none}.wrap{padding:0}
+  .sheet{box-shadow:none;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.a3 .sheet{zoom:1.414}
+}
+@media screen and (max-width:860px){.sheet{zoom:.45}}
+</style></head>
+<body>
+<div class="bar">
+  <label>Titre<input id="title" value="Achetez votre code Wi-Fi" size="24"></label>
+  <label>Sous-titre<input id="sub" value="Scannez avec l'appareil photo de votre téléphone" size="34"></label>
+  <label>Point de vente<input id="pv" value="" size="18" placeholder="facultatif"></label>
+  <label>Le code ouvre<select id="target">
+    <option value="home">Le site (portail : acheter, code, promos)</option>
+    <option value="buy">Directement la page d'achat</option>
+    <option value="find">« J'ai payé : retrouver mon code »</option>
+    <option value="app">L'application Mon Wi-Fi</option>
+    <option value="custom">Une autre page du site…</option>
+  </select></label>
+  <label id="customL" hidden>Adresse de la page<input id="custom" size="30" placeholder="https://smartconnection.app/…"></label>
+  <label>WhatsApp d'aide<input id="wa" value="" size="14" placeholder="facultatif"></label>
+  <label>Format<select id="fmt"><option value="A4">Grande affiche A4</option><option value="A3">Grande affiche A3</option><option value="cards">4 autocollants par page A4</option></select></label>
+  <button id="print">Imprimer / PDF</button>
+  <p class="hint">Le code ouvre : <a id="link" href="#" target="_blank" rel="noopener"></a> — il s'ouvre avec les données mobiles, et aussi sur le Wi-Fi de la zone <b>sans forfait</b> (le site est autorisé avant connexion par le routeur). Scanne-le avec ton téléphone pour l'essayer avant d'imprimer.</p>
+</div>
+<div class="wrap"><div class="sheet" id="sheet"></div></div>
+<script>
+const q = new URLSearchParams(location.search);
+let zoneId = q.get('zone'); try { zoneId = zoneId || localStorage.getItem('zone'); } catch (e) {}
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const KEYS = ['title', 'sub', 'pv', 'target', 'custom', 'wa', 'fmt'];
+const STORE = 'qrsite:' + (zoneId || '');
+let saved = null; try { saved = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) {}
+if (saved) KEYS.forEach((k) => { if (saved[k] != null) $(k).value = saved[k]; });
+
+const Z = encodeURIComponent(zoneId || '');
+const SITE = location.origin;
+// le lien du code : toujours une page de ce site (on n'imprime pas un lien vers ailleurs)
+function target(v) {
+  if (v.target === 'buy') return `${SITE}/acheter.html?zone=${Z}&offer=`;
+  if (v.target === 'find') return `${SITE}/retrouver.html?zone=${Z}`;
+  if (v.target === 'app') return `${SITE}/client/?zone=${Z}`;
+  if (v.target === 'custom') {
+    try { const u = new URL(v.custom, SITE); if (u.origin === SITE) return u.href; } catch (e) {}
+    return `${SITE}/?zone=${Z}`;
+  }
+  return `${SITE}/?zone=${Z}`;
+}
+function qr(text) {
+  if (typeof qrcode !== 'function') return '<p>QR indisponible : recharge la page.</p>';
+  const c = qrcode(0, 'H'); c.addData(text); c.make();   // correction forte : se lit même un peu abîmé ou sale
+  return c.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+}
+const STEPS = {
+  home: ['Scannez le code : le site s\'ouvre', 'Choisissez votre forfait et payez (Wave, Orange, MTN, Moov)', 'Votre code s\'affiche : connectez-vous au Wi-Fi'],
+  buy: ['Scannez le code : la page d\'achat s\'ouvre', 'Choisissez votre forfait et payez (Wave, Orange, MTN, Moov)', 'Votre code s\'affiche : connectez-vous au Wi-Fi'],
+  find: ['Scannez le code', 'Entrez le numéro avec lequel vous avez payé', 'Votre code s\'affiche à nouveau'],
+  app: ['Scannez le code', 'Ouvrez ou installez Mon Wi-Fi', 'Votre temps, vos recharges et les promos'],
+};
+function render() {
+  const v = Object.fromEntries(KEYS.map((k) => [k, $(k).value.trim()]));
+  try { localStorage.setItem(STORE, JSON.stringify(v)); } catch (e) {}
+  $('customL').hidden = v.target !== 'custom';
+  const url = target(v);
+  $('link').textContent = url; $('link').href = url;
+  const code = qr(url), host = location.host;
+  const help = v.wa ? `Besoin d'aide ? WhatsApp <b>${esc(v.wa)}</b>` : '';
+  const st = STEPS[v.target] || STEPS.home;
+  if (v.fmt === 'cards') {
+    $('sheet').innerHTML = `<div class="cards">${Array.from({ length: 4 }, () => `<div class="card"><h2>${esc(v.title)}</h2>
+      <div class="qr">${code}</div><span class="url">${esc(host)}</span>
+      <small>${esc(v.sub)}</small>${v.pv ? `<small><b>${esc(v.pv)}</b></small>` : ''}${help ? `<small>${help}</small>` : ''}</div>`).join('')}</div>`;
+  } else {
+    $('sheet').innerHTML = `<div class="big"><div class="kicker">Scannez-moi</div><h1>${esc(v.title)}</h1>
+      <p class="sub">${esc(v.sub)}</p>
+      <div class="qr">${code}</div><span class="url">${esc(host)}</span>
+      ${v.pv ? `<div class="pv">${esc(v.pv)}</div>` : ''}
+      <div class="steps">${st.map((t, i) => `<div class="st"><b>${i + 1}</b>${esc(t)}</div>`).join('')}</div>
+      ${help ? '<div class="help">' + help + '</div>' : ''}</div>`;
+  }
+  document.body.classList.toggle('a3', v.fmt === 'A3');
+  let ps = $('pagesize');
+  if (!ps) { ps = document.createElement('style'); ps.id = 'pagesize'; document.head.appendChild(ps); }
+  ps.textContent = `@media print{@page{size:${v.fmt === 'A3' ? 'A3' : 'A4'};margin:0}}`;
+}
+KEYS.forEach((k) => $(k).addEventListener('input', render));
+$('print').onclick = () => window.print();
+
+// numéro d'aide de la zone (réglé dans le tableau de bord), sauf si déjà modifié ici
+if (zoneId) fetch('/api/zones/' + encodeURIComponent(zoneId)).then((r) => r.json()).then((d) => {
+  if (d.zone && !saved && d.zone.support_phone) {
+    const t = String(d.zone.support_phone).replace(/\D/g, ''), dial = String(d.zone.dial_code || '225');
+    $('wa').value = (t.startsWith(dial) && t.length > dial.length + 6 ? t.slice(dial.length) : t).replace(/(\d{2})(?=\d)/g, '$1 ');
+  }
+  render();
+}).catch(render); else render();
+</script>
+</body></html>

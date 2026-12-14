@@ -501,6 +501,9 @@ th:first-child,th:last-child{border-radius:0}
           <div class="card"><h3>Grand QR code Wi-Fi</h3>
             <p class="note">Les clients scannent pour se connecter au Wi-Fi et arriver directement sur la page d'achat.</p>
             <a id="qrw" href="qr-wifi.html" target="_blank"><button type="button" style="margin-top:12px">Ouvrir le QR code</button></a></div>
+          <div class="card"><h3>QR code du site</h3>
+            <p class="note">À coller dans le point de vente : le client scanne, smartconnection.app s'ouvre dans son navigateur (avec ou sans forfait). Tu choisis la page, le titre et le format.</p>
+            <a id="qrs" href="qr-site.html" target="_blank"><button type="button" style="margin-top:12px">Créer le QR code</button></a></div>
         </div>
       </div>
     </section>
@@ -1692,6 +1695,7 @@ function fillPricingSelects() {
   if (keepP && [...$('pPricing').options].some((o) => o.value === keepP)) $('pPricing').value = keepP;
   $('aff').href = 'affiche.html?zone=' + encodeURIComponent(ZID);
   $('qrw').href = 'qr-wifi.html?zone=' + encodeURIComponent(ZID);
+  $('qrs').href = 'qr-site.html?zone=' + encodeURIComponent(ZID);
 }
 async function loadCodes(more) {
   const zid = ZID; if (!zid) return;
