@@ -4952,6 +4952,20 @@ let wbBusy = false;
 // mais un vrai paiement reçu ensuite (bon numéro, bon montant, après la demande) les sert encore pendant 24 h.
 const WB_EXPIRED = 'Paiement Wave non reçu dans les 30 min : vente annulée. Si tu paies quand même, le code arrivera dans « Mes codes ».';
 const WB_DUP = 'Demande en double : un paiement de ce numéro a déjà reçu son code.';
+// Surplus d'un paiement Wave de vendeur, ajouté une seule fois à son solde (mouvement « credit » lié au paiement)
+async function wbSurplus(p, extra) {
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [seen] } = await c.query("select 1 from reseller_moves where payment_id=$1 and kind='credit' and note like 'Surplus Wave%'", [p.id]);
+    if (!seen) {
+      const { rows: [b] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [p.reseller_id, extra]);
+      await c.query("insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note) values($1,'credit',$2,$3,$4,$5)",
+        [p.reseller_id, extra, b.balance, p.id, `Surplus Wave : payé ${Number(p.amount) + extra} F pour ${Number(p.amount)} F dus`]);
+    }
+    await c.query('commit');
+  } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+}
 async function wbCheck() {
   if (wbBusy) return; wbBusy = true;
   try {
@@ -4986,18 +5000,24 @@ async function wbCheck() {
           // numéro saisi à l'achat, ou numéro Wave indiqué ensuite par le client (« j'ai payé avec un autre numéro »)
           const tels = (p.due != null ? [p.pay_phone] : [p.phone, p.pay_phone]).map((v) => String(v || '').replace(/\D/g, '').slice(-10)).filter((v) => v.length === 10);
           const g = got.filter((x) => !usedSet.has(x.tx) && tels.includes(x.mobile.slice(-10))
-            // vente d'un vendeur : montant EXACT (prix moins sa commission) ; client : le montant du forfait ou plus
-            && (p.due != null ? x.amount === Number(p.amount) : x.amount >= Number(p.amount))
+            // vente d'un vendeur : ce qu'il doit (prix moins sa commission) ou plus — le surplus va sur son solde ; client : le forfait ou plus
+            && x.amount >= Number(p.amount)
             // vente d'un vendeur : seul un paiement fait APRÈS la demande (ou après le changement de numéro) compte
-            && x.at >= (p.due != null ? new Date(new Date(p.payer_at || p.created_at) - 15e3) : new Date(new Date(p.created_at) - 10 * 60e3))).sort((a, b) => a.at - b.at)[0];
+            && x.at >= (p.due != null ? new Date(new Date(p.payer_at || p.created_at) - 15e3) : new Date(new Date(p.created_at) - 10 * 60e3)))
+            // le montant exact d'abord, puis le plus ancien
+            .sort((a, b) => (a.amount !== Number(p.amount)) - (b.amount !== Number(p.amount)) || a.at - b.at)[0];
           if (!g) continue;
           // demande mise de côté puis payée quand même : elle reprend et reçoit son code
           const { rowCount } = await db.query(`update payments set wave_tx=$2, status='pending', completed_at=null, review_note=null where id=$1 and wave_tx is null
               and (status='pending' or (status='cancelled' and review_note in ($3, $4)))`, [p.id, g.tx, WB_EXPIRED, WB_DUP]).catch(() => ({ rowCount: 0 }));
           if (!rowCount) continue;
           usedSet.add(g.tx); done.add(p.id);
-          try { await WAVE.review(z.id, p.id, { action: 'ok' }, 'Wave Business (auto)'); matched++; }
-          catch (e) { console.error('wavebiz valider', e.message); }
+          try {
+            await WAVE.review(z.id, p.id, { action: 'ok' }, 'Wave Business (auto)'); matched++;
+            // vendeur qui a payé plus que ce qu'il devait (ex. le prix entier au lieu du prix moins sa commission) : surplus sur son solde
+            const extra = p.due != null && p.reseller_id ? g.amount - Number(p.amount) : 0;
+            if (extra > 0) await wbSurplus(p, extra).catch((e) => console.error('wavebiz surplus', e.message));
+          } catch (e) { console.error('wavebiz valider', e.message); }
         }
 
         // Pas de doublon à valider : une demande servie automatiquement met de côté les autres demandes du même numéro et
