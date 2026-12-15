@@ -3905,8 +3905,13 @@ app.get('/api/reseller/stats', needPerm('stats'), async (req, res) => {
 });
 // Mouvements de mon solde
 app.get('/api/reseller/moves', async (req, res) => {
-  const { rows } = await db.query(`select m.created_at, m.kind, m.amount, m.balance_after, m.note from reseller_moves m
-     where m.reseller_id=$1 order by m.created_at desc limit 100`, [req.rs.id]);
+  // + ventes payées par Wave : elles ne touchent pas le solde, mais doivent figurer dans l'historique (ce qu'il a payé, ce qu'il a gagné)
+  const { rows } = await db.query(`select * from (
+      select m.created_at, m.kind, m.amount, m.balance_after, m.note, null::text as code, null::int as paid, null::int as earned from reseller_moves m where m.reseller_id=$1
+      union all
+      select coalesce(y.completed_at, y.created_at), 'wave', 0, null, y.pricing_label || ' · ' || y.amount || ' F', t.code, y.due, y.commission
+        from payments y left join tickets t on t.id=y.ticket_id where y.reseller_id=$1 and y.due is not null and y.status in ('success','paid_no_stock')
+    ) x order by created_at desc limit 150`, [req.rs.id]);
   res.json(rows);
 });
 // Créer un compte client (rechargeable ensuite)
@@ -6145,9 +6150,13 @@ app.post('/api/admin/resellers/:id/credit', async (req, res) => {
 
 app.get('/api/admin/resellers/:id/moves', async (req, res) => {
   const r = await resellerOr404(req, res); if (!r) return;
-  const { rows } = await db.query(`select m.created_at, m.kind, m.amount, m.balance_after, m.note, t.code
-      from reseller_moves m left join payments y on y.id=m.payment_id left join tickets t on t.id=y.ticket_id
-     where m.reseller_id=$1 order by m.created_at desc limit 200`, [r.id]);
+  const { rows } = await db.query(`select * from (
+      select m.created_at, m.kind, m.amount, m.balance_after, m.note, t.code, null::int as paid
+        from reseller_moves m left join payments y on y.id=m.payment_id left join tickets t on t.id=y.ticket_id where m.reseller_id=$1
+      union all   -- ventes payées par Wave par le vendeur : hors solde, mais visibles
+      select coalesce(y.completed_at, y.created_at), 'wave', 0, null, y.pricing_label || ' · ' || y.amount || ' F', t.code, y.due
+        from payments y left join tickets t on t.id=y.ticket_id where y.reseller_id=$1 and y.due is not null and y.status in ('success','paid_no_stock')
+    ) x order by created_at desc limit 250`, [r.id]);
   res.json(rows);
 });
 

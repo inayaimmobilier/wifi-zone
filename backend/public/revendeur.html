@@ -267,7 +267,7 @@ async function loadStats() {
 }
 // ---- Mouvements du solde
 const KIND = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte',
-  apport: 'Commission : client apporté (QR code)', commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert à ton équipe', reprise: 'Repris à ton équipe' };
+  wave: 'Vente payée par Wave', apport: 'Commission : client apporté (QR code)', commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert à ton équipe', reprise: 'Repris à ton équipe' };
 // ---- Grossiste : mes détaillants
 const SUBP = { sell: 'Vendre des codes', recharge: 'Recharger des comptes', create_accounts: 'Créer des comptes clients',
   stats: 'Voir ses statistiques', codes: 'Voir ses codes', suspend: 'Suspendre ses codes', phones: 'Voir les numéros' };
@@ -342,7 +342,7 @@ async function loadMoves() {
   try {
     const m = await api('/moves');
     $('t-hist').innerHTML = m.length ? m.map((x) => `<div><span>${dtf(x.created_at)}<br><b>${KIND[x.kind] || esc(x.kind)}</b> ${x.note ? '· ' + esc(x.note) : ''}</span>
-        <span style="text-align:right;color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}<br><span class="muted">solde ${F(x.balance_after)}</span></span></div>`).join('')
+        ${x.kind === 'wave' ? `<span style="text-align:right">${F(x.paid)} par Wave<br><span class="muted">+${F(x.earned)} gagnés · solde inchangé</span></span>` : `<span style="text-align:right;color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}<br><span class="muted">solde ${F(x.balance_after)}</span></span>`}</div>`).join('')
       : '<p class="muted" style="margin:0">Aucun mouvement pour l\'instant.</p>';
   } catch (x) { if (x.message !== '401') $('t-hist').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
 }

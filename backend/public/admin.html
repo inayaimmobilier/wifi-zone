@@ -2865,7 +2865,7 @@ $('ptForm').onsubmit = async (e) => {
 
 // ---------------------------------------------------------------- revendeurs
 let RS = [];
-const MOVE = { credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte', apport:'Commission : client apporté (QR code)', commission:'Part sur une vente de son équipe', zone:'Commission sur une vente de la zone', transfert:'Transfert à son équipe', reprise:'Repris à son équipe' };
+const MOVE = { wave:'Vente payée par Wave', credit:'Crédit', retrait:'Retrait', vente:'Vente', recharge:'Recharge compte', apport:'Commission : client apporté (QR code)', commission:'Part sur une vente de son équipe', zone:'Commission sur une vente de la zone', transfert:'Transfert à son équipe', reprise:'Repris à son équipe' };
 async function loadResellers() {
   const zid = ZID;
   const rows = await api('/resellers?zone=' + encodeURIComponent(zid));
@@ -2955,7 +2955,7 @@ $('rsTbl').addEventListener('click', async (e) => {
       $('rsHist').hidden = false; $('rsHistT').textContent = `Mouvements du solde — ${r.name}`;
       $('rsHistTbl').innerHTML = h.length ? `<tr><th>Date</th><th>Mouvement</th><th>Détail</th><th class="n">Montant</th><th class="n">Solde après</th></tr>` +
         h.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${MOVE[m.kind] || esc(m.kind)}</td><td>${esc(m.note || '')}${m.code ? ' · <span class="code" style="font-size:13px">' + esc(m.code) + '</span>' : ''}</td>
-          <td class="n" style="color:var(--${m.amount > 0 ? 'ok' : 'txt'})">${m.amount > 0 ? '+' : ''}${F(m.amount)}</td><td class="n">${F(m.balance_after)}</td></tr>`).join('')
+          ${m.kind === 'wave' ? `<td class="n">${F(m.paid)} payés par Wave</td><td class="n muted">inchangé</td>` : `<td class="n" style="color:var(--${m.amount > 0 ? 'ok' : 'txt'})">${m.amount > 0 ? '+' : ''}${F(m.amount)}</td><td class="n">${F(m.balance_after)}</td>`}</tr>`).join('')
         : '<tr><td class="empty">Aucun mouvement.</td></tr>';
       $('rsHist').scrollIntoView({ behavior:'smooth' }); return;
     }

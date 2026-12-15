@@ -269,7 +269,7 @@
     let tries = 0;
     const el = pinPad('WiFi Pro verrouillé', 'Entre ton code PIN', async (pin) => {
       const [salt, h] = String(store.get(PIN_KEY)).split(':');
-      if (await hashPin(pin, salt) === h) { locked = false; lastTouch = Date.now(); return true; }
+      if (await hashPin(pin, salt) === h) { locked = false; lastTouch = Date.now(); setTimeout(wsResume, 300); return true; }
       if (++tries >= 5) { locked = false; store.set(PIN_KEY, null); el.remove(); logout('Trop d\'essais de code PIN : reconnecte-toi avec ton mot de passe.', true); return true; }
       return false;
     });
@@ -284,7 +284,7 @@
         if (p2 === null) return true;
         if (p2 !== p1) { toast('Les deux codes ne correspondent pas : recommence', true); if (forced) setTimeout(() => setPin(true), 50); return true; }
         const salt = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
-        store.set(PIN_KEY, salt + ':' + await hashPin(p1, salt)); lastTouch = Date.now(); toast('Code de verrouillage enregistré ✓'); render(); return true;
+        store.set(PIN_KEY, salt + ':' + await hashPin(p1, salt)); lastTouch = Date.now(); toast('Code de verrouillage enregistré ✓'); render(); setTimeout(wsResume, 600); return true;
       }), 50);
       return true;
     });
@@ -1494,32 +1494,88 @@
     if (!n) return false;
     try { const x = await api(ref ? `/sell-wave/${ref}/payer` : '/wave-number', { body: { phone: n } }); me.wave_payer = x.wave_payer; if (S.me) S.me.wave_payer = x.wave_payer; toast('Numéro Wave enregistré'); return true; } catch (e) { oops(e); return false; }
   }
-  async function waveSale(o, phone, me, v) {
+  // ---------- vente payée par Wave (gérant, grossiste) : écran d'attente avec minuteur, puis le code s'affiche TOUT SEUL,
+  // quel que soit l'écran ouvert (même après « retour », un autre menu, ou l'application quittée puis rouverte).
+  const WS_KEY = 'wp_wsales';
+  const wsList = () => { let l = null; try { l = JSON.parse(store.get(WS_KEY) || 'null'); } catch (e) {} return Array.isArray(l) ? l.filter((x) => x && x.ref && Date.now() - x.t0 < 24 * 3600e3) : []; };
+  const wsSave = (l) => store.set(WS_KEY, l.length ? JSON.stringify(l) : null);
+  const wsDrop = (ref) => wsSave(wsList().filter((x) => x.ref !== ref));
+  async function waveSale(o, phone, me) {
     // numéro Wave déclaré une fois : seul un paiement fait depuis ce numéro donne le code
     if (!me.wave_payer && !(await setWaveNumber(me))) return;
     let w; try { w = await api('/sell-wave', { body: { pricingId: o.id, phone } }); } catch (x) { oops(x); return; }
-    let stop = false, t = null;
-    const openWave = () => { if (w.url) location.href = w.url; };   // l'application Wave s'ouvre, montant déjà rempli
-    sheet(`<h2>Paie ${F(w.due)} par Wave</h2><div class="sub">« ${esc(w.label)} ». Paie <b>exactement ${F(w.due)}</b> : un autre montant ou un autre numéro ne donne pas de code. Le code s'affiche ici dès que le paiement est reçu.</div>
-      <div class="card mt-10"><div class="note">Tu paies depuis ton numéro Wave</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b class="code fs-20" data-me>${esc(telFmt(w.payer, me.dial))}</b><button class="btn soft" style="width:auto" data-pn>Changer</button></div></div>
-      ${w.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(w.due)}</button>` : ''}
-      <div class="note tc mt-12" data-st>En attente du paiement…</div>`, (el, close) => {
-      if ($('[data-ow]', el)) $('[data-ow]', el).onclick = openWave;
-      $('[data-pn]', el).onclick = async () => { if (await setWaveNumber(me, w.ref)) { w.payer = me.wave_payer; $('[data-me]', el).textContent = telFmt(w.payer, me.dial); $('[data-st]', el).textContent = 'Numéro changé : paie maintenant depuis ce numéro.'; } };
-      const poll = async () => {
-        if (stop || !document.body.contains(el)) return;
-        try {
-          const y = await api(`/sell-wave/${w.ref}`);
-          if (y.status === 'success' && y.code) { stop = true; close(); saleResult({ code: y.code, label: y.label, price: y.price, commission: y.price - y.due }, phone, me); if (v) VIEWS.sell(v); return; }
-          if (y.status === 'paid_no_stock') { $('[data-st]', el).textContent = 'Paiement reçu, mais plus de code en stock : le code arrive dès que le stock revient.'; }
-          if (['failed', 'cancelled'].includes(y.status)) { stop = true; $('[data-st]', el).textContent = y.review_note || 'Paiement non reçu : vente annulée.'; return; }
-        } catch (e) { /* réseau : on réessaie */ }
-        t = setTimeout(poll, document.hidden ? 15000 : 4000);
+    const p = { ref: w.ref, due: w.due, label: w.label, price: o.price, payer: w.payer, url: w.url || null, phone: phone || '', t0: Date.now() };
+    wsSave([...wsList().filter((x) => x.ref !== p.ref), p]);
+    waitScreen(p);
+    if (p.url) setTimeout(() => { location.href = p.url; }, 400);   // Wave s'ouvre tout de suite ; au retour, l'attente est là
+  }
+  function waitScreen(p) {
+    const me = S.me || {};
+    sheet(`<div data-wwait="${esc(p.ref)}"><h2 class="tc">Paie ${F(p.due)} par Wave</h2>
+      <div class="sub tc">« ${esc(p.label)} » · paie <b>exactement ${F(p.due)}</b> (ou plus : le surplus va sur ton solde) depuis le <b>${esc(telFmt(p.payer, me.dial))}</b>.</div>
+      <div class="tc" style="margin:14px 0 4px"><div class="note">Ton code s'affiche tout seul dès que le paiement est reçu</div>
+        <div data-tm style="font:700 52px var(--f-disp);letter-spacing:.04em;margin:6px 0">1:30</div><div class="note" data-st>En attente du paiement…</div></div>
+      <div class="stack">${p.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(p.due)}</button>` : ''}
+        <div data-late hidden><p class="note tc">Toujours rien ? Vérifie que tu as payé <b>au moins ${F(p.due)}</b> depuis le bon numéro. Le code s'affichera ici dès que Wave le confirme.</p>
+          <div class="grid2"><button class="btn soft" data-pn>Changer de numéro</button><button class="btn ghost" data-cx>Je n'ai pas payé : annuler</button></div></div></div></div>`, (el, close) => {
+      const back = $('#sheet-layer .back'); if (back) back.onclick = () => toast('Attends ton code : il s\'affiche ici tout seul.');   // pas de fermeture par erreur
+      if ($('[data-ow]', el)) $('[data-ow]', el).onclick = () => { location.href = p.url; };
+      $('[data-pn]', el).onclick = async () => { if (await setWaveNumber(me, p.ref)) { p.payer = me.wave_payer; wsSave(wsList().map((x) => (x.ref === p.ref ? { ...x, payer: p.payer } : x))); waitScreen(p); } };
+      $('[data-cx]', el).onclick = async () => {
+        if (!await confirmSheet('Annuler cette vente ?', 'Seulement si tu n\'as PAS payé. Un paiement déjà fait ne donnerait plus de code automatiquement.', 'Annuler la vente', true)) return waitScreen(p);
+        try { await api(`/sell-wave/${p.ref}/cancel`, { body: {} }); } catch (x) {}
+        wsDrop(p.ref); toast('Vente annulée'); if (S.view === 'sell') render(true);
       };
-      t = setTimeout(poll, 4000);
-      setTimeout(openWave, 400);   // Wave s'ouvre tout de suite ; au retour, le code s'affiche ici
+      const tick = () => {
+        if (!document.body.contains(el)) return;
+        const left = Math.max(0, 90 - Math.floor((Date.now() - p.t0) / 1000));
+        $('[data-tm]', el).textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+        $('[data-late]', el).hidden = left > 0;
+        setTimeout(tick, 1000);
+      };
+      tick(); wsWatch(true);
     });
   }
+  // veilleur global : interroge les ventes en attente et affiche le code par-dessus tout ce qui est ouvert
+  let wsBusy = false, wsTimer = null;
+  async function wsWatch(now) {
+    clearTimeout(wsTimer);
+    const run = async () => {
+      if (wsBusy || S.role !== 'reseller' || !S.token) return;
+      const list = wsList(); if (!list.length) return;
+      wsBusy = true;
+      try {
+        for (const p of list) {
+          let y; try { y = await api(`/sell-wave/${p.ref}`); } catch (e) { if (/inconnue|404/i.test(e.message)) wsDrop(p.ref); continue; }
+          const box = document.querySelector(`[data-wwait="${p.ref}"]`);
+          if (y.status === 'success' && y.code) {
+            wsDrop(p.ref);
+            document.querySelectorAll('.chat').forEach((c) => c.remove());   // une conversation ouverte ne doit pas cacher le code
+            saleResult({ code: y.code, label: y.label, price: y.price, commission: y.price - y.due }, p.phone, S.me || {});
+            try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
+            if (S.view === 'sell' && !S.sub) loadMe().then(() => { const b = $('#view .kpis'); if (!b) return; }).catch(() => {});
+            break;   // un code à la fois ; le suivant au prochain tour
+          }
+          if (y.status === 'paid_no_stock' && box) $('[data-st]', box).textContent = 'Paiement reçu, mais plus de code en stock : le code arrive dès que le stock revient.';
+          if (['failed', 'cancelled'].includes(y.status)) {
+            wsDrop(p.ref);
+            if (box) { $('[data-st]', box).textContent = y.review_note || 'Paiement non reçu : vente annulée.'; $('[data-tm]', box).textContent = '—';
+              setTimeout(() => { if (document.body.contains(box)) $('#sheet-layer').innerHTML = ''; }, 6000); }
+          }
+        }
+      } finally { wsBusy = false; }
+      if (wsList().length) wsTimer = setTimeout(run, document.hidden ? 15000 : 4000);
+    };
+    if (now) run(); else wsTimer = setTimeout(run, 4000);
+  }
+  // au retour dans l'application (après Wave) ou à l'ouverture : l'attente revient à l'écran, ou le code s'affiche
+  function wsResume() {
+    if (S.role !== 'reseller' || !S.token) return;
+    const l = wsList(); if (!l.length) return;
+    if (!$('.lock') && !$('#sheet-layer').innerHTML) waitScreen(l[l.length - 1]);
+    wsWatch(true);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(wsResume, 300); });
   function saleResult(r, phone, me) {
     const msg = r.code ? `Votre code Wi-Fi ${me.zone} : ${r.code} (${r.label}). Connectez-vous au Wi-Fi puis tapez ce code. Temps fini ? Coupez puis rallumez le Wi-Fi. Merci !`
       : `Votre compte Wi-Fi ${r.account} a été rechargé : ${r.label}.`;
@@ -1527,7 +1583,8 @@
     sheet(`<div class="tc"><div class="note">${r.code ? 'Code à donner au client' : 'Compte rechargé'}</div>
       <div class="bigcode code">${esc(r.code || r.account)}</div><div class="note">${esc(r.label)} · encaisse ${F(r.price)}${r.commission != null ? ' · tu gagnes ' + F(r.commission) : ''}</div></div>
       <div class="stack"><div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>${r.code ? `<button class="btn" data-m>${I('chat')} Envoyer dans Mon Wi-Fi</button>` : ''}<button class="btn ghost" data-x>Fermer</button></div>`,
-    (el, close) => { $('[data-c]', el).onclick = () => (r.code ? copyCode(msg, r.code) : copy(msg)); $('[data-w]', el).onclick = () => (r.code ? waCode(msg, intl, r.code) : waAsk(msg, intl)); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
+    (el, close) => { el.style.zIndex = 71; const bk = $('#sheet-layer .back'); if (bk) bk.style.zIndex = 70;
+      $('[data-c]', el).onclick = () => (r.code ? copyCode(msg, r.code) : copy(msg)); $('[data-w]', el).onclick = () => (r.code ? waCode(msg, intl, r.code) : waAsk(msg, intl)); $('[data-x]', el).onclick = close; if (r.code) $('[data-m]', el).onclick = () => shareInApp(r.code, phone); });
   }
   // Envoyer un code vendu dans la conversation « Écrire au gérant » du client : il s'enregistre tout seul dans Mon Wi-Fi
   async function shareInApp(code, phone) {
@@ -2205,7 +2262,10 @@
     setTitle('Mon solde', S.me?.name);
     const m = await api('/moves');
     const K = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', apport: 'Commission : client apporté (QR code)', commission: 'Part sur une vente de ton équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert', reprise: 'Reprise' };
-    v.innerHTML = `${back()}<div class="list">${m.map((x) => `<div class="item" data-info="1"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
+    v.innerHTML = `${back()}<div class="list">${m.map((x) => x.kind === 'wave'
+      ? `<div class="item" data-info="1"><div class="tx"><b>Vente payée par Wave</b><span>${dt(x.created_at)} · ${esc(x.note || '')}${x.code ? ' · code ' + esc(x.code) : ''}</span></div>
+        <div class="rt"><b>${F(x.paid)} par Wave</b><span class="note" style="color:var(--ok)">+${F(x.earned)} gagnés · solde inchangé</span></div></div>`
+      : `<div class="item" data-info="1"><div class="tx"><b>${K[x.kind] || esc(x.kind)}</b><span>${dt(x.created_at)} ${x.note ? '· ' + esc(x.note) : ''}</span></div>
       <div class="rt"><b style="color:${x.amount > 0 ? 'var(--ok)' : 'inherit'}">${x.amount > 0 ? '+' : ''}${F(x.amount)}</b><span class="note">solde ${F(x.balance_after)}</span></div></div>`).join('') || emptyBox('wallet', 'Aucun mouvement.')}</div>`;
     bindBack(v);
   };
@@ -2270,6 +2330,7 @@
     clearInterval(S.timer);
     S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub && document.activeElement?.id !== 'lq') render(true); }, 10_000);
     if (store.get(PIN_KEY)) lockScreen(); else setPin(true);
+    setTimeout(wsResume, 800);
     if (S.role === 'admin') alertsAuto();
   }
   // ---------- alertes de vente (application Android) : service qui sonne à chaque vente, même application fermée
@@ -2314,6 +2375,7 @@
   go = function (v, sub) { if (S.view && (S.view !== v || S.sub !== (sub || null))) stack.push([S.view, S.sub]); if (stack.length > 30) stack.shift(); goRaw(v, sub); };
   function navBack() {
     if ($('.lock')) return true;                                   // écran verrouillé : on ne fait rien
+    if ($('[data-wwait]')) { toast('Attends ton code : il s\'affiche ici tout seul.'); return true; }   // attente d'un paiement Wave : pas de fausse manœuvre
     if ($('#sheet-layer').innerHTML) { $('#sheet-layer').innerHTML = ''; return true; }
     if (!S.token) return false;                                    // écran de connexion
     const prev = stack.pop();
