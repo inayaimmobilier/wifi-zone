@@ -61,6 +61,7 @@ const migrated = (async () => {
     "alter table pricings add column if not exists category text not null default 'smartphone'",
     'alter table pricings add column if not exists rate_up_k integer',     // débit par client (kbit/s)
     'alter table pricings add column if not exists rate_down_k integer',
+    'alter table pricings add column if not exists burst_down_k integer',   // pointe de débit quelques secondes (pages vite ouvertes), vide = aucune
     'alter table pricings add column if not exists shared_users integer',  // appareils en même temps
     // Valeurs du script 01 pour les forfaits déjà créés
     `update pricings set rate_up_k = case profile when '1H' then 1000 when '24H' then 1000 else 2000 end,
@@ -620,6 +621,15 @@ const migrated = (async () => {
 const CATEGORIES = ['smartphone', 'ordinateur', 'tv', 'famille'];
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const rate = (k) => (k % 1000 === 0 ? `${k / 1000}M` : `${k}k`);   // 4000 -> 4M, 512 -> 512k
+// Limite MikroTik « envoi/réception » avec pointe (burst) : débit de pointe tant que la moyenne des 16 dernières
+// secondes reste sous 75 % de la limite -> environ 4 s de pointe au début de chaque page ou photo, puis la limite normale.
+// L'envoi suit la même proportion que la réception.
+function rlStr(upK, downK, burstK) {
+  const base = `${rate(upK)}/${rate(downK)}`;
+  if (!(burstK > downK)) return base;
+  const bu = Math.max(upK + 100, Math.round(upK * burstK / downK / 100) * 100);
+  return `${base} ${rate(bu)}/${rate(burstK)} ${rate(Math.round(upK * 0.75))}/${rate(Math.round(downK * 0.75))} 16/16`;
+}
 const SSID_RE = /^[A-Za-z0-9 _.\-]{1,32}$/;   // nom de Wi-Fi accepté par le routeur sans risque
 const SYNC_INTERVALS = [30, 60, 120, 300];      // fréquences de synchro proposées (secondes)
 const WATCH_INTERVALS = [0, 3, 5, 10];          // veille rapide : 0 = désactivée
@@ -1618,7 +1628,7 @@ app.get('/api/router/sync', async (req, res) => {
     // Débit, appareils et reconnexion automatique de chaque forfait, réglés dans le tableau de bord.
     // Appliqués seulement s'ils ont changé (évite d'écrire dans la mémoire du routeur toutes les 2 min).
     const { rows: profs } = await db.query(
-      'select profile, uptime, rate_up_k, rate_down_k, shared_users from pricings where zone_id=$1', [z.id]);
+      'select profile, uptime, rate_up_k, rate_down_k, burst_down_k, shared_users from pricings where zone_id=$1', [z.id]);
     const pre = [];   // profils AVANT les tickets : un nouveau forfait doit exister sur le routeur
     // Le serveur doit rester joignable AVANT la connexion (walled garden) : promos gratuites, pubs (vidéos, statistiques),
     // achat en ligne, « utiliser mon code ici ». Si la règle manque sur le routeur, on la remet.
@@ -1643,7 +1653,7 @@ app.get('/api/router/sync', async (req, res) => {
         diff = [`${g('add-mac-cookie')} != true`, `${g('mac-cookie-timeout')} != [:totime "${cookie}"]`, `${g('on-logout')} != "${ON_LOGOUT_RSC}"`,
                 `${g('on-login')} != "${onLogin}"`];
       if (p.rate_up_k > 0 && p.rate_down_k > 0) {
-        const rl = `${rate(p.rate_up_k)}/${rate(p.rate_down_k)}`;
+        const rl = rlStr(p.rate_up_k, p.rate_down_k, p.burst_down_k);
         want.push(`rate-limit="${rl}"`); diff.push(`${g('rate-limit')} != "${rl}"`);
       }
       if (p.shared_users > 0) { want.push(`shared-users=${p.shared_users}`); diff.push(`${g('shared-users')} != ${p.shared_users}`); }
@@ -4403,7 +4413,7 @@ app.get('/api/admin/stats', async (req, res) => {
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
           group by 1 order by 3 desc`, [zone, days]),
       q(`select p.id, p.label, p.price, p.profile, p.active, p.category, p.uptime,
-                p.rate_up_k, p.rate_down_k, p.shared_users, p.validity_s, p.data_mb, p.ext_min_mb, p.ext_h,
+                p.rate_up_k, p.rate_down_k, p.burst_down_k, p.shared_users, p.validity_s, p.data_mb, p.ext_min_mb, p.ext_h,
                 count(t.id) filter (where t.status='free' and t.channel='online' and not t.disabled)::int as free,
                 count(t.id) filter (where t.status in ('pending_router','pushing') and t.channel='online')::int as waiting,
                 count(t.id) filter (where t.status='sold')::int as sold,
@@ -6230,6 +6240,9 @@ function pricingFields(b, creating) {
   }
   if (b.rate_down_k !== undefined || creating) out.rate_down_k = int(b.rate_down_k, 64, 1000000, 'Débit descendant : 64 kbit/s minimum');
   if (b.rate_up_k !== undefined || creating) out.rate_up_k = int(b.rate_up_k, 64, 1000000, 'Débit montant : 64 kbit/s minimum');
+  if (b.burst_down_k !== undefined) out.burst_down_k = b.burst_down_k === null || b.burst_down_k === '' || Number(b.burst_down_k) === 0 ? null
+    : int(b.burst_down_k, 128, 1000000, 'Pointe de débit : 0,128 à 1 000 Mbit/s');
+  if (out.burst_down_k && out.rate_down_k && out.burst_down_k <= out.rate_down_k) throw new Error('La pointe de débit doit être plus haute que le débit normal (ou vide)');
   if (b.shared_users !== undefined || creating) out.shared_users = int(b.shared_users, 1, 20, 'Appareils : 1 à 20');
   if (b.sort !== undefined) out.sort = int(b.sort, 0, 999, 'Ordre invalide');
   if (b.validity_h !== undefined && b.validity_h !== null && b.validity_h !== '') out.validity_s = validityS(b.validity_h);
@@ -6279,6 +6292,8 @@ app.patch('/api/admin/pricing/:id', async (req, res) => {
     }
     if (f.validity_s !== undefined && f.validity_s < durSec(f.uptime || p.uptime))
       throw new Error('Le délai d\'utilisation ne peut pas être plus court que la durée du forfait');
+    { const bd = f.burst_down_k !== undefined ? f.burst_down_k : p.burst_down_k, rd = f.rate_down_k || p.rate_down_k;
+      if (bd && rd && bd <= rd) throw new Error('La pointe de débit doit être plus haute que le débit normal (ou vide)'); }
     const keys = Object.keys(f);
     let updated = 0;
     if (keys.length) {
@@ -6291,7 +6306,7 @@ app.patch('/api/admin/pricing/:id', async (req, res) => {
       }
     }
     await c.query('commit');
-    if (keys.some((k) => ['uptime', 'data_mb', 'rate_down_k', 'rate_up_k', 'shared_users'].includes(k))) wake(p.zone_id);
+    if (keys.some((k) => ['uptime', 'data_mb', 'rate_down_k', 'rate_up_k', 'burst_down_k', 'shared_users'].includes(k))) wake(p.zone_id);
     res.json({ ok: true, changed: keys, tickets: updated });
   } catch (e) {
     await c.query('rollback').catch(() => {});
@@ -6347,10 +6362,10 @@ app.post('/api/admin/pricing', async (req, res) => {
     if (!z) throw new Error('Zone inconnue');
     const { rows: [{ m }] } = await db.query('select coalesce(max(sort),0)+1 as m from pricings where zone_id=$1', [z.id]);
     const { rows: [p] } = await db.query(
-      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb,ext_min_mb,ext_h)
-       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+      `insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,data_mb,ext_min_mb,ext_h,burst_down_k)
+       values($1,'tmp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
       [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users,
-       f.validity_s || durSec(`${n}${unit}`), f.data_mb || null, f.ext_min_mb || null, f.ext_h || null]);   // par défaut : délai = durée du forfait
+       f.validity_s || durSec(`${n}${unit}`), f.data_mb || null, f.ext_min_mb || null, f.ext_h || null, f.burst_down_k || null]);   // par défaut : délai = durée du forfait
     await db.query("update pricings set profile='F' || id where id=$1", [p.id]);   // profil MikroTik : F12, F13...
     res.json({ id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }

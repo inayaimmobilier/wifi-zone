@@ -854,6 +854,8 @@
       <label class="f">Délai d'utilisation, en heures, compté depuis la 1re connexion</label><input class="in" id="pv" inputmode="decimal" value="${vh}" data-v="${vh}" placeholder="vide = inchangé">
       <div style="display:flex;gap:8px"><div style="flex:1"><label class="f">Débit ↓ (Mbit/s)</label><input class="in" id="prd" inputmode="decimal" value="${mbitIn(p.rate_down_k)}"></div>
         <div style="flex:1"><label class="f">Débit ↑ (Mbit/s)</label><input class="in" id="pru" inputmode="decimal" value="${mbitIn(p.rate_up_k)}"></div></div>
+      <label class="f">Pointe ↓ (burst, Mbit/s)</label><input class="in" id="prb" inputmode="decimal" value="${p.burst_down_k ? mbitIn(p.burst_down_k) : ''}" placeholder="vide = aucune pointe">
+      <p class="note">Pointe (burst) : pendant ~4 s au début de chaque page ou photo, le client a ce débit, puis il revient au débit normal. Pages rapides, vidéo toujours limitée. Vide = pas de pointe. Conseil : 3 fois le débit normal (ex. 2 → 6).</p>
       <div style="display:flex;gap:8px"><div style="flex:1"><label class="f">Appareils en même temps</label><input class="in" id="ps" type="number" inputmode="numeric" min="1" max="20" value="${p.shared_users || 1}"></div>
         <div style="flex:1"><label class="f">Volume (Mo)</label><input class="in" id="pmb" type="number" inputmode="numeric" value="${p.data_mb || ''}" placeholder="vide = illimité"></div></div>
       <p class="note">Temps et volume changés : seuls les codes pas encore utilisés les prennent ; un client garde ce qu'il a acheté. Débit et appareils : appliqués par le routeur à la prochaine synchro.</p>`;
@@ -861,6 +863,7 @@
   function planBody(el, p) {
     const b = { zone: S.zone, label: $('#pl', el).value.trim(), price: parseInt($('#pp', el).value, 10), category: $('#pc', el).value,
       rate_down_k: Math.round(decIn($('#prd', el).value) * 1000), rate_up_k: Math.round(decIn($('#pru', el).value) * 1000),
+      burst_down_k: $('#prb', el).value.trim() === '' ? null : Math.round(decIn($('#prb', el).value) * 1000),
       shared_users: parseInt($('#ps', el).value, 10), data_mb: $('#pmb', el).value === '' ? null : parseInt($('#pmb', el).value, 10) };
     const d = parseInt($('#pd', el).value, 10), u = $('#pu', el).value;
     if (`${d}${u}` !== p.uptime) { b.duration = d; b.unit = u; }
@@ -886,7 +889,7 @@
         $('[data-c]', el).onclick = async () => {
           const b = planBody(el, { uptime: '' });
           const body = { zoneId: S.zone, label: b.label, price: b.price, category: b.category, rate_down_k: b.rate_down_k, rate_up_k: b.rate_up_k,
-            shared_users: b.shared_users, duration: b.duration, unit: b.unit };
+            shared_users: b.shared_users, duration: b.duration, unit: b.unit, burst_down_k: b.burst_down_k };
           if (b.data_mb) body.data_mb = b.data_mb;
           if (b.validity_h) body.validity_h = b.validity_h;
           try { await api('/pricing', { body }); close(); toast('Forfait créé ✓ · ses codes partent au routeur à la prochaine synchro'); VIEWS.plans(v); } catch (x) { oops(x); }

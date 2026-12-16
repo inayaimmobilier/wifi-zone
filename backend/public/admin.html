@@ -671,6 +671,7 @@ th:first-child,th:last-child{border-radius:0}
               <option value="5120">5 Go</option><option value="10240">10 Go</option><option value="20480">20 Go</option><option value="51200">50 Go</option></select></div>
             <div><label for="plDown">Débit ↓ par client (Mbit/s)</label><input id="plDown" type="number" min="0.1" step="0.1" required></div>
             <div><label for="plUp">Débit ↑ par client (Mbit/s)</label><input id="plUp" type="number" min="0.1" step="0.1" required></div>
+            <div><label for="plBurst" title="Pointe (burst) : pendant ~4 s au début de chaque page ou photo, le client a ce débit, puis il revient au débit normal. Pages rapides, vidéo toujours limitée. Vide = pas de pointe.">Pointe ↓ (burst, Mbit/s)</label><input id="plBurst" type="number" min="0" step="0.5" placeholder="vide = aucune" title="Pointe (burst) : pendant ~4 s au début de chaque page ou photo, le client a ce débit, puis il revient au débit normal. Pages rapides, vidéo toujours limitée. Vide = pas de pointe."></div>
             <div><label for="plDev">Appareils en même temps</label><input id="plDev" type="number" min="1" max="20" required></div>
             <div><label for="plVal">Délai d'utilisation (heures)</label><input id="plVal" type="number" min="0.25" step="0.25" placeholder="= durée du forfait"></div>
             <div class="full" style="border-top:1px solid var(--line);margin-top:12px;padding-top:2px"><label style="color:var(--txt);font-size:13.5px">Prolongation automatique (comptes clients)</label>
@@ -697,6 +698,7 @@ th:first-child,th:last-child{border-radius:0}
           <label>Prix (F CFA)<input id="aPrice" type="number" min="100" step="50" required value="500"></label>
           <label>Débit ↓ par client (Mbit/s)<input id="aDown" type="number" min="0.1" step="0.5" required value="4"></label>
           <label>Débit ↑ par client (Mbit/s)<input id="aUp" type="number" min="0.1" step="0.5" required value="1"></label>
+          <label title="Pointe (burst) : pendant ~4 s au début de chaque page ou photo, le client a ce débit, puis il revient au débit normal. Pages rapides, vidéo toujours limitée. Vide = pas de pointe.">Pointe ↓ (burst, Mbit/s)<input id="aBurst" type="number" min="0" step="0.5" placeholder="vide = aucune"></label>
           <label>Appareils en même temps<input id="aDev" type="number" min="1" max="20" required value="1"></label>
           <div class="formact"><button>Créer le forfait</button><span class="muted" style="font-size:13px">Tout reste modifiable ensuite (bouton ✎ Modifier).
             Avec un volume, le code s'arrête dès que le temps OU les données sont épuisés
@@ -3128,7 +3130,7 @@ function renderPlans() {
       const col = s.free === 0 ? 'var(--bad)' : s.free < 10 ? 'var(--warn)' : 'var(--ok)';
       const own = s.validity_s && s.validity_s !== upS(s.uptime);
       return `<tr class="${s.active ? '' : 'off'}"><td><div class="pname">${esc((CATS[s.category] || '').split(' ')[0])} ${esc(s.label)}</div>
-          <div class="pspec"><span>${esc(dur(s.uptime))}</span><span>${vol(s.data_mb)}</span><span>↓ ${mbit(s.rate_down_k)} / ↑ ${mbit(s.rate_up_k)} Mb/s</span>
+          <div class="pspec"><span>${esc(dur(s.uptime))}</span><span>${vol(s.data_mb)}</span><span>↓ ${mbit(s.rate_down_k)} / ↑ ${mbit(s.rate_up_k)} Mb/s${s.burst_down_k ? ' · pointe ' + mbit(s.burst_down_k) : ''}</span>
           <span>${s.shared_users || 1} appareil${(s.shared_users || 1) > 1 ? 's' : ''}</span>${own ? `<span title="Compté à partir de la 1re connexion">délai ${delai(s.validity_s)}</span>` : ''}${s.ext_h && s.ext_min_mb ? `<span title="Comptes clients : prolongation automatique">+${s.ext_h} h si &lt; ${s.ext_min_mb} Mo</span>` : ''}</div></td>
         <td class="n"><b style="font-size:15px">${F(s.price)}</b></td>
         <td><div style="display:flex;align-items:center;gap:8px"><b style="width:28px">${s.free}</b><div class="stockbar"><div style="width:${pct}%;background:${col}"></div></div></div></td>
@@ -3155,7 +3157,7 @@ function planEdit(id) {
   const dOpt = String(s.data_mb || '');
   if (dOpt && ![...$('plData').options].some((o) => o.value === dOpt)) $('plData').insertAdjacentHTML('beforeend', `<option value="${dOpt}">${dOpt} Mo</option>`);
   $('plData').value = dOpt;
-  $('plDown').value = +(s.rate_down_k / 1000).toFixed(2); $('plUp').value = +(s.rate_up_k / 1000).toFixed(2);
+  $('plDown').value = +(s.rate_down_k / 1000).toFixed(2); $('plUp').value = +(s.rate_up_k / 1000).toFixed(2); $('plBurst').value = s.burst_down_k ? +(s.burst_down_k / 1000).toFixed(2) : '';
   $('plDev').value = s.shared_users || 1;
   $('plVal').value = s.validity_s && s.validity_s !== upS(s.uptime) ? +(s.validity_s / 3600).toFixed(2) : '';
   $('plActive').checked = !!s.active;
@@ -3182,6 +3184,7 @@ $('plForm').onsubmit = async (e) => {
   const body = { zone: ZID, label: $('plLabel').value.trim(), category: $('plCat').value, price: parseInt($('plPrice').value, 10),
     duration: parseInt($('plDur').value, 10), unit: $('plUnit').value, data_mb: $('plData').value ? parseInt($('plData').value, 10) : null,
     rate_down_k: Math.round(down * 1000), rate_up_k: Math.round(up * 1000), shared_users: parseInt($('plDev').value, 10),
+    burst_down_k: $('plBurst').value.trim() === '' ? null : Math.round(parseFloat(String($('plBurst').value).replace(',', '.')) * 1000),
     active: $('plActive').checked, ext_min_mb: $('plExtMb').value.trim() || null, ext_h: $('plExtH').value.trim() || null };
   // délai vide = durée du forfait
   body.validity_h = $('plVal').value.trim() === '' ? upS(body.duration + body.unit) / 3600 : Number($('plVal').value.replace(',', '.'));
@@ -3204,6 +3207,7 @@ $('addForm').onsubmit = async (e) => {
       category: $('aCat').value, duration: parseInt($('aDur').value, 10), unit: $('aUnit').value, price: parseInt($('aPrice').value, 10),
       rate_down_k: Math.round(parseFloat($('aDown').value) * 1000), rate_up_k: Math.round(parseFloat($('aUp').value) * 1000),
       shared_users: parseInt($('aDev').value, 10), validity_h: $('aVal').value || undefined,
+      burst_down_k: $('aBurst').value ? Math.round(parseFloat($('aBurst').value) * 1000) : undefined,
       data_mb: $('aData').value ? parseInt($('aData').value, 10) : undefined }) });
     $('aLabel').value = ''; alert('Forfait créé. Le routeur de cette zone reçoit son profil et ses codes à la prochaine synchro.');
     loadPage();
