@@ -3453,13 +3453,20 @@ app.post('/api/client/stack', redeemLimit, async (req, res) => {
   try {
     await c.query('begin');
     const { rows: [cur] } = await c.query(`select t.id, t.code, t.disabled, t.expired, t.retire, t.promo_id, t.removed_at, t.merged_into, t.limit_s, t.limit_mb,
-        extract(epoch from now() - t.first_used_at)::int as elapsed, coalesce(t.validity_s, p.validity_s) as validity_s, p.uptime, p.data_mb, p.shared_users, p.promo
+        extract(epoch from now() - t.first_used_at)::int as elapsed, coalesce(t.validity_s, p.validity_s) as validity_s, p.uptime, p.data_mb, p.shared_users, p.promo, p.category
         from tickets t join pricings p on p.id=t.pricing_id where t.id=$1 for update of t`, [s.ref_id]);
     if (!cur || cur.disabled || cur.expired || cur.retire || cur.removed_at || cur.promo_id || cur.merged_into || cur.promo) {
       await c.query('rollback');
       return res.status(400).json({ error: 'Ton code actuel ne peut plus recevoir de temps (expiré ou suspendu) : utilise le nouveau code seul.' });
     }
     if (cur.code === code) { await c.query('rollback'); return res.status(400).json({ error: 'C’est déjà ton code actuel.' }); }
+    if (cur.elapsed == null) { await c.query('rollback'); return res.status(400).json({ solo: true, error: 'Ton code actuel n’est pas encore en cours d’utilisation : utilise le nouveau code seul.' }); }
+    // un forfait pour d'autres appareils (TV, ordinateur) ou un autre nombre d'appareils ne se cumule pas : il garderait les règles de l'ancien code
+    { const { rows: [np] } = await c.query('select p.category, p.shared_users, p.label from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code=$2', [s.zone_id, code]);
+      if (np && (np.category !== cur.category || (np.shared_users || 1) !== (cur.shared_users || 1))) {
+        await c.query('rollback');
+        return res.status(409).json({ solo: true, error: `« ${np.label} » est fait pour d'autres appareils que ton code actuel : il ne s'ajoute pas, utilise-le seul.` });
+      } }
     const { rows: [n] } = await c.query(`update tickets t set disabled=true, flag_pending=true, flag_batch=null, merged_into=$3, merged_at=now(),
           status='sold', sold_at=coalesce(t.sold_at, now()), note=coalesce(t.note, 'Ajouté au code ' || $4::text)
         from pricings p
@@ -6618,6 +6625,30 @@ app.patch('/api/admin/tickets/:id', async (req, res) => {
 
 // Changer le délai d'utilisation d'un ou plusieurs codes (validity_h vide = celui du forfait).
 // Un code expiré dont le nouveau délai n'est pas encore dépassé est réactivé sur le routeur.
+// Détacher un code ajouté à un autre (cumul) : il redevient un code à part, l'autre perd le temps et les données qu'il apportait
+app.post('/api/admin/tickets/:id/unmerge', async (req, res) => {
+  const id = parseInt(req.params.id, 10), zone = String(req.body?.zone || '');
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [t] } = await c.query(`select t.id, t.code, t.merged_into, coalesce(t.validity_s, p.validity_s) as validity_s, p.uptime, p.data_mb
+        from tickets t join pricings p on p.id=t.pricing_id where t.id=$1 and t.zone_id=$2 and t.merged_into is not null for update of t`, [id, zone]);
+    if (!t) throw new Error('Ce code n\'est ajouté à aucun autre');
+    const { rows: [m] } = await c.query(`select t.id, t.code, t.limit_s, t.limit_mb, t.validity_s, p.uptime, p.data_mb, p.validity_s as p_validity
+        from tickets t join pricings p on p.id=t.pricing_id where t.id=$1 for update of t`, [t.merged_into]);
+    const base = durSec(m.uptime), addS = durSec(t.uptime);
+    let limitS = m.limit_s > 0 ? m.limit_s - addS : null; if (limitS != null && limitS <= base) limitS = null;
+    let limitMb = m.limit_mb != null && t.data_mb > 0 ? m.limit_mb - t.data_mb : m.limit_mb; if (limitMb != null && m.data_mb && limitMb <= m.data_mb) limitMb = null;
+    let val = m.validity_s && t.validity_s ? m.validity_s - t.validity_s : m.validity_s; if (val != null && m.p_validity && val <= m.p_validity) val = null;
+    await c.query('update tickets set limit_s=$2, limit_mb=$3, validity_s=$4, edit_pending=true, flag_pending=true, flag_batch=null where id=$1', [m.id, limitS, limitMb, val]);
+    await c.query(`update tickets set merged_into=null, merged_at=null, disabled=false, flag_pending=true, flag_batch=null,
+        note=case when note like 'Ajouté au code %' then 'Détaché du code ' || $2::text else note end where id=$1`, [t.id, m.code]);
+    await c.query('commit');
+    wake(zone);
+    res.json({ ok: true, code: t.code, from: m.code });
+  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); }
+  finally { c.release(); }
+});
 app.post('/api/admin/tickets/validity', async (req, res) => {
   try {
     const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);

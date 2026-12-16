@@ -623,7 +623,7 @@
         <span>Activé le (1re connexion)</span><b>${dt(r.first_used_at)}</b><span>Fin du délai</span><b>${r.expires_at ? dt(r.expires_at) : 'à la 1re connexion + délai'}</b>${recharges(r.stacked)}${r.stacked?.length && r.limit_s ? '<span>Connexion au total</span><b>' + dur(r.limit_s) + '</b>' : ''}${r.merged_code ? '<span>Ajouté au code</span><b><span class="code">' + esc(r.merged_code) + '</span> · ' + dt(r.merged_at) + '</b>' : ''}
         <span>Client</span><b>${esc(r.phone || '—')}</b>${sharedLine(r)}</div>
       <div class="stack">${r.sold_at && canApp(r) && !r.merged_code && !r.expired && !r.disabled && !r.first_used_at ? '<button class="btn" data-sh>Envoyer dans Mon Wi-Fi du client</button>' : ''}<div class="grid2"><button class="btn soft" data-c>${I('copy')} Copier</button><button class="btn wa" data-w>WhatsApp</button></div>
-        ${r.merged_code ? '' : r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
+        ${r.merged_code ? '<button class="btn" data-um>Détacher : en faire un code à part</button>' : r.disabled || r.expired ? `<button class="btn" data-on>Réactiver${r.expired ? ' (remis à neuf)' : ''}</button>` : '<button class="btn danger" data-off>Suspendre</button>'}
         <button class="btn ghost" data-d>Changer le délai d'utilisation</button>
         <button class="btn ghost" data-x style="color:var(--bad)">Supprimer ce code</button></div>`, (el, close) => {
       $('[data-x]', el).onclick = async () => {
@@ -635,6 +635,10 @@
       if ($('[data-sh]', el)) $('[data-sh]', el).onclick = async () => { close(); if (await shareToApp(r, (n) => api('/tickets/share', { body: { zone: S.zone, id: r.id, phone: n } }))) VIEWS.codes(v); };
       const tog = async (dis) => { try { const x = await api('/tickets/disable', { body: { zone: S.zone, ids: [r.id], disabled: dis } }); close(); toast(dis ? 'Code suspendu ✓' : x.renewed ? 'Code remis à neuf ✓' : 'Code réactivé ✓'); VIEWS.codes(v); } catch (x) { oops(x); } };
       if ($('[data-on]', el)) $('[data-on]', el).onclick = () => tog(false);
+      if ($('[data-um]', el)) $('[data-um]', el).onclick = async () => {
+        close(); if (!await confirmSheet('Détacher ce code ?', 'Il redevient un code à part, avec ses propres règles d\'appareils. Le code ' + r.merged_code + ' perd le temps qu\'il apportait.', 'Détacher')) return;
+        try { const x = await api('/tickets/' + r.id + '/unmerge', { body: { zone: S.zone } }); toast('Code ' + x.code + ' détaché ✓'); VIEWS.codes(v); } catch (y) { oops(y); }
+      };
       if ($('[data-off]', el)) $('[data-off]', el).onclick = () => tog(true);
       $('[data-d]', el).onclick = async () => {
         close(); const h = await promptSheet('Délai d\'utilisation', 'En heures, compté depuis la 1re connexion (vide = celui du forfait)', { inputmode: 'decimal' });

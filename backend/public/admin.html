@@ -1742,7 +1742,7 @@ async function loadCodes(more) {
       <td>${r.channel === 'paper' ? 'Papier' : r.promo_id ? 'Promo' : 'Vente en ligne'}<div class="sub">${r.channel === 'paper' ? 'lot ' + esc(r.lot || '—') : r.phone ? '' + esc(r.phone) : '—'}</div></td>
       <td><span class="muted" style="font-size:13px">${r.sold_at ? 'vendu ' + dt(r.sold_at) : 'créé ' + dt(r.created_at)}</span>
         <div class="sub">${r.first_used_at ? '1ʳᵉ connexion ' + dt(r.first_used_at) : 'jamais connecté'}</div></td>
-      <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-cedit="${r.id}" title="Modifier ce code">✎ Modifier</button> ${r.merged_code ? '' : `<button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button>`}</td></tr>`).join('')
+      <td class="n" style="white-space:nowrap"><button type="button" class="small ghost" data-cedit="${r.id}" title="Modifier ce code">✎ Modifier</button> ${r.merged_code ? `<button type="button" class="small ghost" data-cunmerge="${r.id}" title="Il redevient un code à part">Détacher</button>` : `<button type="button" class="small ghost" data-ctoggle="${r.id}" data-dis="${r.disabled || r.expired ? 0 : 1}">${r.disabled || r.expired ? 'Réactiver' : 'Suspendre'}</button>`}</td></tr>`).join('')
     : '<tr><td class="empty">Aucun code ne correspond.</td></tr>';
   $('cMore').hidden = cRows.length >= c.matching;
   $('cMore').textContent = `Voir plus (${Math.min(100, c.matching - cRows.length)} de plus)`;
@@ -1803,6 +1803,11 @@ $('cPricing').onchange = () => loadCodes().catch(() => {});
 $('cv-codes').addEventListener('click', (e) => {
   const f = e.target.closest('[data-cf]'); if (f) { cFilter = f.dataset.cf; $('cNone').click(); loadCodes().catch(() => {}); return; }
   const t = e.target.closest('[data-ctoggle]'); if (t) setDisabled([+t.dataset.ctoggle], t.dataset.dis === '1');
+  const um = e.target.closest('[data-cunmerge]');
+  if (um && confirm('Détacher ce code ? Il redevient un code à part (avec ses propres règles d\'appareils). Le code auquel il était ajouté perd le temps qu\'il apportait.')) {
+    api('/tickets/' + um.dataset.cunmerge + '/unmerge', { method: 'POST', body: JSON.stringify({ zone: ZID }) })
+      .then((x) => { alert(`Code ${x.code} détaché de ${x.from}. Le routeur l'active dans 1 à 2 minutes.`); loadCodes(); }).catch((x) => alert(x.message));
+  }
   const ed = e.target.closest('[data-cedit]'); if (ed) codeEdit(+ed.dataset.cedit);
 });
 // ---- Modifier un code : code, forfait, délai, note, état. Enregistré, puis appliqué par le routeur en quelques secondes.

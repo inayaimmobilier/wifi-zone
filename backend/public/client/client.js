@@ -582,7 +582,8 @@ document.addEventListener('play', (e) => { document.querySelectorAll('video').fo
 const ICON = { smartphone: 'TÉL', ordinateur: 'PC', tv: 'TV', famille: 'TOUS' };   // tampon du ticket : type d'appareil
 // Ajouter un code (ticket) à son compte : le forfait du code s'ajoute au crédit du compte
 // code suivi encore valable : le temps d'un nouveau code s'y ajoute (sinon le nouveau code sert seul)
-const canStack = () => ME && ME.kind === 'code' && !ME.expired && !ME.disabled;
+// ajouter le temps d'un nouveau code : seulement si le code suivi est EN COURS d'utilisation, et seulement si le client le demande
+const canStack = () => ME && ME.kind === 'code' && !ME.expired && !ME.disabled && !!ME.first_used_at;
 async function stackCode(code) { return api('/client/stack', { method: 'POST', body: JSON.stringify({ code }) }); }
 async function useCode(code) {
   const r = await api('/client/login', { method: 'POST', body: JSON.stringify({ code }) });
@@ -660,7 +661,7 @@ function buySheet(o, op) {
   const isAuto = (k) => !!((pay.auto || {})[k] || (k === 'wave' && pay.wave_auto));
   if (!op) op = ops.find(([k]) => k === LS.get('mwOp')) ? LS.get('mwOp') : (ops[0] || [])[0];
   sheet(`<h3>${esc(o.label)} · ${F(o.price)}</h3>
-    <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : canStack() ? ' · s’ajoute au temps de ton code ' + esc(ME.code) : ' · nouveau code'}</p>
+    <p class="small muted">${esc(durTxt(o.uptime))} · ${o.data_mb ? mo(o.data_mb) : 'données illimitées'}${acct ? ' · ajouté à ton compte ' + esc(ME.login) : ' · nouveau code'}</p>
     ${o.available && ops.length ? `<label>Choisis ton moyen de paiement</label>
     <div class="ops">${ops.map(([k, n, c, t]) => `<button type="button" class="op ${k === op ? 'on' : ''}" data-op="${k}"><span class="opl" style="background:${c}">${t}</span>${n}</button>`).join('')}</div>
     <label for="sTel">${byLink(op) ? 'Ton numéro ' + NAME[op] : 'Numéro Mobile Money'}</label><input id="sTel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="07 00 00 00 00" value="${esc(phone)}">
@@ -839,7 +840,7 @@ async function paidSheet(ref, n = 0) {
     if (d.account) {
       sheet(`<div class="ok-ic">✓</div><h3 class="center">Compte rechargé</h3><p class="center muted">${esc(d.label)} · ${F(d.amount)}<br>Crédit restant : <b>${dhm(d.account.remaining_s)}</b></p><button class="btn" id="sOk">Super !</button>`);
       $('sOk').onclick = closeSheet; refresh();
-    } else if (d.code && canStack() && d.code !== ME.code && !paidSheet.done?.[ref]) {
+    } else if (false) {   // plus de cumul automatique après un achat : le code acheté reste un code à part (le client peut l'ajouter lui-même)
       // code suivi encore valable : le temps acheté s'ajoute à ce qui reste dessus (forfaits cumulés)
       (paidSheet.done = paidSheet.done || {})[ref] = 1;
       try {
