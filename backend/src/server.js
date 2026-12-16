@@ -1029,6 +1029,41 @@ const clientPay = (z) => {
 };
 // pour l'application : quels forfaits ont un lien (jamais l'adresse elle-même avant le paiement)
 const linkFlags = (pl) => ({ wave: !!(pl || {}).wave, orange: !!(pl || {}).orange });
+// Liens de paiement des forfaits sans lien (nouveaux forfaits) ou dont le prix a changé : faits tout seuls à partir des liens
+// déjà là. Wave : le lien marchand de la zone (même lien, montant du forfait). Wave ou Orange : le lien d'un autre forfait qui
+// porte son montant dans l'adresse (?amount=200) -> même adresse avec le nouveau montant. Un lien saisi à la main sans montant
+// reconnaissable n'est jamais touché.
+function linkWithAmount(tpl, oldPrice, price) {
+  try {
+    const u = new URL(tpl); let hit = false;
+    for (const [k, v] of [...u.searchParams]) if (/^\d+$/.test(v) && Number(v) === Number(oldPrice)) { u.searchParams.set(k, String(price)); hit = true; }
+    return hit ? u.toString() : null;
+  } catch (e) { return null; }
+}
+async function fillPayLinks(zoneId) {
+  try {
+    const { rows: [z] } = await db.query('select id, wave_link from zones where id=$1', [zoneId]);
+    if (!z) return 0;
+    const { rows: ps } = await db.query('select id, price, pay_links from pricings where zone_id=$1 and not promo and not archived', [z.id]);
+    const merchant = await waveMerchantLink(z);
+    let n = 0;
+    for (const p of ps) {
+      const pl = { ...(p.pay_links || {}) }, before = JSON.stringify(pl);
+      for (const op of Object.keys(LINK_OPS)) {
+        const cur = pl[op];
+        // lien existant qui porte un AUTRE montant que le prix du forfait (prix changé) : on remet le bon montant
+        if (cur) { try { const u = new URL(cur), a = u.searchParams.get('amount'); if (a && /^\d+$/.test(a) && Number(a) !== Number(p.price)) { u.searchParams.set('amount', String(p.price)); pl[op] = u.toString(); } } catch (e) {} continue; }
+        if (op === 'wave' && merchant) { pl.wave = waveUrl(merchant, p.price); continue; }
+        for (const o of ps) {   // modèle : un autre forfait dont le lien contient son propre montant
+          const t = (o.pay_links || {})[op]; if (!t || o.id === p.id) continue;
+          const l = linkWithAmount(t, o.price, p.price); if (l) { pl[op] = l; break; }
+        }
+      }
+      if (JSON.stringify(pl) !== before) { await db.query('update pricings set pay_links=$2 where id=$1', [p.id, JSON.stringify(pl)]); n++; }
+    }
+    return n;
+  } catch (e) { console.error('fillPayLinks', e.message); return 0; }
+}
 
 // Forfaits d'une zone (avec disponibilité)
 app.get('/api/zones/:id', async (req, res) => {
@@ -4920,6 +4955,7 @@ const WAVE = {
 app.get('/api/admin/wave', async (req, res) => res.json(await WAVE.list(req.query.zone, req.query.all)));
 // Liens de paiement de chaque forfait (Wave, Orange Money)
 app.get('/api/admin/paylinks', async (req, res) => {
+  if (UUID.test(String(req.query.zone || ''))) await fillPayLinks(req.query.zone);
   const { rows } = await db.query('select id, label, price, active, pay_links from pricings where zone_id=$1 and not promo and not archived order by sort, price', [req.query.zone]).catch(() => ({ rows: [] }));
   res.json(rows);
 });
@@ -6355,6 +6391,7 @@ app.patch('/api/admin/pricing/:id', async (req, res) => {
       }
     }
     await c.query('commit');
+    if ('price' in f) await fillPayLinks(p.zone_id);   // prix changé : le montant des liens de paiement suit
     if (keys.some((k) => ['uptime', 'data_mb', 'rate_down_k', 'rate_up_k', 'burst_down_k', 'shared_users'].includes(k))) wake(p.zone_id);
     res.json({ ok: true, changed: keys, tickets: updated });
   } catch (e) {
@@ -6416,6 +6453,7 @@ app.post('/api/admin/pricing', async (req, res) => {
       [z.id, f.label, f.price, `${n}${unit}`, m, f.category, f.rate_up_k, f.rate_down_k, f.shared_users,
        f.validity_s || durSec(`${n}${unit}`), f.data_mb || null, f.ext_min_mb || null, f.ext_h || null, f.burst_down_k || null]);   // par défaut : délai = durée du forfait
     await db.query("update pricings set profile='F' || id where id=$1", [p.id]);   // profil MikroTik : F12, F13...
+    await fillPayLinks(z.id);   // liens de paiement du nouveau forfait (Wave, Orange) faits tout seuls
     res.json({ id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -6728,4 +6766,6 @@ migrated.then(() => app.listen(PORT, () => {
   console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`);
   console.log(`Alertes : WhatsApp ${process.env.ALERT_WHATSAPP && process.env.CALLMEBOT_APIKEY ? 'activé' : 'non configuré'}, Telegram réglé zone par zone dans le tableau de bord`);
   startMonitor();
+  // forfaits créés avant cette règle : leurs liens de paiement manquants sont faits au démarrage
+  db.query('select id from zones').then(({ rows }) => Promise.all(rows.map((z) => fillPayLinks(z.id)))).then((n) => { const t = n.reduce((a, b) => a + b, 0); if (t) console.log(`Liens de paiement ajoutés à ${t} forfait(s)`); }).catch(() => {});
 }));
