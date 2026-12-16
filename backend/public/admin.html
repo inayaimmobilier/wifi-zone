@@ -391,6 +391,7 @@ th:first-child,th:last-child{border-radius:0}
     <!-- ===================== VUE D'ENSEMBLE ===================== -->
     <section class="page" id="p-home">
       <div id="alerts"></div>
+      <div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button type="button" class="small ghost" onclick="showPortal()">Voir le portail captif</button></div>
       <div class="grid kpis" id="kpis"></div>
       <div class="grid two" style="margin-top:12px">
         <div class="card" data-go="codes|codesCard|available" tabindex="0" title="Voir les codes"><h3>Codes disponibles à la vente ›</h3><div id="homeStock"></div></div>
@@ -953,7 +954,7 @@ th:first-child,th:last-child{border-radius:0}
 
     <!-- ===================== PORTAIL ===================== -->
     <section class="page" id="p-portal">
-      <div class="pagehead"><h2>Portail captif</h2><span id="ptState" class="chip grey"></span></div>
+      <div class="pagehead"><h2>Portail captif</h2><span id="ptState" class="chip grey"></span><button type="button" class="small" id="ptView" style="margin-left:auto">Voir le portail en grand</button></div>
       <div class="grid" style="grid-template-columns:minmax(280px,1fr) 390px;align-items:start" id="ptGrid">
         <div class="card" style="margin-top:0">
           <form id="ptForm" class="form" style="grid-template-columns:1fr 1fr">
@@ -2716,6 +2717,23 @@ async function preview() {
 }
 $('ptForm').addEventListener('input', () => { clearTimeout(ptTimer); ptTimer = setTimeout(preview, 400); });
 $('ptBest').onchange = preview;
+// Portail captif en grand, tel que le client le voit (version enregistrée)
+async function showPortal() {
+  const r = await fetch(`/api/admin/zones/${ZID}/portal/preview`, { method:'POST', headers: { 'Content-Type':'application/json', Authorization:'Bearer ' + PW }, body:'{}' }).catch(() => null);
+  if (!r || !r.ok) return alert('Portail indisponible : vérifie la connexion.');
+  const html = await r.text();
+  let o = document.getElementById('ptBig');
+  if (!o) { o = document.createElement('div'); o.id = 'ptBig'; document.body.appendChild(o); }
+  o.style.cssText = 'position:fixed;inset:0;z-index:999;background:rgba(10,20,18,.72);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px';
+  o.innerHTML = `<div style="display:flex;gap:8px;align-items:center;color:#fff;font-weight:600">Portail captif — ce que voit le client (aperçu : les boutons ne connectent personne)
+    <button type="button" class="small" id="ptBigX">Fermer</button></div>
+    <iframe title="Portail captif" style="width:min(400px,94vw);height:min(820px,86vh);border:0;border-radius:26px;background:#fff;box-shadow:0 20px 60px rgba(0,0,0,.4)"></iframe>`;
+  o.querySelector('iframe').srcdoc = html;
+  const close = () => { o.remove(); document.removeEventListener('keydown', esc1); };
+  const esc1 = (e) => { if (e.key === 'Escape') close(); };
+  o.querySelector('#ptBigX').onclick = close; o.onclick = (e) => { if (e.target === o) close(); }; document.addEventListener('keydown', esc1);
+}
+$('ptView').onclick = showPortal;
 // ---------- publicités
 let ADS = [], AD_IMG = '', AD_EDIT = null, AD_VID = null;
 const LINKS = { none: '—', tel: 'Appel', whatsapp: 'WhatsApp', url: 'Site' };

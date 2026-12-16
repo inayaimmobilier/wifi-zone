@@ -157,6 +157,14 @@
     if (mount) mount($('.sheet', layer), close);
     return close;
   }
+  // Portail captif de la zone, tel que le client le voit (aperçu : les boutons ne connectent personne)
+  async function showPortal() {
+    let url;
+    try { url = (await api(`/zones/${encodeURIComponent(S.zone || '')}/portal/link`, { body: {} })).url; } catch (e) { return oops(e); }
+    sheet(`<h2>Portail captif</h2><div class="sub">Ce que voit le client en se connectant au Wi-Fi « ${esc(zoneObj().name || '')} ». Aperçu : les boutons ne connectent personne.</div>
+      <iframe title="Portail captif" style="width:100%;height:68vh;border:1px solid var(--line);border-radius:18px;background:#fff"></iframe>
+      <button class="btn ghost mt-10" data-x>Fermer</button>`, (el, close) => { $('iframe', el).src = url; $('[data-x]', el).onclick = close; });
+  }
   // QR code à faire scanner par le client : le site s'ouvre sur son téléphone. Celui d'un vendeur (ou du gérant) porte son
   // code personnel : l'achat du client, et son compte Mon Wi-Fi s'il en ouvre un, sont enregistrés chez lui (commission
   // ajoutée à son solde après le paiement). Celui de l'administrateur n'en porte pas : la vente reste à la zone.
@@ -665,6 +673,7 @@
       setTitle('Plus', zoneObj().name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
+          ${it('portal', 'eye', 'Voir le portail captif', 'La page que voit le client en se connectant au Wi-Fi')}
           ${it('myqr', 'store', 'QR code de la zone', 'Le client scanne avec son téléphone : il achète et paie lui-même')}
           ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
           ${it('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces')}
@@ -717,6 +726,7 @@
       if (s === 'full') { location.href = '/admin.html#home'; return; }
       if (s === 'qrwifi') { location.href = '/qr-wifi.html?zone=' + encodeURIComponent(S.zone || ''); return; }
       if (s === 'myqr') { showQr(); return; }
+      if (s === 'portal') { showPortal(); return; }
       if (s === 'qrsite') { location.href = '/qr-site.html?zone=' + encodeURIComponent(S.zone || ''); return; }
       if (s === 'wavenum') { if (await setWaveNumber(S.me)) VIEWS.more(v); return; }
       go('more', s);

@@ -5803,11 +5803,31 @@ app.post('/api/admin/zones/:id/portal/preview', async (req, res) => {
   const draft = d && { color: HEX.test(d.color || '') ? d.color : undefined, accent: HEX.test(d.accent || '') ? d.accent : undefined,
     tagline: String(d.tagline || '').slice(0, 60), notice: String(d.notice || '').slice(0, 160), best: String(d.best || '').slice(0, 30),
     logo: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(d.logo || '') ? d.logo : undefined };
+  res.type('text/html; charset=utf-8').send(await portalView(z, draft));
+});
+// Portail tel que le client le voit (variables du routeur vidées : les boutons ne connectent personne)
+async function portalView(z, draft) {
   const za = await withAds(z);
-  const page = portalPage(PUBLIC_URL, draft ? { ...za, portal: draft } : za)
+  return portalPage(PUBLIC_URL, draft ? { ...za, portal: draft } : za)
     .replace(/\$\(if error\)[\s\S]*?\$\(endif\)/g, '')
     .replace(/\$\(link-login-only\)/g, '#').replace(/\$\([a-z-]+\)/g, '');
-  res.type('text/html; charset=utf-8').send(page);
+}
+// Lien d'aperçu à durée courte (10 min) : WiFi Pro l'affiche dans un cadre (ses règles de sécurité bloquent un aperçu injecté)
+const PV_KEY = crypto.randomBytes(32);
+const pvSig = (zid, exp) => crypto.createHmac('sha256', PV_KEY).update(zid + '.' + exp).digest('hex').slice(0, 32);
+app.post('/api/admin/zones/:id/portal/link', async (req, res) => {
+  const z = await zoneOr404(req, res); if (!z) return;
+  const exp = Math.floor(Date.now() / 1000) + 600;
+  res.json({ url: `/portal-view/${z.id}?e=${exp}&s=${pvSig(z.id, exp)}` });
+});
+app.get('/portal-view/:id', async (req, res) => {
+  const id = String(req.params.id), exp = Number(req.query.e) || 0, sig = String(req.query.s || '');
+  const good = UUID.test(id) && exp > Date.now() / 1000 && sig.length === 32 && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(pvSig(id, exp)));
+  res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'self'" });
+  if (!good) return res.status(403).type('text/plain; charset=utf-8').send('Lien expiré : rouvre l\'aperçu depuis WiFi Pro.');
+  const { rows: [z] } = await db.query('select * from zones where id=$1', [id]).catch(() => ({ rows: [] }));
+  if (!z) return res.status(404).type('text/plain; charset=utf-8').send('Zone inconnue');
+  res.type('text/html; charset=utf-8').send(await portalView(z, null));
 });
 
 // Rapport du soir : activer / heure (0-23, heure de Côte d'Ivoire = UTC) ; ou l'envoyer tout de suite
