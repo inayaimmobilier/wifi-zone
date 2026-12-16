@@ -708,6 +708,16 @@ th:first-child,th:last-child{border-radius:0}
     </section>
 
     <!-- ===================== ACCÈS LIBRES ===================== -->
+    <section class="page" id="p-netdev">
+      <div class="pagehead"><h2>Tous les appareils <span id="ndAge" class="muted" style="font-size:14px;font-weight:400"></span></h2>
+        <input id="ndQ" type="search" placeholder="Chercher : nom, code, MAC, IP" style="margin-left:auto;max-width:260px"></div>
+      <div class="card"><h3>Avec internet <span id="ndOnN" class="muted" style="font-weight:600;text-transform:none;letter-spacing:0"></span></h3>
+        <p class="note" style="margin-top:0">Connectés avec un code ou un compte, en essai gratuit, ou en accès libre (autorisés sans code).</p>
+        <div class="tblwrap"><table id="ndOn"></table></div></div>
+      <div class="card"><h3>Sans internet <span id="ndOffN" class="muted" style="font-weight:600;text-transform:none;letter-spacing:0"></span></h3>
+        <p class="note" style="margin-top:0">Connectés au Wi-Fi de la zone, mais sans code : ils voient le portail. Pour en autoriser un sans code, va dans <a href="#devices">Accès libres</a>.</p>
+        <div class="tblwrap"><table id="ndOff"></table></div></div>
+    </section>
     <section class="page" id="p-devices">
       <div class="pagehead"><h2>Accès libres &amp; appareils bloqués <span id="dvState" class="chip grey" style="font-size:12px;vertical-align:middle"></span></h2></div>
       <div class="card"><h3>Connectés au Wi-Fi en ce moment, sans code</h3>
@@ -1169,7 +1179,7 @@ const PAGES = [
   ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'],
   ['#','Ventes'], ['sales','wallet','Ventes'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
-  ['#','Réseau'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
+  ['#','Réseau'], ['netdev','users','Tous les appareils'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
   ['#','Administration'], ['journal','activity','Historique'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'],
 ];
 // Icônes au trait (même style partout)
@@ -1357,6 +1367,7 @@ async function loadPage(auto) {
     if (PAGE === 'portal') await loadPortal(auto);
     if (PAGE === 'network') await loadNetwork(auto);
     if (PAGE === 'devices') await loadDevices();
+    if (PAGE === 'netdev') await loadNetdev();
     if (PAGE === 'sites') await loadSites();
     if (PAGE === 'support') await loadSupport();
     if (PAGE === 'journal' && (!auto || (!J.more && !document.activeElement?.closest('#p-journal')))) await loadJournal();
@@ -2056,6 +2067,33 @@ function pickHours(sel) {
   return v === null ? undefined : v.trim().replace(',', '.');
 }
 const leftTxt = (d) => { const s = (new Date(d) - Date.now()) / 1000; return s <= 0 ? 'terminé' : 'reste ' + dhm(s); };
+// ---------- tous les appareils : avec / sans internet
+let ND = null;
+async function loadNetdev() {
+  const zid = ZID, d = await api('/netdevices?zone=' + encodeURIComponent(zid));
+  if (zid !== ZID) return;
+  ND = d; renderNetdev();
+}
+function renderNetdev() {
+  const d = ND; if (!d) return;
+  $('ndAge').textContent = d.at ? (d.fresh ? '· relevé ' : '· routeur muet, dernier relevé ') + dt(d.at) : '· le routeur n\'a encore rien envoyé';
+  const q = $('ndQ').value.trim().toLowerCase();
+  const hit = (x) => !q || [x.name, x.code, x.plan, x.mac, x.ip, x.type, x.brand].some((v) => String(v || '').toLowerCase().includes(q));
+  const who = (x) => `<b>${esc(x.name || 'Appareil sans nom')}</b><div class="muted" style="font-size:12px">${esc([x.type, x.brand].filter(Boolean).join(' · ') || 'type inconnu')}${x.equipment ? ' · équipement du réseau' : ''}</div>`;
+  const hm = (s) => s == null ? '—' : s >= 86400 ? Math.floor(s / 86400) + ' j ' + Math.floor(s % 86400 / 3600) + ' h' : s >= 3600 ? Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min' : Math.floor(s / 60) + ' min';
+  const VIA = { code: 'Code / compte', essai: 'Essai gratuit', libre: 'Accès libre' };
+  const on = d.online.filter(hit), off = d.offline.filter(hit);
+  $('ndOnN').textContent = '(' + on.length + ')'; $('ndOffN').textContent = '(' + off.length + ')';
+  $('ndOn').innerHTML = on.length ? '<tr><th>Appareil</th><th>Accès</th><th>Adresse IP</th><th>Adresse MAC</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th></tr>' +
+    on.map((x) => `<tr><td>${who(x)}</td><td><span class="chip ${x.via === 'libre' ? 'grey' : 'ok'}">${VIA[x.via]}</span>${x.code ? ' <span class="code" style="font-size:13px">' + esc(x.code) + '</span>' : ''}<div class="muted" style="font-size:12px">${esc(x.plan || '')}</div></td>
+      <td class="muted">${esc(x.ip || '')}</td><td><span class="code" style="font-size:12px">${esc(x.mac || '')}</span></td><td class="n">${x.via === 'libre' ? '—' : hm(x.up)}</td><td class="n">${x.dl != null ? bytes(x.dl) : '—'}</td></tr>`).join('')
+    : `<tr><td class="empty">${q ? 'Aucun appareil ne correspond.' : 'Aucun appareil avec internet en ce moment.'}</td></tr>`;
+  $('ndOff').innerHTML = off.length ? '<tr><th>Appareil</th><th>Adresse IP</th><th>Adresse MAC</th><th>État</th></tr>' +
+    off.map((x) => `<tr><td>${who(x)}</td><td class="muted">${esc(x.ip || '')}</td><td><span class="code" style="font-size:12px">${esc(x.mac || '')}</span></td>
+      <td><span class="chip ${x.blocked ? 'bad' : 'grey'}">${x.blocked ? 'bloqué' : 'sur le portail, sans code'}</span></td></tr>`).join('')
+    : `<tr><td class="empty">${q ? 'Aucun appareil ne correspond.' : 'Aucun appareil sans internet en ce moment.'}</td></tr>`;
+}
+$('ndQ').addEventListener('input', renderNetdev);
 async function loadDevices() {
   const zid = ZID;
   const d = await api('/devices?zone=' + encodeURIComponent(zid));

@@ -674,6 +674,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
           ${it('portal', 'eye', 'Voir le portail captif', 'La page que voit le client en se connectant au Wi-Fi')}
+          ${it('netdev', 'users', 'Tous les appareils', 'Sur le réseau : avec internet et sans internet')}
           ${it('myqr', 'store', 'QR code de la zone', 'Le client scanne avec son téléphone : il achète et paie lui-même')}
           ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
           ${it('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces')}
@@ -1895,6 +1896,23 @@
   // ---------- Clients Mon Wi-Fi : chaque client a un compte (numéro, nom, prénoms) ; ses codes lui sont rattachés
   let cliQ = '';
   const vol = (b) => { b = Number(b) || 0; return b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' Go' : b >= 1048576 ? Math.round(b / 1048576) + ' Mo' : Math.round(b / 1024) + ' Ko'; };
+  // Tous les appareils du réseau des clients : avec internet (code, essai, accès libre) / sans internet (sur le portail)
+  let ndTab = 'on';
+  VIEWS.netdev = async (v) => {
+    setTitle('Tous les appareils', zoneObj().name);
+    const d = await api('/netdevices?' + zq());
+    const VIA = { code: 'Code', essai: 'Essai gratuit', libre: 'Accès libre' };
+    const row = (x) => `<div class="item"><div class="av">${I('users')}</div><div class="tx"><b>${esc(x.name || 'Appareil sans nom')}</b>
+      <span>${esc([x.type, x.brand].filter(Boolean).join(' · ') || 'type inconnu')} · ${esc(x.ip || '')}</span><span class="note">${esc(x.mac || '')}</span></div>
+      <div class="rt">${x.via ? `<b>${VIA[x.via]}${x.code ? ' ' + esc(x.code) : ''}</b><span class="note">${esc(x.plan || '')}${x.up != null && x.via !== 'libre' ? ' · ' + dur(x.up) : ''}</span>`
+        : `<b>${x.blocked ? 'Bloqué' : 'Sans code'}</b><span class="note">voit le portail</span>`}</div></div>`;
+    const list = ndTab === 'on' ? d.online : d.offline;
+    v.innerHTML = `${back()}<p class="note">${d.at ? (d.fresh ? 'Relevé du routeur : ' : 'Routeur muet, dernier relevé : ') + dt(d.at) : 'Le routeur n\'a encore rien envoyé.'}</p>
+      <div class="mb-12" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ${ndTab === 'on' ? '' : 'ghost'}" style="width:auto" data-t="on">Avec internet (${d.online.length})</button><button class="btn ${ndTab === 'off' ? '' : 'ghost'}" style="width:auto" data-t="off">Sans internet (${d.offline.length})</button></div>
+      <div class="list">${list.map(row).join('') || emptyBox('users', ndTab === 'on' ? 'Aucun appareil avec internet en ce moment.' : 'Aucun appareil sans internet en ce moment.')}</div>`;
+    $$('[data-t]', v).forEach((b) => { b.onclick = () => { ndTab = b.dataset.t; VIEWS.netdev(v); }; });
+    bindBack(v);
+  };
   VIEWS.clients = async (v) => {
     const adm = S.role === 'admin', q = adm ? zq() + '&' : '';
     setTitle('Clients Mon Wi-Fi', adm ? zoneObj().name : S.me?.zone);

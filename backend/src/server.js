@@ -306,6 +306,7 @@ const migrated = (async () => {
     'alter table router_status add column if not exists policy text',
     "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
     "alter table router_status add column if not exists leases jsonb not null default '[]'::jsonb",
+    "alter table router_status add column if not exists bypassed jsonb not null default '[]'::jsonb",   // appareils en accès libre (internet sans code)
     // Liaison internet utilisée : 1 = Starlink, 2 = 4G de secours, 0 = aucune
     'alter table router_status add column if not exists wan text',
     // Heure du routeur (NTP) et dernière sauvegarde automatique, d'après son rapport
@@ -1864,9 +1865,13 @@ app.get('/api/router/sync', async (req, res) => {
       // temps consommé par chaque compte client (pour le solde affiché dans le tableau de bord)
       ' :foreach u in=[/ip hotspot user find where comment~"^acct:"] do={ :set d ($d . "\\na=" . [/ip hotspot user get $u name] . ";" . [/ip hotspot user get $u uptime]) };' + shRep +
       // appareils connectés au Wi-Fi mais sans code (pour les « autoriser » d'un clic dans le tableau de bord)
-      ' :local hc 0; :foreach h in=[/ip hotspot host find where authorized=no bypassed=no] do={ :set hc ($hc + 1); :if ($hc <= 30) do={' +
+      ' :local hc 0; :foreach h in=[/ip hotspot host find where authorized=no bypassed=no] do={ :set hc ($hc + 1); :if ($hc <= 150) do={' +
       ' :local m [/ip hotspot host get $h mac-address]; :local hn ""; :do { :set hn [/ip dhcp-server lease get [find mac-address=$m] host-name] } on-error={};' +
       ' :set d ($d . "\\nh=" . $m . ";" . [/ip hotspot host get $h address] . ";" . $hn) } };' +
+      // appareils en accès libre (internet sans code : ip-binding « bypassed »)
+      ' :local yc 0; :foreach h in=[/ip hotspot host find where bypassed=yes] do={ :set yc ($yc + 1); :if ($yc <= 100) do={' +
+      ' :local m [/ip hotspot host get $h mac-address]; :local hn ""; :do { :set hn [/ip dhcp-server lease get [find mac-address=$m] host-name] } on-error={};' +
+      ' :set d ($d . "\\ny=" . $m . ";" . [/ip hotspot host get $h address] . ";" . $hn) } };' +
       // appareils du réseau qui ne sont pas des clients connectés (points d'accès, antennes…) : pour choisir leur MAC
       ' :do { :local lc 0; :foreach l in=[/ip dhcp-server lease find where dynamic=yes] do={ :local m [/ip dhcp-server lease get $l mac-address];' +
       ' :if (($lc < 40) && ([:len [/ip hotspot active find mac-address=$m]] = 0)) do={ :set lc ($lc + 1);' +
@@ -2493,7 +2498,9 @@ const DEV_BRANDS = [
 function devInfo(hn, mac) {
   const name = txt(hn, 40);
   const priv = /^.[26AE]/i.test(String(mac || ''));
-  for (const [re, brand, type, model] of DEV_BRANDS) if (re.test(name)) return { host: name, dt: type, db: brand + (model && !name.toLowerCase().startsWith(model.toLowerCase()) ? ' ' + model : '') };
+  // une télé passe avant la marque (« Samsung-TV », « LG-webOS-TV » : pas des téléphones)
+  const tv = /(^|[^a-z])tv([^a-z]|$)|smart-?tv|tizen|webos|bravia|roku|chromecast|firestick|androidtv/i.test(name);
+  for (const [re, brand, type, model] of DEV_BRANDS) if (re.test(name)) return { host: name, dt: tv ? 'tv' : type, db: brand + (model && !name.toLowerCase().startsWith(model.toLowerCase()) ? ' ' + model : '') };
   return name ? { host: name, dt: priv ? 'phone' : '', db: '' } : { dt: priv ? 'phone' : '', db: '', priv };
 }
 // ---- Forfaits smartphone : interdits sur ordinateur et télévision
@@ -2593,7 +2600,7 @@ app.post('/api/router/live', express.text({ type: () => true, limit: '200kb' }),
 app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [], promoSeen = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [], promoSeen = [], byp = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
@@ -2616,7 +2623,10 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
         if (promoSeen.length < 5) promoSeen.push({ code: txt(code, 8), absent: dis === 'absent', disabled: dis === 'true', uptime: txt(up, 20), limit: txt(lim, 20), profile: txt(prof, 20), active: int(n) });
       } else if (k === 'h') {                            // appareil sans code : mac ; ip ; nom
         const [mac, ip, name] = v.split(';');
-        if (MAC_RE.test(String(mac || '').toUpperCase()) && hosts.length < 30) hosts.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && hosts.length < 150) hosts.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
+      } else if (k === 'y') {                            // appareil en accès libre : mac ; ip ; nom
+        const [mac, ip, name] = v.split(';');
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && byp.length < 100) byp.push({ mac: mac.toUpperCase(), ip: txt(ip, 40), name: txt(name, 40) });
       } else if (k === 'e') {                            // équipement : adresse ; nombre de pings revenus
         const [ip, n] = v.split(';');
         if (IPV4.test(ip || '') && eqs.length < 60) eqs.push([ip, Number(n) > 0]);
@@ -2647,9 +2657,9 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
     await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
-    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at), wan=$7 where zone_id=$1',
+    await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at), wan=$7, bypassed=$8 where zone_id=$1',
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
-       ['0', '1', '2'].includes(kv.wan) ? kv.wan : null]);
+       ['0', '1', '2'].includes(kv.wan) ? kv.wan : null, JSON.stringify(byp)]);
     await autoEquip(z, nbs, leases).catch((e) => console.error('autoEquip', e.message));
     // Autre serveur d'adresses sur le réseau des clients (vu par la détection du routeur, active seulement si rgok=1) :
     // ses utilisateurs reçoivent internet sans passer par le hotspot, donc sans code
@@ -4676,6 +4686,38 @@ app.patch('/api/admin/devices/:id', async (req, res) => {
     const { rowCount } = await db.query('update device_access set expires_at=$3 where id=$1 and zone_id=$2', [req.params.id, req.body.zone, exp]);
     rowCount ? res.json({ ok: true, expires_at: exp }) : res.status(404).json({ error: 'Appareil inconnu' });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Tous les appareils présents sur le réseau des clients, en deux groupes : avec internet (code, compte, accès libre) et sans internet
+app.get('/api/admin/netdevices', async (req, res) => {
+  const zone = String(req.query.zone || '');
+  if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone invalide' });
+  const { rows: [st] } = await db.query(`select sessions, hosts, bypassed, reported_at, reported_at > now() - interval '10 minutes' as fresh
+      from router_status where zone_id=$1`, [zone]).catch(() => ({ rows: [] }));
+  if (!st) return res.json({ at: null, fresh: false, online: [], offline: [] });
+  const [{ rows: acc }, { rows: eq }] = await Promise.all([
+    db.query('select mac, name, kind from device_access where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
+    db.query('select mac, name from equipments where zone_id=$1 and mac is not null', [zone]).catch(() => ({ rows: [] })),
+  ]);
+  const known = new Map([...eq.map((e) => [String(e.mac).toUpperCase(), { name: e.name, eq: true }]), ...acc.map((a) => [String(a.mac).toUpperCase(), { name: a.name, kind: a.kind }])]);
+  const sessions = st.sessions || [];
+  const users = [...new Set(sessions.map((x) => x.user).filter((u) => u && !/^T-/i.test(u)))];
+  const plans = new Map();
+  if (users.length) {
+    const { rows } = await db.query(`select t.code as u, p.label from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)
+       union all select a.login, p.label from accounts a left join pricings p on p.zone_id=a.zone_id and p.profile=a.profile and not p.archived where a.zone_id=$1 and a.login = any($3)`,
+      [zone, users.map((u) => u.toUpperCase()), users.map((u) => u.toLowerCase())]).catch(() => ({ rows: [] }));
+    for (const x of rows) plans.set(String(x.u).toUpperCase(), x.label || 'compte client');
+  }
+  const DTX = { phone: 'Téléphone', tablet: 'Tablette', pc: 'Ordinateur', tv: 'Télévision' };
+  const dev = (mac, hn, ip) => { const i = devInfo(hn, mac), k = known.get(String(mac || '').toUpperCase());
+    return { mac, ip, name: k?.name || i.host || '', type: DTX[i.dt] || '', brand: i.db || '', equipment: !!k?.eq }; };
+  const online = [
+    ...sessions.map((x) => ({ ...dev(x.mac, x.host, x.ip), via: /^T-/i.test(x.user || '') ? 'essai' : 'code', code: /^T-/i.test(x.user || '') ? '' : x.user,
+      plan: plans.get(String(x.user || '').toUpperCase()) || (/^T-/i.test(x.user || '') ? 'essai gratuit' : ''), up: x.up, dl: x.dl, ul: x.ul, left: x.left })),
+    ...(st.bypassed || []).map((h) => ({ ...dev(h.mac, h.name, h.ip), via: 'libre' })),
+  ];
+  const offline = (st.hosts || []).map((h) => ({ ...dev(h.mac, h.name, h.ip), blocked: known.get(h.mac)?.kind === 'block' }));
+  res.set('Cache-Control', 'no-store').json({ at: st.reported_at, fresh: !!st.fresh, online, offline });
 });
 app.get('/api/admin/devices', async (req, res) => {
   const zone = req.query.zone;
