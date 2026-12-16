@@ -1192,7 +1192,7 @@ app.post('/api/takeover', limiter(10 * 60_000, 10, 400), takeoverZoneLimit, asyn
       user = a.login;
     } else return res.status(400).json({ error: 'Code manquant' });
     const { rows: [dup] } = await db.query("select 1 from router_commands where zone_id=$1 and kind='kick_user' and arg=$2 and status in ('pending','sent')", [z.id, user]);
-    if (!dup) await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_user',$2,'demandé par le client')", [z.id, user]);
+    if (!dup) await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_oldest',$2,'limite d''appareils : le plus ancien libéré')", [z.id, user]);
     wake(z.id);
     res.json({ ok: true, wait_s: reactS(z) + 8 });
   } catch (e) { console.error('takeover', e.message); res.status(400).json({ error: 'Requête invalide' }); }
@@ -1893,6 +1893,11 @@ app.get('/api/router/sync', async (req, res) => {
         // le client veut utiliser son code / compte sur un AUTRE appareil : on libère l'ancienne session
         cmdLines.push(`:do { :foreach a in=[/ip hotspot active find user="${c.arg}"] do={ :local m [/ip hotspot active get $a mac-address]; /ip hotspot active remove $a; ${regRemove('$m')} }; ` +
           `/ip hotspot cookie remove [find user="${c.arg}"]; ${ack}; :log info "sync-tickets : ${c.arg} libere pour un autre appareil" } on-error={}`);
+      else if (c.kind === 'kick_oldest' && /^[A-Za-z0-9._-]{3,20}$/.test(c.arg || ''))
+        // code au maximum de ses appareils, repris sur un nouvel appareil : SEUL l'appareil connecté depuis le plus longtemps est libéré
+        cmdLines.push(`:do { :local o; :local ou 0s; :local f false; :foreach a in=[/ip hotspot active find user="${c.arg}"] do={ :local up [/ip hotspot active get $a uptime]; :if (($f = false) || ($up > $ou)) do={ :set o $a; :set ou $up; :set f true } }; ` +
+          `:if ($f) do={ :local m [/ip hotspot active get $o mac-address]; /ip hotspot active remove $o; /ip hotspot cookie remove [find mac-address=$m]; ${regRemove('$m')}; ` +
+          `/tool fetch url=("${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${c.id}&m=" . $m) mode=https check-certificate=yes output=none; :log info ("sync-tickets : ${c.arg} au maximum d'appareils, " . $m . " libere") } else={ ${ack} } } on-error={}`);
       else if (c.kind === 'kick_dev' && MAC_RE.test(c.arg || ''))
         // forfait smartphone utilisé sur un ordinateur ou une télé : seule cette session est fermée (l'appareil reste sur le Wi-Fi et revoit le portail)
         cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; ${ack}; :log info "sync-tickets : ${c.arg} forfait smartphone sur ordinateur ou tele, deconnecte" } on-error={}`);
@@ -2302,6 +2307,8 @@ app.get('/api/router/poll', async (req, res) => {
 app.get('/api/router/cmd-ack', async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   await db.query("update router_commands set status='done', done_at=now() where id=$1 and zone_id=$2", [Number(req.query.id) || 0, z.id]).catch(() => {});
+  const m = String(req.query.m || '').toUpperCase();
+  if (MAC_RE.test(m)) { EVICTED.set(z.id + ':' + m, Date.now()); if (EVICTED.size > 5000) EVICTED.delete(EVICTED.keys().next().value); }
   res.type('text/plain').send('# ok\n');
 });
 
@@ -2484,6 +2491,12 @@ function devInfo(hn, mac) {
 // même, le routeur le signale (nom de l'appareil sur le réseau) : sa session est fermée, le portail lui explique pourquoi.
 const DEV_REFUSED = new Map();   // zone:mac -> { at, dt } : appareil refusé récemment (message sur le portail)
 const WRONG_DT = { pc: 'un ordinateur', tv: 'une télévision' };
+// appareils permis EN PLUS des smartphones (un forfait ordinateur ou TV marche aussi sur smartphone, jamais l'inverse)
+const CAT_DT = { smartphone: [], ordinateur: ['pc'], tv: ['tv'], famille: ['pc', 'tv'] };
+const catAllows = (cat, dt) => !WRONG_DT[dt] || (CAT_DT[cat] || CAT_DT.smartphone).includes(dt);
+const CAT_TXT = { smartphone: 'les smartphones', ordinateur: 'les ordinateurs et smartphones', tv: 'les télévisions et smartphones', famille: 'tous les appareils' };
+// appareils déconnectés parce que leur code a été pris sur un autre appareil (message sur leur portail)
+const EVICTED = new Map();   // zone:mac -> at
 async function planCats(zoneId, users) {
   if (!users.length) return new Map();
   const { rows } = await db.query(`select t.code as u, p.category from tickets t join pricings p on p.id=t.pricing_id where t.zone_id=$1 and t.code = any($2)
@@ -2496,11 +2509,11 @@ async function devRule(z, sessions) {
   if (!bad.length) return out;
   const cats = await planCats(z.id, bad.map((s) => s.user));
   for (const s of bad) {
-    if (cats.get(String(s.user).toUpperCase()) !== 'smartphone') continue;
+    const cat = cats.get(String(s.user).toUpperCase()); if (!cat || catAllows(cat, s.dt)) continue;
     const mac = s.mac.toUpperCase(); out.add(s);
-    DEV_REFUSED.set(z.id + ':' + mac, { at: Date.now(), dt: s.dt });
+    DEV_REFUSED.set(z.id + ':' + mac, { at: Date.now(), dt: s.dt, cat });
     const { rows: [dup] } = await db.query("select 1 from router_commands where zone_id=$1 and kind='kick_dev' and arg=$2 and status in ('pending','sent')", [z.id, mac]);
-    if (!dup) { await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_dev',$2,'forfait smartphone sur ' || $3)", [z.id, mac, WRONG_DT[s.dt]]); wake(z.id); }
+    if (!dup) { await db.query("insert into router_commands(zone_id,kind,arg,label) values($1,'kick_dev',$2,'forfait non permis sur ' || $3)", [z.id, mac, WRONG_DT[s.dt]]); wake(z.id); }
   }
   return out;
 }
@@ -2517,10 +2530,13 @@ app.post('/api/portal/devcheck', limiter(60_000, 30, 3000), express.json({ limit
     let cat = null;
     if (dt && user) cat = (await planCats(zone, [user])).get(user.toUpperCase()) || null;
     // sans code : seulement un appareil déjà refusé ; avec un code inconnu : on laisse le routeur répondre (pas de test de codes ici)
-    if (!dt || (user ? cat !== 'smartphone' : !recent)) return res.json({ ok: true });
+    // appareil dont le code a été pris sur un autre (limite d'appareils) : on lui explique, sans le bloquer
+    const ev = !user && MAC_RE.test(mac) && EVICTED.get(zone + ':' + mac);
+    if (ev && Date.now() - ev < 3600e3) { EVICTED.delete(zone + ':' + mac); return res.json({ ok: false, evicted: true, msg: 'Ton appareil a été déconnecté : ton code a été utilisé sur un autre appareil et il avait atteint son nombre maximum d\'appareils.', offers: [] }); }
+    if (!dt || (user ? !cat || catAllows(cat, dt) : !recent)) return res.json({ ok: true });
     const { rows: offers } = await db.query(`select id, label, price, category from pricings where zone_id=$1 and active and not promo and not archived
         and category = any($2) order by sort, price`, [zone, dt === 'tv' ? ['tv', 'famille'] : ['ordinateur', 'famille']]);
-    res.json({ ok: false, dt, msg: `${user ? 'Ce forfait' : 'Ton forfait'} est fait pour les smartphones : il ne marche pas sur ${WRONG_DT[dt]}. ` +
+    res.json({ ok: false, dt, msg: `${user ? 'Ce forfait' : 'Ton forfait'} est fait pour ${CAT_TXT[cat || recent?.cat] || 'les smartphones'} : il ne marche pas sur ${WRONG_DT[dt]}. ` +
       (offers.length ? `Prends un forfait ${dt === 'tv' ? 'TV' : 'Ordinateur'} pour cet appareil.` : 'Demande au gérant un forfait pour cet appareil.'), offers });
   } catch (e) { console.error('devcheck', e.message); res.json({ ok: true }); }
 });
@@ -4600,7 +4616,7 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
-const CMD_LABEL = { kick_dev: 'Forfait smartphone refusé sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant' };   // kick_user : demandé par le client lui-même (/api/takeover)
+const CMD_LABEL = { kick_oldest: 'Limite d\'appareils : le plus ancien déconnecté', kick_dev: 'Forfait non permis sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows }, { rows: [st] }] = await Promise.all([

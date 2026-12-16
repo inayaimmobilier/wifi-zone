@@ -830,7 +830,7 @@
   // ---------- forfaits (gérant)
   // Modifier un forfait : tout ce que le tableau de bord complet permet. Durée et volume : seuls les codes jamais utilisés
   // prennent les nouvelles valeurs (un client garde ce qu'il a acheté) ; débit et appareils : à la prochaine synchro.
-  const PCAT = [['smartphone', 'Smartphone'], ['ordinateur', 'Ordinateur'], ['tv', 'TV'], ['famille', 'Tous appareils (famille)']];
+  const PCAT = [['smartphone', 'Smartphone seulement'], ['ordinateur', 'Ordinateur (+ smartphone)'], ['tv', 'TV (+ smartphone)'], ['famille', 'Tous appareils (ordinateur + TV + smartphone)']];
   const mbitIn = (k) => k ? String(+(k / 1000).toFixed(2)).replace('.', ',') : '';
   const decIn = (v) => Number(String(v || '').replace(',', '.'));
   function planForm(p) {
@@ -838,7 +838,7 @@
     const vh = p.validity_s ? String(+(p.validity_s / 3600).toFixed(2)).replace('.', ',') : '';
     return `<label class="f">Nom du forfait</label><input class="in" id="pl" maxlength="30" value="${esc(p.label)}">
       <label class="f">Prix (F CFA)</label><input class="in" id="pp" type="number" inputmode="numeric" value="${p.price}">
-      <label class="f">Appareil</label><select class="in" id="pc">${PCAT.map(([k, t]) => `<option value="${k}" ${p.category === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <label class="f">Appareils permis</label><select class="in" id="pc">${PCAT.map(([k, t]) => `<option value="${k}" ${p.category === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <label class="f">Temps de connexion</label><div style="display:flex;gap:8px"><input class="in" id="pd" type="number" inputmode="numeric" min="1" max="365" value="${m[1]}" style="flex:1">
         <select class="in" id="pu" style="flex:1"><option value="h" ${m[2] === 'h' ? 'selected' : ''}>heure(s)</option><option value="d" ${m[2] === 'd' ? 'selected' : ''}>jour(s)</option></select></div>
       <label class="f">Délai d'utilisation, en heures, compté depuis la 1re connexion</label><input class="in" id="pv" inputmode="decimal" value="${vh}" data-v="${vh}" placeholder="vide = inchangé">

@@ -661,7 +661,7 @@ th:first-child,th:last-child{border-radius:0}
           <p class="muted" id="plSub" style="margin:-4px 0 6px;font-size:13px"></p>
           <div class="plgrid">
             <div class="full"><label for="plLabel">Nom affiché</label><input id="plLabel" maxlength="30" required></div>
-            <div><label for="plCat">Type d'appareil</label><select id="plCat"></select></div>
+            <div><label for="plCat">Appareils permis</label><select id="plCat"></select></div>
             <div><label for="plPrice">Prix (F CFA)</label><input id="plPrice" type="number" min="100" step="50" required></div>
             <div><label for="plDur">Durée</label><span style="display:flex;gap:6px"><input id="plDur" type="number" min="1" max="365" required style="width:80px">
               <select id="plUnit"><option value="h">heure(s)</option><option value="d">jour(s)</option></select></span></div>
@@ -686,7 +686,7 @@ th:first-child,th:last-child{border-radius:0}
       <div class="card"><h3>＋ Ajouter un forfait</h3>
         <form id="addForm" class="form">
           <label>Nom affiché<input id="aLabel" maxlength="30" required placeholder="Ex : Mois ordinateur"></label>
-          <label>Type d'appareil<select id="aCat"></select></label>
+          <label>Appareils permis<select id="aCat"></select></label>
           <label>Durée<span style="display:flex;gap:6px"><input id="aDur" type="number" min="1" max="365" value="1" required style="width:80px">
             <select id="aUnit"><option value="h">heure(s)</option><option value="d" selected>jour(s)</option></select></span></label>
           <label>Volume de données<select id="aData"><option value="">Illimité (seulement le temps)</option>
@@ -1158,7 +1158,8 @@ const CHANNELS = { gerant:'Gérant (vendu par lui-même)', revendeur:'Revendeurs
   portail:'Clients eux-mêmes · portail Wi-Fi', monwifi:'Clients eux-mêmes · application Mon Wi-Fi', site:'Clients eux-mêmes · site', en_ligne:'En ligne', compte:'Recharges de comptes' };
 const ORIGIN_TXT = { gerant:'gérant', revendeur:'revendeur', papier:'ticket papier', direct:'comptoir', portail:'client · portail', monwifi:'client · Mon Wi-Fi', site:'client · site' };
 const STAT = { success:'Payé', pending:'En attente', failed:'Échoué', cancelled:'Annulé', paid_no_stock:'Payé sans ticket' };
-const CATS = { smartphone:'Smartphone', ordinateur:'Ordinateur', tv:'TV', famille:'Famille' };
+// appareils permis par le forfait : un forfait ordinateur ou TV marche aussi sur smartphone ; un forfait smartphone, jamais sur ordinateur ni TV
+const CATS = { smartphone:'Smartphone seulement', ordinateur:'Ordinateur (+ smartphone)', tv:'TV (+ smartphone)', famille:'Tous appareils (ordinateur + TV + smartphone)' };
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [

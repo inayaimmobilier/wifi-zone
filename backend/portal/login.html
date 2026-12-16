@@ -473,7 +473,7 @@ try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('a
     ? "Ton crédit de temps est épuisé : touche « Recharger mon compte »."
     : "Ce code a fini son temps. Achète un nouveau forfait.";
   else if (raw.indexOf('disabled') >= 0) msg = "Ce compte est suspendu. Appelle le service client.";
-  else if (raw.indexOf('session') >= 0) msg = acc ? "Ton compte est déjà connecté sur un autre appareil." : "Ce code est déjà utilisé sur un autre appareil.";
+  else if (raw.indexOf('session') >= 0) msg = acc ? "Ton compte est déjà connecté sur le nombre maximum d'appareils permis." : "Ce code est déjà connecté sur le nombre maximum d'appareils permis par son forfait.";
   else if (raw.indexOf('radius') >= 0 || raw.indexOf('timeout') >= 0) msg = "Le réseau est occupé, réessaie dans un instant.";
   if (msg) byId('errtxt').textContent = msg;
   if (!acc) { var c = byId('code'); c.className += ' shake'; }
@@ -482,10 +482,10 @@ try { var lastAcc = localStorage.getItem('dernier_compte'); if (lastAcc) byId('a
   if (raw.indexOf('session') >= 0 && SITE && ZONE) {
     var hint = document.createElement('div');
     hint.className = 'err-hint';
-    hint.textContent = 'Tu as changé de Wi-Fi ou d\'appareil ? Touche le bouton : l\'autre appareil sera déconnecté et tu seras reconnecté ici automatiquement.';
+    hint.textContent = 'Attention : si tu continues, l\'appareil connecté depuis le plus longtemps avec ' + (acc ? 'ce compte' : 'ce code') + ' sera déconnecté automatiquement, et cet appareil-ci prendra sa place.';
     e.appendChild(hint);
     var bx = document.createElement('div');
-    bx.innerHTML = '<button type="button" class="btn btn-go" id="take-btn">Utiliser ' + (acc ? 'mon compte' : 'mon code') + ' sur cet appareil</button>' +
+    bx.innerHTML = '<button type="button" class="btn btn-go" id="take-btn">Continuer : déconnecter l\'appareil le plus ancien</button>' +
       '<div class="err-wait" id="take-msg"></div>';
     e.appendChild(bx);
     byId('take-btn').onclick = function () { reprendre(acc); };
@@ -518,7 +518,7 @@ function reprendre(acc) {
         if (acc) { connexionCompte(); document.loginacc.submit(); } else if (seConnecter()) document.login.submit();
         return;
       }
-      msg.textContent = 'Libération de l\'autre appareil… connexion automatique dans ' + s + ' s';
+      msg.textContent = 'Déconnexion de l\'appareil le plus ancien… connexion automatique dans ' + s + ' s';
       s--; setTimeout(tick, 1000);
     })();
   };
