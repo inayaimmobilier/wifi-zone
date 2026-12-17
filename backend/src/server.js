@@ -306,7 +306,8 @@ const migrated = (async () => {
     'alter table router_status add column if not exists policy text',
     "alter table router_status add column if not exists hosts jsonb not null default '[]'::jsonb",
     "alter table router_status add column if not exists leases jsonb not null default '[]'::jsonb",
-    "alter table router_status add column if not exists bypassed jsonb not null default '[]'::jsonb",   // appareils en accès libre (internet sans code)
+    "alter table router_status add column if not exists bypassed jsonb not null default '[]'::jsonb",
+    "alter table router_status add column if not exists conflicts jsonb",   // conflits d'adresses IP vus au dernier relevé (null = pas encore relevé)   // appareils en accès libre (internet sans code)
     // Liaison internet utilisée : 1 = Starlink, 2 = 4G de secours, 0 = aucune
     'alter table router_status add column if not exists wan text',
     // Heure du routeur (NTP) et dernière sauvegarde automatique, d'après son rapport
@@ -1920,6 +1921,17 @@ app.get('/api/router/sync', async (req, res) => {
       ' :do { :local hi [/ip hotspot get [:pick [/ip hotspot find] 0] interface]; :local ra [/ip dhcp-server alert find where interface=$hi];' +
       ' :if ([:len $ra] > 0) do={ :set d ($d . "\\nrgok=1"); :local ru [:tostr [/ip dhcp-server alert get [:pick $ra 0] unknown-server]];' +
       ' :if ([:len $ru] > 0) do={ :set d ($d . "\\nrg=" . $ru) } } } on-error={};' +
+      // conflits d'adresses : réseau du hotspot, plage DHCP, appareils qui parlent avec une adresse que le DHCP ne leur a pas donnée
+      ' :do { :local hi [/ip hotspot get [:pick [/ip hotspot find] 0] interface]; :set d ($d . "\\ncfok=1");' +
+      ' :do { :set d ($d . "\\nhn=" . [/ip address get [:pick [/ip address find where interface=$hi] 0] address]) } on-error={};' +
+      ' :do { :local ds [:pick [/ip dhcp-server find where interface=$hi] 0]; :set d ($d . "\\npr=" . [:tostr [/ip pool get [find name=[/ip dhcp-server get $ds address-pool]] ranges]]) } on-error={};' +
+      ' :local al; :do { :set al [/ip arp find where interface=$hi dynamic=yes complete=yes] } on-error={ :set al [/ip arp find where interface=$hi dynamic=yes] };' +
+      ' :local xc 0; :foreach a in=$al do={ :do { :local m [/ip arp get $a mac-address]; :local ip [/ip arp get $a address];' +
+      ' :if (($xc < 40) && ([:len [:tostr $m]] > 0) && ([:len [/ip dhcp-server lease find where mac-address=$m address=$ip]] = 0)) do={ :set xc ($xc + 1); :local o 0;' +
+      ' :if ([:len [/ip dhcp-server lease find where address=$ip mac-address!=$m]] > 0) do={ :set o 1 };' +
+      ' :set d ($d . "\\nx=" . $m . ";" . $ip . ";" . $o) } } on-error={} };' +
+      ' :foreach l in=[/ip dhcp-server lease find where status="busy"] do={ :local bm ""; :do { :set bm [:tostr [/ip dhcp-server lease get $l mac-address]] } on-error={};' +
+      ' :set d ($d . "\\nk=" . [/ip dhcp-server lease get $l address] . ";" . $bm) } } on-error={};' +
       // voisins réseau (points d'accès qui s'annoncent : TP-Link Omada, Ubiquiti, MikroTik…) : mac ; ip ; nom ; plateforme ; modèle ; port
       ' :do { :local nc 0; :foreach x in=[/ip neighbor find] do={ :if ($nc < 20) do={ :set nc ($nc + 1); :local m ""; :local a ""; :local id ""; :local pf ""; :local bd ""; :local it "";' +
       ' :do { :set m [/ip neighbor get $x mac-address] } on-error={}; :do { :set a [/ip neighbor get $x address] } on-error={}; :do { :set id [/ip neighbor get $x identity] } on-error={};' +
@@ -2130,7 +2142,50 @@ async function expireDue(zoneId) {
 // une chaîne de points d'accès en série, ou une antenne). On peut plafonner le débit de chaque branche :
 // connexions marquées selon le port d'entrée, puis files d'attente (queue tree) partagées équitablement (PCQ).
 const BRANCHES = ['ether2', 'ether3', 'ether4', 'ether5', 'wifi'];
-const IPV4 = /^(10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;   // adresses privées uniquement (réseau local de la zone)
+const IPV4 = /^(10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+// ---------------------------------------------------------------- CONFLITS D'ADRESSES IP (relevé du routeur)
+const IP4 = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const ipNum = (ip) => String(ip).split('.').reduce((a, b) => a * 256 + (Number(b) & 255), 0);
+const CONF_TXT = {
+  dup: 'utilise une adresse que le MikroTik a déjà donnée à un autre appareil : les deux se coupent l\'un l\'autre',
+  busy: 'adresse prise par un appareil réglé à la main : le MikroTik ne peut plus la donner',
+  out: 'adresse hors du réseau de la zone : routeur resté en mode routeur ou remis à zéro',
+  pool: 'adresse fixe dans la plage réservée aux clients : conflit dès qu\'un client reçoit la même',
+};
+// Analyse : réseau du hotspot (hn=10.10.0.1/22), plage DHCP (pr=10.10.0.50-10.10.3.250), adresses fixes (x=) et baux occupés (k=).
+// L'alerte ne part que si le même problème est vu à deux relevés de suite (évite les fausses alertes d'un appareil qui change d'adresse).
+function findConflicts(kv, fixed, busy, sessions) {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(kv.hn || ''));
+  const net = m ? { base: ipNum(m[1]) - (ipNum(m[1]) % 2 ** (32 - Number(m[2]))), size: 2 ** (32 - Number(m[2])), gw: m[1] } : null;
+  const pools = [...String(kv.pr || '').matchAll(/(\d{1,3}(?:\.\d{1,3}){3})\s*-\s*(\d{1,3}(?:\.\d{1,3}){3})/g)].map((r) => [ipNum(r[1]), ipNum(r[2])]);
+  const clients = new Set(sessions.map((x) => String(x.mac || '').toUpperCase()));
+  const out = [], seen = new Set();
+  const add = (c) => { const k = c.kind + c.ip + c.mac; if (!seen.has(k)) { seen.add(k); out.push(c); } };
+  for (const f of fixed) {
+    const n = ipNum(f.ip);
+    if (f.other) add({ kind: 'dup', ip: f.ip, mac: f.mac });
+    else if (clients.has(f.mac)) continue;   // client connecté avec un code : pas un équipement du réseau
+    else if (net && (n < net.base || n >= net.base + net.size)) add({ kind: 'out', ip: f.ip, mac: f.mac });
+    else if (pools.some(([a, b]) => n >= a && n <= b)) add({ kind: 'pool', ip: f.ip, mac: f.mac });
+  }
+  for (const b of busy) add({ kind: 'busy', ip: b.ip, mac: b.mac });
+  return out;
+}
+async function ipConflicts(z, kv, fixed, busy, sessions) {
+  const now = findConflicts(kv, fixed, busy, sessions);
+  const { rows: [st] } = await db.query('select conflicts from router_status where zone_id=$1', [z.id]);
+  const prev = new Set((st?.conflicts || []).map((c) => c.kind + c.ip + c.mac));
+  await db.query('update router_status set conflicts=$2 where zone_id=$1', [z.id, JSON.stringify(now)]);
+  const sure = now.filter((c) => prev.has(c.kind + c.ip + c.mac));
+  if (!sure.length) { if (!now.length) await clear(z, 'ip_conflict', 'plus aucun conflit d\'adresse IP sur le réseau.'); return; }
+  const { rows: eq } = await db.query('select upper(mac) as mac, name from equipments where zone_id=$1 and mac is not null', [z.id]);
+  const nm = new Map(eq.map((e) => [e.mac, e.name]));
+  const msg = `${sure.length} conflit(s) d'adresse IP sur le réseau : ` + sure.slice(0, 3).map((c) => `${c.ip} (${nm.get(c.mac) || c.mac || 'appareil inconnu'}) ${CONF_TXT[c.kind]}`).join(' ; ') +
+    (sure.length > 3 ? ` ; et ${sure.length - 3} autre(s)` : '') + '. Détail : Tous les appareils.';
+  const bad = sure.some((c) => c.kind !== 'pool');
+  await raise(z, 'ip_conflict', bad ? 'bad' : 'warn', msg);
+  await db.query('update alerts set message=$3, level=$4 where zone_id=$1 and kind=$2 and resolved_at is null', [z.id, 'ip_conflict', msg, bad ? 'bad' : 'warn']);
+}   // adresses privées uniquement (réseau local de la zone)
 function branchScript(z) {
   const b = z.branches || {}, cmds = [
     '/queue tree remove [find comment~"^wz-branch"]',
@@ -2635,7 +2690,7 @@ app.post('/api/router/live', express.text({ type: () => true, limit: '200kb' }),
 app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
   try {
-    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [], promoSeen = [], byp = [];
+    const kv = {}, sessions = [], used = [], eqs = [], hosts = [], leases = [], fails = [], nbs = [], promoSeen = [], byp = [], fixed = [], busy = [];
     for (const line of String(req.body || '').split(/\r?\n/)) {
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), v = line.slice(i + 1);
@@ -2673,6 +2728,12 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
         if (sessions.length < 450) sessions.push({ user: txt(user, 40), ip: txt(ip, 40), mac: txt(mac, 17), ...devInfo(hn, mac),
           up: durS(up), dl: int(bout), ul: int(bin), left: durS(left),   // bytes-out = ce que le client télécharge
           ...(int(lb) > 0 ? { lb: int(lb) } : {}) });                     // volume permis pour cette session (forfaits en Go)
+      } else if (k === 'x') {                            // appareil qui parle sans bail DHCP pour son adresse : mac ; ip ; adresse donnée à un autre (1)
+        const [mac, ip, o] = v.split(';');
+        if (MAC_RE.test(String(mac || '').toUpperCase()) && IP4.test(ip || '') && fixed.length < 40) fixed.push({ mac: mac.toUpperCase(), ip, other: o === '1' });
+      } else if (k === 'k') {                            // bail que le DHCP a trouvé déjà occupé : ip ; mac
+        const [ip, mac] = v.split(';');
+        if (IP4.test(ip || '') && busy.length < 40) busy.push({ ip, mac: MAC_RE.test(String(mac || '').toUpperCase()) ? mac.toUpperCase() : '' });
       } else kv[k] = v;
     }
     const active = int(kv.active) ?? sessions.length;
@@ -2695,6 +2756,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
     await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at), wan=$7, bypassed=$8 where zone_id=$1',
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
        ['0', '1', '2'].includes(kv.wan) ? kv.wan : null, JSON.stringify(byp)]);
+    if (kv.cfok === '1') await ipConflicts(z, kv, fixed, busy, sessions).catch((e) => console.error('ipConflicts', e.message));
     await autoEquip(z, nbs, leases).catch((e) => console.error('autoEquip', e.message));
     // Autre serveur d'adresses sur le réseau des clients (vu par la détection du routeur, active seulement si rgok=1) :
     // ses utilisateurs reçoivent internet sans passer par le hotspot, donc sans code
@@ -4733,9 +4795,9 @@ app.patch('/api/admin/devices/:id', async (req, res) => {
 app.get('/api/admin/netdevices', async (req, res) => {
   const zone = String(req.query.zone || '');
   if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone invalide' });
-  const { rows: [st] } = await db.query(`select sessions, hosts, bypassed, reported_at, reported_at > now() - interval '10 minutes' as fresh
+  const { rows: [st] } = await db.query(`select sessions, hosts, bypassed, conflicts, reported_at, reported_at > now() - interval '10 minutes' as fresh
       from router_status where zone_id=$1`, [zone]).catch(() => ({ rows: [] }));
-  if (!st) return res.json({ at: null, fresh: false, online: [], offline: [] });
+  if (!st) return res.json({ at: null, fresh: false, online: [], offline: [], conflicts: null });
   const [{ rows: acc }, { rows: eq }] = await Promise.all([
     db.query('select mac, name, kind from device_access where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
     db.query('select mac, name from equipments where zone_id=$1 and mac is not null', [zone]).catch(() => ({ rows: [] })),
@@ -4759,7 +4821,8 @@ app.get('/api/admin/netdevices', async (req, res) => {
     ...(st.bypassed || []).map((h) => ({ ...dev(h.mac, h.name, h.ip), via: 'libre' })),
   ];
   const offline = (st.hosts || []).map((h) => ({ ...dev(h.mac, h.name, h.ip), blocked: known.get(h.mac)?.kind === 'block' }));
-  res.set('Cache-Control', 'no-store').json({ at: st.reported_at, fresh: !!st.fresh, online, offline });
+  const conflicts = st.conflicts == null ? null : st.conflicts.map((c) => ({ ...c, name: known.get(c.mac)?.name || '', why: CONF_TXT[c.kind] || '' }));
+  res.set('Cache-Control', 'no-store').json({ at: st.reported_at, fresh: !!st.fresh, online, offline, conflicts });
 });
 app.get('/api/admin/devices', async (req, res) => {
   const zone = req.query.zone;

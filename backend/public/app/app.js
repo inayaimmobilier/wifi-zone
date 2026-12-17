@@ -1911,7 +1911,12 @@
       <div class="rt">${x.via ? `<b>${VIA[x.via]}${x.code ? ' ' + esc(x.code) : ''}</b><span class="note">${esc(x.plan || '')}${x.up != null && x.via !== 'libre' ? ' · ' + dur(x.up) : ''}</span>`
         : `<b>${x.blocked ? 'Bloqué' : 'Sans code'}</b><span class="note">voit le portail</span>`}</div></div>`;
     const list = ndTab === 'on' ? d.online : d.offline;
-    v.innerHTML = `${back()}<p class="note">${d.at ? (d.fresh ? 'Relevé du routeur : ' : 'Routeur muet, dernier relevé : ') + dt(d.at) : 'Le routeur n\'a encore rien envoyé.'}</p>
+    const cf = d.conflicts == null ? '<div class="card mb-12"><b>Conflits d\'adresses IP</b><p class="note">Pas encore vérifié : le routeur enverra ce contrôle à son prochain relevé.</p></div>'
+      : !d.conflicts.length ? '<div class="card mb-12"><b>✓ Aucun conflit d\'adresse IP</b></div>'
+      : `<div class="card mb-12" style="border:2px solid #dc2626"><b style="color:#dc2626">⚠ ${d.conflicts.length} conflit(s) d'adresses IP</b>` +
+        d.conflicts.map((x) => `<p style="margin:8px 0 0"><b>${esc(x.ip)}</b> · ${esc(x.name || x.mac || 'appareil inconnu')}<br><span class="note">${esc(x.why)}</span></p>`).join('') +
+        '<p class="note" style="margin-top:8px">Corrige : point d\'accès en adresse automatique, ou adresse fixe entre 10.10.0.2 et 10.10.0.49, différente pour chacun.</p></div>';
+    v.innerHTML = `${back()}${cf}<p class="note">${d.at ? (d.fresh ? 'Relevé du routeur : ' : 'Routeur muet, dernier relevé : ') + dt(d.at) : 'Le routeur n\'a encore rien envoyé.'}</p>
       <div class="mb-12" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ${ndTab === 'on' ? '' : 'ghost'}" style="width:auto" data-t="on">Avec internet (${d.online.length})</button><button class="btn ${ndTab === 'off' ? '' : 'ghost'}" style="width:auto" data-t="off">Sans internet (${d.offline.length})</button></div>
       <div class="list">${list.map(row).join('') || emptyBox('users', ndTab === 'on' ? 'Aucun appareil avec internet en ce moment.' : 'Aucun appareil sans internet en ce moment.')}</div>`;
     $$('[data-t]', v).forEach((b) => { b.onclick = () => { ndTab = b.dataset.t; VIEWS.netdev(v); }; });

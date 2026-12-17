@@ -711,6 +711,7 @@ th:first-child,th:last-child{border-radius:0}
     <section class="page" id="p-netdev">
       <div class="pagehead"><h2>Tous les appareils <span id="ndAge" class="muted" style="font-size:14px;font-weight:400"></span></h2>
         <input id="ndQ" type="search" placeholder="Chercher : nom, code, MAC, IP" style="margin-left:auto;max-width:260px"></div>
+      <div class="card" id="ndCf"></div>
       <div class="card"><h3>Avec internet <span id="ndOnN" class="muted" style="font-weight:600;text-transform:none;letter-spacing:0"></span></h3>
         <p class="note" style="margin-top:0">Connectés avec un code ou un compte, en essai gratuit, ou en accès libre (autorisés sans code).</p>
         <div class="tblwrap"><table id="ndOn"></table></div></div>
@@ -2074,6 +2075,15 @@ function pickHours(sel) {
 const leftTxt = (d) => { const s = (new Date(d) - Date.now()) / 1000; return s <= 0 ? 'terminé' : 'reste ' + dhm(s); };
 // ---------- tous les appareils : avec / sans internet
 let ND = null;
+// Conflits d'adresses IP vus par le routeur (même rendu dans WiFi Pro)
+function confBox(c) {
+  if (c == null) return '<h3>Conflits d\'adresses IP</h3><p class="note" style="margin:0">Pas encore vérifié : le routeur enverra ce contrôle à son prochain relevé.</p>';
+  if (!c.length) return '<h3>Conflits d\'adresses IP</h3><p style="margin:0;color:var(--ok,#15803d);font-weight:600">✓ Aucun conflit d\'adresse sur le réseau.</p>';
+  return `<h3 style="color:var(--bad,#b91c1c)">⚠ ${c.length} conflit(s) d'adresses IP</h3>` +
+    '<div class="tblwrap"><table><tr><th>Adresse IP</th><th>Appareil</th><th>Problème</th></tr>' +
+    c.map((x) => `<tr><td><b>${esc(x.ip)}</b></td><td>${esc(x.name || 'Appareil inconnu')}<div class="muted" style="font-size:12px">${esc(x.mac || 'MAC inconnue')}</div></td><td>${esc(x.why)}</td></tr>`).join('') +
+    '</table></div><p class="note">Pour corriger : mets chaque point d\'accès en mode point d\'accès avec une adresse automatique, ou donne-lui une adresse fixe entre la passerelle et le début de la plage des clients (ex. 10.10.0.2 à 10.10.0.49), différente pour chacun.</p>';
+}
 async function loadNetdev() {
   const zid = ZID, d = await api('/netdevices?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;
@@ -2081,6 +2091,7 @@ async function loadNetdev() {
 }
 function renderNetdev() {
   const d = ND; if (!d) return;
+  $('ndCf').innerHTML = confBox(d.conflicts);
   $('ndAge').textContent = d.at ? (d.fresh ? '· relevé ' : '· routeur muet, dernier relevé ') + dt(d.at) : '· le routeur n\'a encore rien envoyé';
   const q = $('ndQ').value.trim().toLowerCase();
   const hit = (x) => !q || [x.name, x.code, x.plan, x.mac, x.ip, x.type, x.brand].some((v) => String(v || '').toLowerCase().includes(q));
