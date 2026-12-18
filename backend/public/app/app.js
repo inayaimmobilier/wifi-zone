@@ -682,6 +682,7 @@
           ${it('myqr', 'store', 'QR code de la zone', 'Le client scanne avec son téléphone : il achète et paie lui-même')}
           ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
           ${it('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces')}
+          ${it('purchases', 'wallet', 'Achats & validations', 'Tous les achats : à valider, validés, refusés')}
           ${it('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, vérifier, valider')}
           ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
           ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
@@ -717,6 +718,7 @@
           ${it('rpaper', 'ticket', 'Tickets papier', 'Lots confiés par le gérant : codes à vendre en espèces')}
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
           ${p.subs ? it('rsubs', 'store', S.me?.manager ? 'Mon équipe' : 'Mes revendeurs', S.me?.manager ? 'Grossistes et revendeurs, solde, droits' : 'Créer, transférer du solde, droits') : ''}
+          ${p.payments ? it('purchases', 'wallet', 'Achats & validations', 'Tous les achats : à valider, validés, refusés') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${S.me?.wave_sell ? it('wavenum', 'wallet', 'Mon numéro Wave', S.me.wave_payer ? 'Je paie depuis le ' + esc(telFmt(S.me.wave_payer, S.me.dial)) : 'À déclarer pour vendre en payant par Wave') : ''}
           ${it('security', 'lock', 'Sécurité', 'Code de verrouillage')}
@@ -1961,6 +1963,51 @@
     }
   };
   // ---------- Paiements Wave (lien Wave Business) : capture envoyée par le client, à vérifier puis valider
+  // ---- achats & validations : tous les achats et tentatives, avec l'état et la façon dont ils ont été validés
+  let puTab = 'all', puDays = 30;
+  VIEWS.purchases = async (v) => {
+    const adm = S.role === 'admin', q = adm ? '&' + zq() : '';
+    setTitle('Achats & validations', adm ? zoneObj().name : S.me?.zone);
+    const d = await api('/purchases?days=' + puDays + q);
+    const ST = { todo: ['À valider', '#B7791F'], wait: ['En attente de l’opérateur', '#6B7280'], ok: ['Validé', '#18876C'], nostock: ['Payé · code en attente', '#B7791F'],
+      refused: ['Refusé', '#C0392B'], failed: ['Échoué', '#C0392B'], cancelled: ['Annulé', '#6B7280'] };
+    const TABS = [['all', 'Tous'], ['todo', 'À valider'], ['ok', 'Validés'], ['ko', 'Refusés / échoués'], ['wait', 'En attente'], ['nostock', 'Sans code'], ['cancelled', 'Annulés']];
+    const has = (x, f) => f === 'all' || (f === 'ko' ? ['refused', 'failed'].includes(x.state) : x.state === f);
+    const list = d.list.filter((x) => has(x, puTab));
+    const row = (x) => { const [st, col] = ST[x.state] || [x.status, '#6B7280']; return `<div class="item" style="align-items:flex-start;cursor:default"><div class="tx">
+      <b>${esc(x.label)} · ${F(x.amount)}</b>
+      <span>${x.phone ? '+' + esc(x.phone) : 'sans numéro'}${x.pay ? ' · ' + esc(x.pay) : ''}${x.reseller ? ' · vendeur ' + esc(x.reseller) : ''}</span>
+      <span>Le ${dt(x.created_at)}${x.completed_at && x.state !== 'todo' ? ' · traité le ' + dt(x.completed_at) : ''}</span>
+      <span style="font-weight:800;color:${col}">${st}${x.code ? ' · code ' + esc(x.code) : ''}</span>
+      ${x.mode ? `<span style="white-space:normal"><b>${x.mode === 'auto' ? 'Validation automatique' : 'Validation manuelle'}</b> · ${esc(x.who)}</span>` : ''}
+      ${x.review_note && ['refused', 'failed', 'cancelled'].includes(x.state) ? `<span class="note" style="white-space:normal">« ${esc(x.review_note)} »</span>` : ''}
+      ${x.state === 'todo' ? `<span class="note" style="white-space:normal">${x.proof_at ? 'Capture reçue le ' + dt(x.proof_at) : 'Sans capture : vérifie ce numéro dans ton application'}</span>` : ''}
+      ${x.dup_proof ? '<span style="color:#C0392B;font-weight:700;white-space:normal">⚠ Même capture qu’un autre achat</span>' : ''}
+      ${x.state === 'todo' ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">${x.has_proof ? `<button class="btn ghost sm" data-pimg="${x.id}">Capture</button>` : ''}<button class="btn sm" data-pok="${x.id}">✓ Valider</button><button class="btn ghost sm" data-pno="${x.id}">✕ Refuser</button></div>` : ''}
+      </div></div>`; };
+    v.innerHTML = `${back()}<div class="mb-12" style="display:flex;gap:8px;flex-wrap:wrap">${TABS.map(([k, l]) => `<button class="btn ${puTab === k ? '' : 'ghost'} sm" style="width:auto" data-pt="${k}">${l} (${d.list.filter((x) => has(x, k)).length})</button>`).join('')}</div>
+      <div class="mb-12" style="display:flex;gap:8px;flex-wrap:wrap">${[[1, 'Aujourd’hui'], [7, '7 jours'], [30, '30 jours'], [90, '90 jours']].map(([k, l]) => `<button class="btn ${puDays === k ? '' : 'ghost'} sm" style="width:auto" data-pd="${k}">${l}</button>`).join('')}</div>
+      <p class="note">Automatique : confirmé sans toi (paiement en ligne, Wave Business). Manuel : validé ou refusé par une personne, ou vente directe. Avant de valider, vérifie dans ton application que l’argent est bien arrivé.</p>
+      <div class="list">${list.map(row).join('') || emptyBox('wallet', 'Aucun achat ici.')}</div>`;
+    bindBack(v);
+    $$('[data-pt]', v).forEach((b) => { b.onclick = () => { puTab = b.dataset.pt; VIEWS.purchases(v); }; });
+    $$('[data-pd]', v).forEach((b) => { b.onclick = () => { puDays = +b.dataset.pd; VIEWS.purchases(v); }; });
+    $$('[data-pimg]', v).forEach((b) => { b.onclick = async () => {
+      try { const r = await api(`/purchases/${b.dataset.pimg}/proof${adm ? '?' + zq() : ''}`); sheet(`<img src="${esc(r.proof)}" alt="Capture" style="width:100%;border-radius:12px">`); } catch (e) { oops(e); }
+    }; });
+    const wq = adm ? '?' + zq() : '';
+    $$('[data-pok]', v).forEach((b) => { b.onclick = async () => {
+      if (!await confirmSheet('Valider ce paiement ?', 'Tu as vérifié dans ton application (Wave, Orange Money…) que le paiement est bien arrivé. Le client reçoit son code tout de suite.', 'Oui, paiement reçu')) return;
+      try { const r = await api(`/wave/${b.dataset.pok}${wq}`, { body: { action: 'ok', zone: S.zone } }); toast(r.code ? 'Validé ✓ code ' + r.code : 'Validé ✓'); } catch (e) { oops(e); }
+      VIEWS.purchases(v);
+    }; });
+    $$('[data-pno]', v).forEach((b) => { b.onclick = async () => {
+      const note = await promptSheet('Refuser ce paiement', 'Raison (le client la verra)', { value: 'Paiement non retrouvé sur notre compte.', ok: 'Refuser' });
+      if (note === null) return;
+      try { await api(`/wave/${b.dataset.pno}${wq}`, { body: { action: 'no', note, zone: S.zone } }); toast('Refusé'); } catch (e) { oops(e); }
+      VIEWS.purchases(v);
+    }; });
+  };
   VIEWS.wave = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
     setTitle(adm ? 'Moyens de paiement' : 'Paiements par lien', adm ? zoneObj().name : S.me?.zone);

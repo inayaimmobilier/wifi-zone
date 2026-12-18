@@ -762,6 +762,15 @@ th:first-child,th:last-child{border-radius:0}
       </div>
     </section>
 
+    <section class="page" id="p-purchases">
+      <div class="pagehead"><h2>Achats & validations</h2>
+        <select id="puDays" style="margin-left:auto;max-width:170px"><option value="1">Aujourd'hui</option><option value="7">7 derniers jours</option><option value="30" selected>30 derniers jours</option><option value="90">90 derniers jours</option></select>
+        <input id="puQ" type="search" placeholder="Chercher : numéro, code, forfait" style="max-width:240px"></div>
+      <div class="card"><div id="puTabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+        <p class="note" style="margin-top:0">Tous les achats et tentatives d'achat. <b>Automatique</b> : le paiement a été confirmé sans toi (paiement en ligne, Wave Business). <b>Manuel</b> : validé ou refusé par une personne, ou vente directe.
+          Avant de valider un paiement par lien, vérifie dans ton application (Wave, Orange Money…) que l'argent est bien arrivé.</p>
+        <div class="tblwrap"><table id="puList"></table></div></div>
+    </section>
     <section class="page" id="p-wavepay">
       <div class="pagehead"><h2>Paiements par lien</h2></div>
       <div class="card" id="wpOps"><h3>Moyens de paiement (application Mon Wi-Fi et portail)</h3>
@@ -1178,7 +1187,7 @@ const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stoc
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [
   ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'],
-  ['#','Ventes'], ['sales','wallet','Ventes'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
+  ['#','Ventes'], ['sales','wallet','Ventes'], ['purchases','wallet','Achats & validations'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['netdev','users','Tous les appareils'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
   ['#','Administration'], ['journal','activity','Historique'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'],
@@ -1369,6 +1378,7 @@ async function loadPage(auto) {
     if (PAGE === 'network') await loadNetwork(auto);
     if (PAGE === 'devices') await loadDevices();
     if (PAGE === 'netdev') await loadNetdev();
+    if (PAGE === 'purchases') await loadPurchases();
     if (PAGE === 'sites') await loadSites();
     if (PAGE === 'support') await loadSupport();
     if (PAGE === 'journal' && (!auto || (!J.more && !document.activeElement?.closest('#p-journal')))) await loadJournal();
@@ -2084,6 +2094,61 @@ function confBox(c) {
     c.map((x) => `<tr><td><b>${esc(x.ip)}</b></td><td>${esc(x.name || 'Appareil inconnu')}<div class="muted" style="font-size:12px">${esc(x.mac || 'MAC inconnue')}</div></td><td>${esc(x.why)}</td></tr>`).join('') +
     '</table></div><p class="note">Pour corriger : mets chaque point d\'accès en mode point d\'accès avec une adresse automatique, ou donne-lui une adresse fixe entre la passerelle et le début de la plage des clients (ex. 10.10.0.2 à 10.10.0.49), différente pour chacun.</p>';
 }
+// ---------------------------------------------------------------- achats & validations
+let PU = null, PUF = 'all';
+const PU_ST = { todo: ['À valider', 'pending'], wait: ['En attente de l\'opérateur', 'pending'], ok: ['Validé', 'ok'], nostock: ['Payé · code en attente (stock vide)', 'warn'],
+  refused: ['Refusé', 'bad'], failed: ['Échoué', 'bad'], cancelled: ['Annulé / abandonné', 'cancelled'] };
+const PU_TABS = [['all', 'Tous'], ['todo', 'À valider'], ['ok', 'Validés'], ['nostock', 'Sans code'], ['ko', 'Refusés / échoués'], ['wait', 'En attente'], ['cancelled', 'Annulés']];
+const puIn = (x, f) => f === 'all' || (f === 'ko' ? ['refused', 'failed'].includes(x.state) : x.state === f);
+async function loadPurchases() {
+  const zid = ZID, d = await api('/purchases?zone=' + encodeURIComponent(zid) + '&days=' + $('puDays').value);
+  if (zid !== ZID) return;
+  PU = d; renderPurchases();
+}
+function renderPurchases() {
+  const d = PU; if (!d) return;
+  $('puTabs').innerHTML = PU_TABS.map(([k, l]) => { const n = d.list.filter((x) => puIn(x, k)).length;
+    return `<button type="button" class="small ${PUF === k ? '' : 'ghost'}" data-puf="${k}">${l} (${n})</button>`; }).join('');
+  const q = $('puQ').value.trim().toLowerCase();
+  const rows = d.list.filter((x) => puIn(x, PUF) && (!q || [x.phone, x.code, x.label, x.reseller, x.who].some((v) => String(v || '').toLowerCase().includes(q))));
+  $('puList').innerHTML = '<tr><th>Date</th><th>Client</th><th>Forfait</th><th class="n">Montant</th><th>Moyen</th><th>État</th><th>Validation</th><th>Code</th><th></th></tr>' +
+    (rows.length ? rows.map((x) => { const [st, cl] = PU_ST[x.state] || [x.status, '']; return `<tr>
+      <td>${esc(dt(x.created_at))}${x.completed_at && x.state !== 'todo' ? `<div class="muted" style="font-size:12px">traité le ${esc(dt(x.completed_at))}</div>` : ''}</td>
+      <td>${x.phone ? '+' + esc(x.phone) : '—'}${x.reseller ? `<div class="muted" style="font-size:12px">vendeur : ${esc(x.reseller)}</div>` : ''}</td>
+      <td>${esc(x.label)}${x.recharge ? '<div class="muted" style="font-size:12px">recharge de compte</div>' : ''}</td>
+      <td class="n">${F(x.amount)}</td>
+      <td>${esc(x.pay || '—')}${x.manual ? '<div class="muted" style="font-size:12px">par lien / numéro</div>' : ''}</td>
+      <td><span class="chip ${cl}">${st}</span>${x.state === 'todo' ? `<div class="muted" style="font-size:12px">${x.proof_at ? 'capture reçue le ' + esc(dt(x.proof_at)) : 'sans capture : vérifie ce numéro'}</div>` : ''}
+        ${x.dup_proof ? '<div style="color:#C0392B;font-weight:700;font-size:12px">⚠ même capture qu\'un autre achat</div>' : ''}</td>
+      <td>${x.mode ? `<b>${x.mode === 'auto' ? 'Automatique' : 'Manuel'}</b><div class="muted" style="font-size:12px">${esc(x.who)}</div>` : '<span class="muted">—</span>'}
+        ${x.review_note && ['refused', 'cancelled', 'failed'].includes(x.state) ? `<div class="muted" style="font-size:12px">« ${esc(x.review_note)} »</div>` : ''}</td>
+      <td><span class="code" style="font-size:13px">${esc(x.code || '')}</span></td>
+      <td style="white-space:nowrap">${x.state === 'todo' ? `${x.has_proof ? `<button type="button" class="small ghost" data-puimg="${x.id}">Capture</button> ` : ''}<button type="button" class="small" data-puok="${x.id}">✓ Valider</button> <button type="button" class="small ghost" data-puno="${x.id}">✕ Refuser</button>`
+        : x.state === 'wait' ? `<button type="button" class="small ghost" data-recheck="${x.id}">Vérifier</button>`
+        : x.state === 'nostock' ? `<button type="button" class="small ghost" data-resolve="${x.id}">Donner un code</button>` : ''}</td></tr>`; }).join('')
+      : '<tr><td colspan="9" class="empty">Aucun achat ici.</td></tr>');
+}
+$('puDays').onchange = () => loadPurchases().catch(oops);
+$('puQ').oninput = renderPurchases;
+$('p-purchases').addEventListener('click', async (e) => {
+  const f = e.target.closest('[data-puf]'); if (f) { PUF = f.dataset.puf; return renderPurchases(); }
+  const im = e.target.closest('[data-puimg]');
+  if (im) {
+    try { const r = await api(`/purchases/${im.dataset.puimg}/proof?zone=${encodeURIComponent(ZID)}`);
+      const w = window.open(''); if (w) { w.document.title = 'Capture du paiement'; const i = w.document.createElement('img'); i.src = r.proof; i.style.maxWidth = '100%'; w.document.body.appendChild(i); } } catch (err) { oops(err); }
+    return;
+  }
+  const ok = e.target.closest('[data-puok]'), no = e.target.closest('[data-puno]');
+  if (!ok && !no) return;
+  let body;
+  if (ok) { if (!confirm('As-tu vérifié dans ton application (Wave, Orange Money…) que ce paiement est bien arrivé ? Le client recevra son code tout de suite.')) return; body = { action: 'ok' }; }
+  else { const note = prompt('Raison du refus (le client la verra) :', 'Paiement non retrouvé sur notre compte.'); if (note === null) return; body = { action: 'no', note }; }
+  try {
+    const r = await api(`/wave/${(ok || no).dataset[ok ? 'puok' : 'puno']}?zone=${encodeURIComponent(ZID)}`, { method: 'POST', body: JSON.stringify(body) });
+    if (r.code) alert('Validé ✓ Le client voit son code : ' + r.code);
+  } catch (err) { oops(err); }
+  loadPurchases().catch(oops);
+});
 async function loadNetdev() {
   const zid = ZID, d = await api('/netdevices?zone=' + encodeURIComponent(zid));
   if (zid !== ZID) return;

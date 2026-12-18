@@ -5016,6 +5016,59 @@ const WAVE = {
   },
 };
 app.get('/api/admin/wave', async (req, res) => res.json(await WAVE.list(req.query.zone, req.query.all)));
+// ---------------------------------------------------------------- ACHATS : tous les achats et tentatives d'achat
+// Pour chacun : état (à valider, validé, refusé, échoué, en attente, annulé), dates, et comment il a été validé
+// (automatiquement : paiement en ligne, Wave Business ; ou à la main : par qui).
+const DIRECT_METHODS = ['PAPIER', 'ESPECES', 'MOMO_DIRECT', 'REVENDEUR'];
+const PAY_EXTRA = { ESPECES: 'Espèces', MOMO_DIRECT: 'Mobile money (direct)', REVENDEUR: 'Solde du vendeur', CINETPAY: 'CinetPay' };
+const payName = (m) => PAY_EXTRA[m] || METHOD_NAME[m] || m || '';
+function purchaseInfo(p) {
+  const by = p.reviewed_by || '', okd = ['success', 'paid_no_stock'].includes(p.status);
+  let state, mode = null, who = '';
+  if (p.status === 'pending') state = p.manual ? 'todo' : 'wait';
+  else if (okd) state = p.status === 'paid_no_stock' ? 'nostock' : 'ok';
+  else if (p.status === 'failed') state = p.manual && by ? 'refused' : 'failed';
+  else state = 'cancelled';
+  if (okd) {
+    if (by === 'Wave Business (auto)') { mode = 'auto'; who = 'Wave Business (paiement retrouvé tout seul)'; }
+    else if (p.manual && by) { mode = 'manual'; who = by; }
+    else if (DIRECT_METHODS.includes(p.method)) { mode = 'manual'; who = 'vente directe' + (p.reseller ? ' par ' + p.reseller : ' du gérant'); }
+    else { mode = 'auto'; who = 'paiement en ligne confirmé par ' + (payName(p.method) || 'l’opérateur'); }
+  } else if (state === 'refused') { mode = 'manual'; who = by; }
+  else if (state === 'failed') { mode = 'auto'; who = 'refusé par l’opérateur de paiement'; }
+  return { state, mode, who };
+}
+const PURCH = {
+  async list(zone, days) {
+    const d = [1, 7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+    const { rows } = await db.query(`
+      select p.id, p.created_at, p.completed_at, p.proof_at, coalesce(p.due, p.amount) as amount, p.amount as price, p.due,
+             p.pricing_label as label, p.method, p.status, p.manual, p.reviewed_by, p.review_note, p.claimed_at,
+             case when p.due is not null then coalesce(p.pay_phone, p.phone) else p.phone end as phone,
+             (p.proof is not null) as has_proof, (p.account_id is not null) as recharge, t.code, r.name as reseller, ${ORIGIN('p')} as origin,
+             (p.proof_hash is not null and exists(select 1 from payments y where y.zone_id=p.zone_id and y.id<>p.id and y.proof_hash=p.proof_hash)) as dup_proof
+        from payments p left join tickets t on t.id=p.ticket_id left join resellers r on r.id=p.reseller_id
+       where p.zone_id=$1 and (p.created_at > now() - ($2::int * interval '1 day') or p.status in ('pending','paid_no_stock') and p.created_at > now() - interval '90 days')
+       order by (p.status='pending' and p.manual) desc, p.created_at desc limit 500`, [zone, d]).catch(() => ({ rows: [] }));
+    const list = rows.map((p) => ({ ...p, ...purchaseInfo(p), pay: payName(p.method) }));
+    const count = {};
+    for (const x of list) count[x.state] = (count[x.state] || 0) + 1;
+    return { days: d, list, count };
+  },
+  async proof(zone, id) {
+    if (!UUID.test(String(id))) return null;
+    const { rows: [p] } = await db.query('select proof from payments where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
+    return p?.proof || null;
+  },
+};
+app.get('/api/admin/purchases', async (req, res) => res.set('Cache-Control', 'no-store').json(await PURCH.list(req.query.zone, req.query.days)));
+app.get('/api/admin/purchases/:id/proof', async (req, res) => { const p = await PURCH.proof(req.query.zone, req.params.id); p ? res.json({ proof: p }) : res.status(404).json({ error: 'Pas de capture' }); });
+app.get('/api/reseller/purchases', wavePerm, async (req, res) => {
+  const r = await PURCH.list(req.rs.zone_id, req.query.days);
+  // un vendeur ne relance pas les vérifications techniques (opérateur, stock) : il valide seulement les paiements par lien
+  res.set('Cache-Control', 'no-store').json(r);
+});
+app.get('/api/reseller/purchases/:id/proof', wavePerm, async (req, res) => { const p = await PURCH.proof(req.rs.zone_id, req.params.id); p ? res.json({ proof: p }) : res.status(404).json({ error: 'Pas de capture' }); });
 // Liens de paiement de chaque forfait (Wave, Orange Money)
 app.get('/api/admin/paylinks', async (req, res) => {
   if (UUID.test(String(req.query.zone || ''))) await fillPayLinks(req.query.zone);
