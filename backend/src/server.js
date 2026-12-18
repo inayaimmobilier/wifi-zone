@@ -893,7 +893,23 @@ app.get(['/app', '/app/', '/app/index.html'], (req, res) => {
   res.set('Cache-Control', 'no-store').type('html').send(html);
 });
 app.get('/api/app-version', (_, res) => res.set('Cache-Control', 'no-store').json({ v: APP_V }));
-app.use(express.static(path.join(__dirname, '..', 'public')));
+// Mon Wi-Fi : même principe. L'application installée ouvre cette page à chaque lancement : seuls la page (petite) et les
+// données passent par le réseau ; le code, les styles et les polices restent sur le téléphone tant qu'ils ne changent pas.
+const CLIENT_DIR = path.join(__dirname, '..', 'public', 'client');
+const CLIENT_V = crypto.createHash('sha256').update(fs.readFileSync(path.join(CLIENT_DIR, 'client.js'))).update(fs.readFileSync(path.join(CLIENT_DIR, 'client.css')))
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'tokens.css'))).digest('hex').slice(0, 10);
+app.get(['/client/', '/client/index.html'], (req, res) => {
+  const html = fs.readFileSync(path.join(CLIENT_DIR, 'index.html'), 'utf8')
+    .replace('href="client.css"', `href="client.css?v=${CLIENT_V}"`).replace('href="/tokens.css"', `href="/tokens.css?v=${CLIENT_V}"`).replace('src="client.js"', `src="client.js?v=${CLIENT_V}"`);
+  res.set('Cache-Control', 'no-cache').type('html').send(html);
+});
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  setHeaders: (res, p) => {
+    // fichier demandé avec son empreinte (?v=…) : il ne changera jamais sous cette adresse -> gardé 1 an
+    if (res.req && res.req.query && res.req.query.v && /\.(js|css)$/.test(p)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    else if (/[\\/]fonts[\\/].+\.woff2$/.test(p)) res.set('Cache-Control', 'public, max-age=2592000');   // polices : 30 jours
+  },
+}));
 // Accueil : envoie vers la page d'achat (directement s'il n'y a qu'une zone)
 // Site (smartconnection.app) : la page d'accueil EST le portail du Wi-Fi de la zone (même disposition, pubs, essai gratuit,
 // promos, onglets), adapté à Internet : connexion par le portail du routeur (http://login.wifi), sans adresse MAC.
@@ -3415,7 +3431,7 @@ app.get('/api/client/me', async (req, res) => {
       .map((x) => ({ up: x.up, dl: x.dl, ul: x.ul, left: x.left, dt: x.dt, db: x.db, host: x.host }));
     const p = z.portal || {};
     const zone = { id: z.id, name: z.name, locality: z.locality, support_phone: z.support_phone, dial_code: z.dial_code,
-      color: p.color || null, accent: p.accent || null, logo: p.logo || null, tagline: p.tagline || null, pay: clientPay(z) };
+      color: p.color || null, accent: p.accent || null, logo: logoUrl(z.id, p.logo), tagline: p.tagline || null, pay: clientPay(z) };
     let me, login;
     if (s.kind === 'acct') {
       const { rows: [a] } = await db.query(`
@@ -3627,7 +3643,26 @@ app.get('/api/client/codes', limiter(60_000, 30, 3000), async (req, res) => {
   } catch (e) { console.error('client/codes', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 // Promos, produits (publicités de la zone, images et vidéos) et forfaits à acheter
-const APP_AD_COLS = 'id, title, advertiser, image, text, link_kind, link, video_v, placement, coalesce(app_seconds, seconds) as seconds, auto_close, weight';
+const APP_AD_COLS = "id, title, advertiser, 'img:' || left(md5(image), 10) as image, text, link_kind, link, video_v, placement, coalesce(app_seconds, seconds) as seconds, auto_close, weight";
+// Images servies à part (et gardées en cache par le téléphone) au lieu d'être recopiées dans chaque réponse de l'application :
+// le logo de la zone partait toutes les 15 s avec l'état du code, les images des publicités à chaque ouverture.
+const appAds = (rows) => rows.map((a) => ({ ...a, image: `/api/ads/${a.id}/img?v=${String(a.image).slice(4)}` }));
+const logoUrl = (zid, logo) => (/^data:image\//.test(String(logo || '')) ? `/api/zones/${zid}/logo?v=${crypto.createHash('md5').update(logo).digest('hex').slice(0, 10)}` : logo || null);
+function sendDataImage(res, d) {
+  const m = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(String(d || ''));
+  if (!m) return res.status(404).end();
+  res.set({ 'Content-Type': m[1], 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*' }).send(Buffer.from(m[2], 'base64'));
+}
+app.get('/api/zones/:id/logo', async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(404).end();
+  const { rows: [z] } = await db.query("select portal->>'logo' as logo from zones where id=$1", [req.params.id]).catch(() => ({ rows: [] }));
+  sendDataImage(res, z?.logo);
+});
+app.get('/api/ads/:id/img', async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) return res.status(404).end();
+  const { rows: [a] } = await db.query('select image from ads where id=$1', [req.params.id]).catch(() => ({ rows: [] }));
+  sendDataImage(res, a?.image);
+});
 // pub en ligne dans l'application : diffusée sur Mon Wi-Fi, avec sa propre période si le gérant en a mis une, sinon celle du portail
 const APP_AD_LIVE = `active and on_app and (case when app_own
     then (app_starts_at is null or app_starts_at <= now()) and (app_ends_at is null or app_ends_at > now())
@@ -3649,7 +3684,7 @@ app.get('/api/client/guest', limiter(60_000, 60, 6000), async (req, res) => {
        order by weight desc, id desc limit 20`, [z.id]).catch(() => ({ rows: [] }));
     const { promos } = await withAds(z);
     res.json({ here, zone: { id: z.id, name: z.name, locality: z.locality, support_phone: z.support_phone, dial_code: z.dial_code, trial_min: z.trial_min || 0,
-      color: p.color || null, accent: p.accent || null, logo: p.logo || null, tagline: p.tagline || null, pay: clientPay(z) }, ads, promos });
+      color: p.color || null, accent: p.accent || null, logo: logoUrl(z.id, p.logo), tagline: p.tagline || null, pay: clientPay(z) }, ads: appAds(ads), promos });
   } catch (e) { console.error('guest', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 app.get('/api/client/feed', async (req, res) => {
@@ -3665,7 +3700,7 @@ app.get('/api/client/feed', async (req, res) => {
   // promos gratuites en cours (Tableau de bord > Promos), comme sur la page Wi-Fi
   const { promos } = await withAds({ id: s.zone_id }).catch(() => ({ promos: [] }));
   const { rows: news } = await db.query('select id, body, created_at from client_news where zone_id=$1 and active and ends_at > now() order by created_at desc limit 3', [s.zone_id]).catch(() => ({ rows: [] }));
-  res.json({ ads, promos, news, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
+  res.json({ ads: appAds(ads), promos, news, offers: offers.map((o) => ({ ...o, available: s.kind === 'acct' || o.stock > 0, stock: undefined, pay_links: undefined, links: linkFlags(o.pay_links) })) });
 });
 
 // ============================================================ ESPACE REVENDEUR

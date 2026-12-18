@@ -380,13 +380,18 @@ const ADS = (() => {
 })();
 function logout(expired) {
   if (TOKEN && !expired) fetch('/api/client/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN } }).catch(() => {});
-  TOKEN = null; LS.set('mwToken', null); ME = null; FEED = null; clearInterval(timer);
+  TOKEN = null; LS.set('mwToken', null); LS.set('mwLast', null); ME = null; FEED = null; clearInterval(timer);
   showLogin();
 }
 
 // ---------- application
 async function start() {
   $('login').hidden = true; $('app').hidden = false;
+  // ouverture instantanée : dernières infos connues d'abord, puis la mise à jour du serveur
+  try {
+    const L = JSON.parse(LS.get('mwLast') || 'null');
+    if (L && L.k === String(TOKEN || '').slice(-12) && L.m && L.m.me) { ME = L.m.me; ZONE = L.m.zone; FEED = L.f; theme(ZONE); render(); $('app').classList.remove('boot'); }
+  } catch (e) {}
   await refresh(true);
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
   let wa = null; try { wa = JSON.parse(LS.get('mwWaveAuto') || 'null'); } catch (e) {}
@@ -458,6 +463,7 @@ async function refresh(full) {
   try {
     const [m, f] = await Promise.all([api('/client/me'), full || !FEED ? api('/client/feed') : Promise.resolve(FEED)]);
     ME = m.me; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
+    LS.set('mwLast', JSON.stringify({ k: String(TOKEN || '').slice(-12), m, f }));
     if (ME.kind === 'code') rememberCode(ME.code);
     theme(ZONE); render(); if (codesOpen) loadCodes();
     if (ME.kind === 'code' && (ME.expired || ME.disabled)) nextCode();
@@ -565,6 +571,8 @@ function adHtml(a) {
 function renderFeed() {
   const ads = FEED?.ads || [];
   // annonces du gérant (coupure, nouveau forfait…) : en haut de l'accueil
+  { const ph = String(ZONE?.support_phone || ''), tel = ph.replace(/[^\d+]/g, '');
+    $('hCall').hidden = tel.length < 8; $('hCall').href = 'tel:' + tel; $('hCallN').textContent = ph.replace(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1 $2 $3 $4 $5'); }
   $('hNews').innerHTML = (FEED?.news || []).map((n) => `<div class="news"><b>Message du gérant</b><p>${esc(n.body)}</p><small>${esc(dt(n.created_at))}</small></div>`).join('');
   if (renderFeed.k !== ads.map((a) => a.id).join()) { renderFeed.k = ads.map((a) => a.id).join(); ADS.set(ads, $('hBan')); }
   // promos gratuites d'abord (J'en profite / code gratuit), puis les publicités
