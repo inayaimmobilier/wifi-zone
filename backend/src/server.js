@@ -3277,7 +3277,17 @@ async function claimTicket(clientId, ticketId) {
       and (shared_phone is null or shared_phone=(select phone from clients where id=$1))
       and not (promo_id is not null and bind_mac is null)`, [clientId, ticketId]).catch(() => {});   // code promo partagé : à tout le monde
 }
-async function idPhone(b) {
+// Zone du client : celle envoyée par l'application ; sinon celle du routeur par lequel il passe ; sinon la seule zone
+// s'il n'y en a qu'une. (Compte créé avec les données mobiles, application jamais ouverte sur le Wi-Fi : avant, le compte
+// restait sans zone et n'apparaissait ni dans le tableau de bord ni dans WiFi Pro.)
+async function guessZone(ip) {
+  const { rows: [w] } = await db.query('select id from zones where router_ips @> to_jsonb($1::text) limit 1', [String(ip || '')]).catch(() => ({ rows: [] }));
+  if (w) return w.id;
+  const { rows } = await db.query('select id from zones limit 2').catch(() => ({ rows: [] }));
+  return rows.length === 1 ? rows[0].id : null;
+}
+async function idPhone(b, ip) {
+  if (!UUID.test(String(b.zone || ''))) b = { ...b, zone: await guessZone(ip) };
   const { rows: [z] } = UUID.test(String(b.zone || '')) ? await db.query('select id, dial_code from zones where id=$1', [b.zone]).catch(() => ({ rows: [] })) : { rows: [] };
   const tel = normalizePhone(b.phone, z?.dial_code || '225');
   if (!tel) throw new Error('Numéro de téléphone invalide');
@@ -3301,7 +3311,7 @@ async function idSession(c, zone) {
 const idLimiter = limiter(15 * 60_000, 60, 2000);
 app.post('/api/client/id/start', idLimiter, async (req, res) => {
   try {
-    const { tel } = await idPhone(req.body || {});
+    const { tel } = await idPhone(req.body || {}, req.ip);
     // le prénom n'est jamais renvoyé ici : sinon n'importe qui saurait qui a un compte, et son prénom, à partir d'un numéro
     const { rows: [c] } = await db.query('select 1 from clients where phone=$1', [tel]);
     res.json({ exists: !!c, phone: tel });
@@ -3309,7 +3319,7 @@ app.post('/api/client/id/start', idLimiter, async (req, res) => {
 });
 app.post('/api/client/id/register', idLimiter, async (req, res) => {
   try {
-    const b = req.body || {}, { tel, zone } = await idPhone(b);
+    const b = req.body || {}, { tel, zone } = await idPhone(b, req.ip);
     const last = cleanName(b.last_name), first = cleanName(b.first_name);
     if (last.length < 2) throw new Error('Entre ton nom');
     if (first.length < 2) throw new Error('Entre ton ou tes prénoms');
@@ -3325,7 +3335,7 @@ app.post('/api/client/id/register', idLimiter, async (req, res) => {
 });
 app.post('/api/client/id/login', idLimiter, async (req, res) => {
   try {
-    const b = req.body || {}, { tel, zone } = await idPhone(b);
+    const b = req.body || {}, { tel, zone } = await idPhone(b, req.ip);
     const { rows: [c] } = await db.query('select * from clients where phone=$1', [tel]);
     if (!c) throw new Error('Aucun compte avec ce numéro');
     const wait = pinWait(c);
@@ -3423,6 +3433,8 @@ app.post('/api/client/logout', async (req, res) => {
 app.get('/api/client/me', async (req, res) => {
   const s = await clientAuth(req, res); if (!s) return;
   try {
+    // compte client encore sans zone : il prend celle du code qu'il utilise
+    if (/^[a-f0-9]{48}$/.test(String(req.get('X-Client') || ''))) await db.query('update clients set zone_id=$2 where zone_id is null and id=(select client_id from client_ids where token_hash=$1)', [sha(req.get('X-Client')), s.zone_id]).catch(() => {});
     const { rows: [z] } = await db.query(`select z.id, z.name, z.locality, z.support_phone, z.dial_code, z.country, z.portal, z.pay_ops, z.wave_link, z.pay_nums, rs.sessions, rs.reported_at
         from zones z left join router_status rs on rs.zone_id=z.id where z.id=$1`, [s.zone_id]);
     if (!z) return res.status(401).json({ error: 'Zone inconnue : reconnecte-toi' });
@@ -6326,7 +6338,11 @@ app.post('/api/admin/support/:id/sell', async (req, res) => {
 
 // ---------------------------------------------------------------- CLIENTS MON WI-FI (comptes : numéro, nom, prénoms)
 // Le gérant et les revendeurs autorisés (« Voir les numéros ») voient leurs clients et peuvent les appeler ou leur écrire.
-async function zoneClients(zone, q) {
+db.query(`update clients c set zone_id = coalesce(
+    (select t.zone_id from tickets t where t.client_id=c.id order by coalesce(t.first_used_at, t.sold_at, t.created_at) desc limit 1),
+    (select min(id::text)::uuid from zones having count(*) = 1)) where c.zone_id is null`)
+  .then((r) => r.rowCount && console.log('clients sans zone rattachés :', r.rowCount)).catch((e) => console.error('clients zone', e.message));
+async function zoneClients(zone, q, all) {
   const term = String(q || '').trim().slice(0, 40), digits = term.replace(/\D/g, '');
   const { rows } = await db.query(`
     select c.id, c.phone, c.last_name, c.first_name, c.created_at, c.last_seen_at,
@@ -6335,9 +6351,9 @@ async function zoneClients(zone, q) {
            (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u join tickets x on x.zone_id=u.zone_id and x.code=u.login
              where x.client_id=c.id and u.zone_id=$1 and u.hour > now() - interval '30 days')::float8 as data_30
       from clients c left join tickets t on t.client_id=c.id and t.zone_id=$1
-     where (c.zone_id=$1 or t.id is not null)
+     where (c.zone_id=$1 or t.id is not null or ($4::boolean and c.zone_id is null))
        and ($2 = '' or c.last_name ilike '%' || $2 || '%' or c.first_name ilike '%' || $2 || '%' or ($3 <> '' and c.phone like '%' || $3 || '%'))
-     group by c.id order by coalesce(c.last_seen_at, c.created_at) desc limit 300`, [zone, term, digits]);
+     group by c.id order by coalesce(c.last_seen_at, c.created_at) desc limit 300`, [zone, term, digits, !!all]);
   return rows;
 }
 async function clientCodes(zone, id) {
@@ -6349,16 +6365,70 @@ async function clientCodes(zone, id) {
 }
 app.get('/api/admin/clients', async (req, res) => {
   if (!UUID.test(String(req.query.zone || ''))) return res.status(400).json({ error: 'Zone inconnue' });
-  res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.query.zone, req.query.q) });
+  res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.query.zone, req.query.q, true) });
 });
 app.get('/api/admin/clients/:id', async (req, res) => {
   if (!UUID.test(String(req.query.zone || '')) || !/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
-  res.json({ codes: await clientCodes(req.query.zone, req.params.id) });
+  res.json({ codes: await clientCodes(req.query.zone, req.params.id), client: await clientFull(req.params.id) });
+});
+// Fiche complète d'un compte client (gérant). Le code de verrouillage n'est jamais lisible : il est enregistré chiffré
+// de façon irréversible. Le gérant peut en donner un nouveau (choisi par lui ou tiré au hasard).
+async function clientFull(id) {
+  const { rows: [c] } = await db.query(`select c.id, c.phone, c.last_name, c.first_name, c.zone_id, z.name as zone_name, c.created_at, c.last_seen_at,
+      c.pin_fails, c.pin_lock_until, r.name as ref_seller,
+      (select count(*)::int from client_ids i where i.client_id=c.id and i.expires_at > now()) as devices,
+      (select max(seen_at) from client_ids i where i.client_id=c.id) as device_seen,
+      (select count(*)::int from tickets t where t.client_id=c.id) as codes_all,
+      (select count(*)::int from payments p where p.client_id=c.id and p.status='success') as buys,
+      (select coalesce(sum(amount),0)::int from payments p where p.client_id=c.id and p.status='success') as spent
+     from clients c left join zones z on z.id=c.zone_id left join resellers r on r.id=c.ref_rs where c.id=$1`, [id]).catch(() => ({ rows: [] }));
+  return c || null;
+}
+app.patch('/api/admin/clients/:id', async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) throw new Error('Requête invalide');
+    const b = req.body || {}, set = [], val = [req.params.id];
+    const add = (col, v) => { val.push(v); set.push(`${col}=$${val.length}`); };
+    if (b.last_name !== undefined) { const v = cleanName(b.last_name); if (v.length < 2) throw new Error('Nom : 2 lettres minimum'); add('last_name', v); }
+    if (b.first_name !== undefined) { const v = cleanName(b.first_name); if (v.length < 2) throw new Error('Prénom : 2 lettres minimum'); add('first_name', v); }
+    if (b.zone_id !== undefined) { if (!UUID.test(String(b.zone_id))) throw new Error('Zone inconnue'); add('zone_id', b.zone_id); }
+    if (b.phone !== undefined) {
+      const { rows: [z] } = await db.query('select z.dial_code from clients c left join zones z on z.id=c.zone_id where c.id=$1', [req.params.id]);
+      const tel = normalizePhone(b.phone, z?.dial_code || '225'); if (!tel) throw new Error('Numéro de téléphone invalide');
+      const { rows: [o] } = await db.query('select id from clients where phone=$1 and id<>$2', [tel, req.params.id]);
+      if (o) throw new Error('Ce numéro a déjà un autre compte client');
+      add('phone', tel);
+    }
+    if (!set.length) throw new Error('Rien à modifier');
+    const { rowCount } = await db.query(`update clients set ${set.join(', ')} where id=$1`, val);
+    if (!rowCount) return res.status(404).json({ error: 'Client introuvable' });
+    res.json({ ok: true, client: await clientFull(req.params.id) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Supprimer un compte : ses codes restent valables (ils ne sont plus rattachés à personne), ses téléphones sont déconnectés.
+app.delete('/api/admin/clients/:id', async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    await c.query('update tickets set client_id=null where client_id=$1', [req.params.id]);
+    await c.query('update support_threads set client_id=null where client_id=$1', [req.params.id]);
+    const { rowCount } = await c.query('delete from clients where id=$1', [req.params.id]);
+    await c.query('commit');
+    rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Client introuvable' });
+  } catch (e) { await c.query('rollback').catch(() => {}); res.status(400).json({ error: e.message }); } finally { c.release(); }
+});
+// Déconnecter le compte de tous ses téléphones
+app.post('/api/admin/clients/:id/logout', async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
+  const { rowCount } = await db.query('delete from client_ids where client_id=$1', [req.params.id]);
+  res.json({ ok: true, devices: rowCount });
 });
 // code de verrouillage oublié : le gérant en donne un nouveau (au téléphone), le client le change ensuite
 app.post('/api/admin/clients/:id/pin', async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
-  const pin = String(crypto.randomInt(1000, 10000));
+  const pin = req.body?.pin ? String(req.body.pin) : String(crypto.randomInt(1000, 10000));
+  if (!PIN_RE.test(pin)) return res.status(400).json({ error: 'Le code de verrouillage fait 4 chiffres' });
   const { rowCount } = await db.query('update clients set pin_hash=$2, pin_fails=0, pin_lock_until=null where id=$1', [req.params.id, pinHash(pin)]);
   if (!rowCount) return res.status(404).json({ error: 'Client introuvable' });
   await db.query('delete from client_ids where client_id=$1', [req.params.id]);

@@ -1155,6 +1155,13 @@ th:first-child,th:last-child{border-radius:0}
       </div>
     </section>
 
+    <!-- ===================== CLIENTS MON WI-FI ===================== -->
+    <section class="page" id="p-mwclients">
+      <div class="pagehead"><h2>Clients Mon Wi-Fi</h2><input id="mcQ" type="search" placeholder="Chercher un nom ou un numéro" style="margin-left:auto;max-width:260px"></div>
+      <div class="card"><p class="note" style="margin-top:0">Comptes créés par les clients dans l'application Mon Wi-Fi avec leur numéro. Clique sur un client pour voir tout son compte, le modifier ou le supprimer.</p>
+        <div class="tblwrap"><table id="mcList"></table></div></div>
+      <div class="card" id="mcDet" style="margin-top:16px" hidden></div>
+    </section>
     <!-- ===================== RÉINITIALISATION ===================== -->
     <section class="page" id="p-reset">
       <div class="pagehead"><h2>Réinitialisation</h2></div>
@@ -1215,7 +1222,7 @@ const CATS = { smartphone:'Smartphone seulement', ordinateur:'Ordinateur (+ smar
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [
-  ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'],
+  ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'], ['mwclients','users','Clients Mon Wi-Fi'],
   ['#','Ventes'], ['sales','wallet','Ventes'], ['purchases','wallet','Achats & validations'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['netdev','users','Tous les appareils'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
@@ -1409,6 +1416,7 @@ async function loadPage(auto) {
     if (PAGE === 'netdev') await loadNetdev();
     if (PAGE === 'purchases') await loadPurchases();
     if (PAGE === 'reset' && !auto) await loadReset();
+    if (PAGE === 'mwclients' && !auto) await loadMwClients();
     if (PAGE === 'sites') await loadSites();
     if (PAGE === 'support') await loadSupport();
     if (PAGE === 'journal' && (!auto || (!J.more && !document.activeElement?.closest('#p-journal')))) await loadJournal();
@@ -2130,6 +2138,63 @@ const PU_ST = { todo: ['À valider', 'pending'], wait: ['En attente de l\'opéra
   refused: ['Refusé', 'bad'], failed: ['Échoué', 'bad'], cancelled: ['Annulé / abandonné', 'cancelled'] };
 const PU_TABS = [['all', 'Tous'], ['todo', 'À valider'], ['ok', 'Validés'], ['nostock', 'Sans code'], ['ko', 'Refusés / échoués'], ['wait', 'En attente'], ['cancelled', 'Annulés']];
 const puIn = (x, f) => f === 'all' || (f === 'ko' ? ['refused', 'failed'].includes(x.state) : x.state === f);
+// ---------- Clients Mon Wi-Fi : voir, modifier, supprimer un compte
+let MC = [], MC_ID = null;
+async function loadMwClients() {
+  const zid = ZID, d = await api('/clients?zone=' + encodeURIComponent(zid) + '&q=' + encodeURIComponent($('mcQ').value));
+  if (zid !== ZID) return;
+  MC = d.list;
+  const nm = (c) => `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Sans nom';
+  $('mcList').innerHTML = '<tr><th>Client</th><th>Numéro</th><th>Codes</th><th>Créé</th><th>Vu</th></tr>' + (MC.map((c) => `<tr data-mc="${c.id}" style="cursor:pointer">
+    <td><b>${esc(nm(c))}</b> ${c.valid ? '<span class="chip">code actif</span>' : ''}</td><td>+${esc(c.phone)}</td><td>${c.codes}</td><td>${dt(c.created_at)}</td><td>${dt(c.last_seen_at)}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">Aucun client.</td></tr>');
+  if (MC_ID) await mcShow(MC_ID);
+}
+async function mcShow(id) {
+  MC_ID = id;
+  const d = await api('/clients/' + id + '?zone=' + encodeURIComponent(ZID)), c = d.client;
+  if (!c) { $('mcDet').hidden = true; MC_ID = null; return; }
+  const st = (k) => k.merged ? 'ajouté' : k.expired ? 'terminé' : k.disabled ? 'suspendu' : k.first_used_at ? 'en cours' : 'pas encore utilisé';
+  const locked = c.pin_lock_until && new Date(c.pin_lock_until) > new Date();
+  $('mcDet').hidden = false;
+  $('mcDet').innerHTML = `<h3>${esc(((c.first_name || '') + ' ' + (c.last_name || '')).trim() || 'Sans nom')}</h3>
+    <div class="rsrow"><label>Nom <input id="mcLn" value="${esc(c.last_name || '')}" style="max-width:200px"></label>
+      <label>Prénom(s) <input id="mcFn" value="${esc(c.first_name || '')}" style="max-width:200px"></label>
+      <label>Numéro <input id="mcPh" value="${esc(c.phone)}" style="max-width:170px"></label>
+      <label>Zone <select id="mcZ" style="max-width:220px">${ZONES.map((z) => `<option value="${esc(z.id)}" ${z.id === c.zone_id ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}${c.zone_id ? '' : '<option value="" selected>— aucune —</option>'}</select></label>
+      <button type="button" id="mcSave">Enregistrer</button></div>
+    <table style="margin-top:12px">${[['Compte n°', c.id], ['Créé le', dt(c.created_at)], ['Dernière visite', dt(c.last_seen_at)], ['Téléphones connectés', c.devices + (c.device_seen ? ' (dernier : ' + dt(c.device_seen) + ')' : '')],
+      ['Achats réussis', c.buys + (c.spent ? ' · ' + F(c.spent) : '')], ['Codes (toutes zones)', c.codes_all], ['Inscrit via le vendeur', esc(c.ref_seller || '—')],
+      ['Code de verrouillage', 'enregistré chiffré, illisible par tous' + (c.pin_fails ? ` · ${c.pin_fails} erreur(s)` : '') + (locked ? ' · <b>bloqué jusqu’à ' + dt(c.pin_lock_until) + '</b>' : '')]]
+      .map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${v}</b></td></tr>`).join('')}</table>
+    <div class="rsrow"><input id="mcPin" inputmode="numeric" maxlength="4" placeholder="4 chiffres ou vide" style="max-width:150px">
+      <button type="button" class="ghost" id="mcPinB">Donner un nouveau code de verrouillage</button>
+      <button type="button" class="ghost" id="mcOut">Déconnecter ses téléphones</button>
+      <button type="button" class="rsgo" id="mcDel">Supprimer le compte</button></div>
+    <h3 style="margin-top:16px">Ses codes dans cette zone</h3>
+    <table>${d.codes.map((k) => `<tr><td><b>${esc(k.code)}</b></td><td>${esc(k.label)}</td><td>${st(k)}</td><td>${k.data_b > 0 ? bytes(k.data_b) : ''}</td><td>${dt(k.first_used_at || k.sold_at)}</td></tr>`).join('') || '<tr><td class="muted">Aucun code.</td></tr>'}</table>`;
+  $('mcSave').onclick = async () => {
+    const body = { last_name: $('mcLn').value, first_name: $('mcFn').value, phone: $('mcPh').value };
+    if ($('mcZ').value) body.zone_id = $('mcZ').value;
+    try { await api('/clients/' + id, { method: 'PATCH', body: JSON.stringify(body) }); await loadMwClients(); alert('Compte modifié.'); } catch (e) { oops(e); }
+  };
+  $('mcPinB').onclick = async () => {
+    const pin = $('mcPin').value.trim();
+    if (!confirm('Donner un nouveau code de verrouillage ? Vérifie bien que c\'est le client au téléphone. Ses téléphones seront déconnectés.')) return;
+    try { const x = await api('/clients/' + id + '/pin', { method: 'POST', body: JSON.stringify(pin ? { pin } : {}) }); $('mcPin').value = ''; alert('Nouveau code de verrouillage : ' + x.pin + '\nDonne-le au client : il pourra le changer dans Mon Wi-Fi.'); await mcShow(id); } catch (e) { oops(e); }
+  };
+  $('mcOut').onclick = async () => {
+    if (!confirm('Déconnecter ce compte de tous ses téléphones ?')) return;
+    try { const x = await api('/clients/' + id + '/logout', { method: 'POST', body: '{}' }); alert(x.devices + ' téléphone(s) déconnecté(s).'); await mcShow(id); } catch (e) { oops(e); }
+  };
+  $('mcDel').onclick = async () => {
+    if (!confirm('Supprimer définitivement ce compte client ? Ses codes restent valables mais ne sont plus rattachés à lui.')) return;
+    try { await api('/clients/' + id, { method: 'DELETE' }); MC_ID = null; $('mcDet').hidden = true; await loadMwClients(); } catch (e) { oops(e); }
+  };
+  $('mcDet').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('mcList').addEventListener('click', (e) => { const t = e.target.closest('[data-mc]'); if (t) mcShow(+t.dataset.mc).catch(oops); });
+let MC_T = 0; $('mcQ').oninput = () => { clearTimeout(MC_T); MC_T = setTimeout(() => loadMwClients().catch(oops), 400); };
 // ---------- Réinitialisation (barrières : aperçu, phrase à recopier, mot de passe, 15 s d'attente, copie de secours)
 let RZ = null, RZ_T = null;
 const RZ_TBL = { payments: 'ventes, achats et tentatives', reseller_moves: 'mouvements de solde des vendeurs', support_threads: 'conversations clients', support_msgs: 'messages clients',

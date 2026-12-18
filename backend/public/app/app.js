@@ -1985,19 +1985,45 @@
   const clientSheet = async (c) => {
     {
       const adm = S.role === 'admin', nm = cliName, tel = String(c.phone).replace(/\D/g, '');
-      let codes = [];
-      try { codes = (await api('/clients/' + c.id + (adm ? '?' + zq() : ''))).codes; } catch (x) {}
+      let codes = [], full = null;
+      try { const d = await api('/clients/' + c.id + (adm ? '?' + zq() : '')); codes = d.codes; full = d.client || null; } catch (x) {}
+      if (full) c = { ...c, ...full };
       const st = (k) => k.merged ? 'ajouté' : k.expired ? 'terminé' : k.disabled ? 'suspendu' : k.first_used_at ? 'en cours' : 'pas encore utilisé';
       sheet(`<h2>${esc(nm(c))}</h2><div class="sub">+${esc(c.phone)} · compte créé ${dt(c.created_at)} · vu ${ago(c.last_seen_at)}</div>
         <div class="grid2"><a class="btn tdn" href="tel:+${tel}">${I('phone')} Appeler</a><a class="btn wa tdn" href="https://wa.me/${tel}" target="_blank" rel="noopener">WhatsApp</a></div>
         <div class="grid2 mt-8"><a class="btn soft tdn" href="sms:+${tel}">SMS</a><button class="btn soft" id="ccp">Copier le numéro</button></div>
         <div class="sec-title mt-14">Ses codes</div>
         <div class="list">${codes.map((k) => `<div class="item" style="cursor:default"><div class="tx"><b class="code">${esc(k.code)}</b><span>${esc(k.label)} · ${st(k)}${k.data_b > 0 ? ' · ' + vol(k.data_b) : ''} · ${dt(k.first_used_at || k.sold_at)}</span></div></div>`).join('') || '<p class="note">Aucun code dans cette zone.</p>'}</div>
-        ${adm ? '<div class="stack"><button class="btn ghost" id="cpin">Code de verrouillage oublié : en donner un nouveau</button></div>' : ''}`, (el) => {
+        ${adm && full ? `<div class="sec-title mt-14">Compte</div>
+          <div class="list">${[['Nom', esc(c.last_name || '—')], ['Prénom(s)', esc(c.first_name || '—')], ['Numéro', '+' + esc(c.phone)], ['Zone', esc(c.zone_name || 'aucune')],
+            ['Créé le', dt(c.created_at)], ['Dernière visite', c.last_seen_at ? dt(c.last_seen_at) : '—'], ['Téléphones connectés', String(c.devices)],
+            ['Achats réussis', c.buys + (c.spent ? ' · ' + F(c.spent) : '')], ['Codes (toutes zones)', String(c.codes_all)], ['Inscrit via le vendeur', esc(c.ref_seller || '—')],
+            ['Code de verrouillage', 'enregistré chiffré, illisible' + (c.pin_fails ? ` · ${c.pin_fails} erreur(s)` : '') + (c.pin_lock_until && new Date(c.pin_lock_until) > new Date() ? ' · <b>bloqué</b>' : '')]]
+            .map(([k, v]) => `<div class="item" style="cursor:default"><div class="tx"><span>${k}</span><b>${v}</b></div></div>`).join('')}</div>
+          <div class="stack"><button class="btn ghost" id="cedit">Modifier le nom ou le numéro</button>
+            <button class="btn ghost" id="cpin">Donner un nouveau code de verrouillage</button>
+            <button class="btn ghost" id="cout">Déconnecter ses téléphones</button>
+            <button class="btn danger" id="cdel">Supprimer le compte</button></div>` : ''}`, (el) => {
         $('#ccp', el).onclick = () => copy('+' + tel);
+        if ($('#cedit', el)) $('#cedit', el).onclick = async () => {
+          const ln = await promptSheet('Modifier le compte', 'Nom', { value: c.last_name || '' }); if (ln == null) return clientSheet(c);
+          const fn = await promptSheet('Modifier le compte', 'Prénom(s)', { value: c.first_name || '' }); if (fn == null) return clientSheet(c);
+          const ph = await promptSheet('Modifier le compte', 'Numéro de téléphone', { value: c.phone || '', type: 'tel', inputmode: 'tel' }); if (ph == null) return clientSheet(c);
+          try { const d = await api('/clients/' + c.id, { method: 'PATCH', body: { last_name: ln, first_name: fn, phone: ph } }); toast('Compte modifié ✓'); clientSheet({ ...c, ...d.client }); if (S.view === 'clients') render(); }
+          catch (x) { oops(x); clientSheet(c); }
+        };
+        if ($('#cout', el)) $('#cout', el).onclick = async () => {
+          if (!await confirmSheet('Déconnecter ses téléphones ?', 'Le client devra se reconnecter avec son numéro et son code de verrouillage. Ses codes ne sont pas touchés.', 'Déconnecter')) return clientSheet(c);
+          try { const d = await api('/clients/' + c.id + '/logout', { body: {} }); toast(d.devices + ' téléphone(s) déconnecté(s) ✓'); clientSheet(c); } catch (x) { oops(x); }
+        };
+        if ($('#cdel', el)) $('#cdel', el).onclick = async () => {
+          if (!await confirmSheet('Supprimer le compte de ' + nm(c) + ' ?', 'Le compte est supprimé définitivement. Ses codes restent valables mais ne sont plus rattachés à lui. Il pourra recréer un compte avec son numéro.', 'Supprimer le compte', true)) return clientSheet(c);
+          try { await api('/clients/' + c.id, { method: 'DELETE' }); toast('Compte supprimé ✓'); if (S.view === 'clients') render(); } catch (x) { oops(x); }
+        };
         if ($('#cpin', el)) $('#cpin', el).onclick = async () => {
-          if (!await confirmSheet('Nouveau code de verrouillage ?', 'Un code à 4 chiffres est créé : donne-le au client au téléphone. Il pourra le changer dans Mon Wi-Fi. Vérifie bien que c’est lui.', 'Créer le code')) return;
-          try { const r = await api('/clients/' + c.id + '/pin', { body: { zone: S.zone } }); sheet(`<h2>Nouveau code de ${esc(nm(c))}</h2><div class="bigcode code">${esc(r.pin)}</div><div class="sub tc">Donne-le au client (+${esc(c.phone)}). Il le changera dans Mon Wi-Fi → Compte.</div>`); }
+          const want = await promptSheet('Nouveau code de verrouillage', 'Code à 4 chiffres (laisse vide pour un code au hasard)', { type: 'tel', inputmode: 'numeric', sub: 'Le client le reçoit de toi au téléphone et pourra le changer dans Mon Wi-Fi. Vérifie bien que c’est lui. Ses téléphones seront déconnectés.', ok: 'Créer le code' });
+          if (want == null) return clientSheet(c);
+          try { const r = await api('/clients/' + c.id + '/pin', { body: { zone: S.zone, ...(want.trim() ? { pin: want.trim() } : {}) } }); sheet(`<h2>Nouveau code de ${esc(nm(c))}</h2><div class="bigcode code">${esc(r.pin)}</div><div class="sub tc">Donne-le au client (+${esc(c.phone)}). Il le changera dans Mon Wi-Fi → Compte.</div>`); }
           catch (x) { oops(x); }
         };
       });
