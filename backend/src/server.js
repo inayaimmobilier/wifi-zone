@@ -6663,6 +6663,57 @@ app.post('/api/admin/resellers/:id/credit', async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Fiche complète d'un vendeur ou du gérant : identité, accès, gains et commissions par période, ventes par forfait,
+// 30 derniers jours jour par jour. Gains = sa commission sur ses propres ventes + sa part sur les ventes de son équipe
+// + (gérant) sa commission sur les ventes de la zone + les clients qu'il a apportés.
+const PERM_TXT = { sell: 'Vendre des codes', recharge: 'Recharger des comptes clients', create_accounts: 'Créer des comptes clients', stats: 'Voir ses statistiques',
+  codes: 'Voir ses codes vendus et leur état', suspend: 'Suspendre / réactiver ses codes', phones: 'Voir les numéros des clients', subs: 'Créer et gérer ses revendeurs',
+  messages: 'Recevoir les messages des clients et y répondre', payments: 'Vérifier et valider les paiements Wave', purchases: 'Voir la liste des achats de la zone' };
+app.get('/api/admin/resellers/:id/profile', async (req, res) => {
+  try {
+    const r = await resellerOr404(req, res); if (!r) return;
+    const p = rsPerms(r);
+    const [{ rows: [par] }, { rows: subs }, { rows: plans }, { rows: [dev] }] = await Promise.all([
+      db.query('select id, name, is_manager from resellers where id=$1', [r.parent_id]),
+      db.query('select id, name, active, commission_pct::float8 as pct from resellers where parent_id=$1 order by name', [r.id]),
+      p.pricings ? db.query('select label from pricings where id = any($1::int[]) order by price', [p.pricings]) : Promise.resolve({ rows: [] }),
+      db.query('select count(*)::int as n from reseller_sessions where reseller_id=$1 and expires_at > now()', [r.id]).catch(() => ({ rows: [{}] })),
+    ]);
+    // périodes : [clé, libellé, condition sur la date]
+    const P = [['today', "Aujourd'hui", "d::date = now()::date"], ['yesterday', 'Hier', "d::date = now()::date - 1"], ['d7', '7 derniers jours', "d > now() - interval '7 days'"],
+      ['month', 'Ce mois-ci', "d >= date_trunc('month', now())"], ['prev', 'Mois dernier', "d >= date_trunc('month', now()) - interval '1 month' and d < date_trunc('month', now())"],
+      ['d30', '30 derniers jours', "d > now() - interval '30 days'"], ['all', 'Depuis le début', 'true']];
+    const sel = (expr, col) => P.map(([k, , w]) => `coalesce(${expr} filter (where ${w.replace(/\bd\b/g, col)}), 0)::int as ${k}`).join(', ');
+    const [{ rows: [cnt] }, { rows: [gross] }, { rows: [com] }, { rows: [team] }, { rows: [zone] }, { rows: [apport] }] = await Promise.all([
+      db.query(`select ${sel('count(*)', 'completed_at')} from payments where reseller_id=$1 and status='success'`, [r.id]),
+      db.query(`select ${sel('sum(amount)', 'completed_at')} from payments where reseller_id=$1 and status='success'`, [r.id]),
+      db.query(`select ${sel('sum(commission)', 'completed_at')} from payments where reseller_id=$1 and status='success'`, [r.id]),
+      db.query(`select ${sel('sum(amount)', 'created_at')} from reseller_moves where reseller_id=$1 and kind='commission'`, [r.id]),
+      db.query(`select ${sel('sum(amount)', 'created_at')} from reseller_moves where reseller_id=$1 and kind='zone'`, [r.id]),
+      db.query(`select ${sel('sum(amount)', 'created_at')} from reseller_moves where reseller_id=$1 and kind='apport'`, [r.id]),
+    ]);
+    const periods = P.map(([k, label]) => ({ key: k, label, sales: cnt[k], gross: gross[k], own: com[k], team: team[k], zone: zone[k], apport: apport[k],
+      gains: com[k] + team[k] + zone[k] + apport[k] }));
+    const [{ rows: daily }, { rows: byPlan }] = await Promise.all([
+      db.query(`select to_char(g::date, 'YYYY-MM-DD') as day,
+          coalesce((select sum(amount) from payments y where y.reseller_id=$1 and y.status='success' and y.completed_at::date = g::date), 0)::int as gross,
+          (coalesce((select sum(commission) from payments y where y.reseller_id=$1 and y.status='success' and y.completed_at::date = g::date), 0)
+           + coalesce((select sum(amount) from reseller_moves m where m.reseller_id=$1 and m.kind in ('commission','zone','apport') and m.created_at::date = g::date), 0))::int as gains
+        from generate_series(now()::date - 29, now()::date, interval '1 day') g order by g`, [r.id]),
+      db.query(`select pricing_label as label, count(*)::int as n, sum(amount)::int as gross, sum(commission)::int as own from payments
+        where reseller_id=$1 and status='success' and completed_at > now() - interval '30 days' group by 1 order by 3 desc`, [r.id]),
+    ]);
+    const level = r.is_manager ? 'Gérant de la zone' : par && !par.is_manager ? 'Revendeur de ' + par.name : p.subs ? 'Grossiste' : 'Revendeur';
+    res.json({
+      id: r.id, name: r.name, phone: r.phone, login: r.login, active: r.active, is_manager: r.is_manager, level, parent: par ? par.name : null, parent_manager: !!par?.is_manager,
+      commission_pct: Number(r.commission_pct), balance: r.balance, created_at: r.created_at, last_seen_at: r.last_seen_at, wave_number: r.wave_number || null, ref_code: r.ref_code || null,
+      devices: dev?.n || 0, subs,
+      access: Object.entries(PERM_TXT).map(([k, label]) => ({ key: k, label, on: r.is_manager ? true : !!p[k] })),
+      limits: { pricings: p.pricings ? plans.map((x) => x.label) : null, daily_limit: p.daily_limit || 0, overdraft: p.overdraft || 0 },
+      periods, daily, byPlan,
+    });
+  } catch (e) { console.error('reseller profile', e.message); res.status(400).json({ error: 'Fiche impossible : ' + e.message }); }
+});
 app.get('/api/admin/resellers/:id/moves', async (req, res) => {
   const r = await resellerOr404(req, res); if (!r) return;
   const { rows } = await db.query(`select * from (

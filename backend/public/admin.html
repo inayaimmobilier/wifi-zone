@@ -298,6 +298,21 @@ nav a .badge{border-radius:3px;font-family:var(--fd);font-size:12px}
 .router{border-radius:4px}
 .pagehead h2{font:700 22px/1.1 var(--fd);letter-spacing:.02em;text-transform:uppercase}
 .card{border-radius:8px}
+a.rsname{color:inherit;text-decoration:none;border-bottom:1px dashed var(--muted)}a.rsname:hover{color:var(--c1);border-bottom-color:var(--c1)}
+.prof{margin-bottom:16px;border:2px solid var(--c1)}
+.prof a.btnlike{display:inline-flex;align-items:center;text-decoration:none;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:13px;font-weight:650}
+.prof .phead{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.prof .pav{width:54px;height:54px;border-radius:14px;background:var(--c1s);display:grid;place-items:center;font:700 24px var(--f-disp,inherit);color:var(--c1)}
+.prof .ptabs{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0 12px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.prof .ptabs button{background:var(--card);color:var(--txt);border-color:var(--line)}.prof .ptabs button.on{background:var(--c1);color:#fff}
+.pkpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
+.pkpis div{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.pkpis small{display:block;color:var(--muted);font-size:12px}.pkpis b{font-size:20px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 24px}
+.pgrid div{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}.pgrid span{color:var(--muted)}
+.pacc{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px}.pacc div{padding:6px 10px;border-radius:8px;background:var(--bg)}
+.pacc .y{color:var(--ok);font-weight:700}.pacc .n{color:var(--muted)}
+.pbars{display:flex;align-items:flex-end;gap:3px;height:120px;margin-top:10px}
+.pbars div{flex:1;background:var(--c1s);border-radius:3px 3px 0 0;position:relative;min-height:2px}.pbars div i{position:absolute;left:0;right:0;bottom:0;background:var(--c1);border-radius:3px 3px 0 0}
 .rsdanger{border:2px solid var(--bad)}
 .rsdanger h3{color:var(--bad)}
 .rsrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
@@ -608,6 +623,7 @@ th:first-child,th:last-child{border-radius:0}
           sur 1 000 F vendus par le revendeur, il gagne 50 F, le grossiste 50 F et le gérant 100 F. Vendus par le grossiste : 100 F chacun.
           Un vendeur n'a jamais plus de commission ni de droits que celui qui l'a créé.</p>
       </div>
+      <div class="card prof" id="rsProf" hidden></div>
       <div class="card"><div class="scroll"><table id="rsTbl"></table></div></div>
       <div class="card" id="rsPerm" hidden><h3 id="rsPermT">Droits du revendeur</h3>
         <div class="form" style="grid-template-columns:1fr">
@@ -3187,7 +3203,7 @@ async function loadResellers() {
     : r.parent_id && !r.parent_manager ? 'Revendeur de ' + esc(r.parent_name || '?')
     : (r.perms?.subs ? `Grossiste · ${r.subs_count} revendeur(s)${r.month_share ? ' · sa part 30 j : ' + F(r.month_share) : ''}` : 'Revendeur') + (r.parent_manager ? ' · équipe du gérant' : MGR ? ' · rattaché à toi' : '');
   $('rsTbl').innerHTML = rows.length ? `<tr><th>Revendeur</th><th>Identifiant</th><th class="n">Solde</th><th class="n">Commission</th><th class="n">Aujourd'hui</th><th class="n">30 jours</th><th class="n">Sa commission (30 j)</th><th>Dernière activité</th><th>Créditer</th><th></th></tr>` +
-    rows.map((r) => `<tr${r.depth ? ' style="background:var(--bg)"' : ''}><td style="padding-left:${12 + 20 * (r.depth || 0)}px">${r.depth ? '<span class="muted">↳ </span>' : ''}<b>${esc(r.name)}</b>
+    rows.map((r) => `<tr${r.depth ? ' style="background:var(--bg)"' : ''}><td style="padding-left:${12 + 20 * (r.depth || 0)}px">${r.depth ? '<span class="muted">↳ </span>' : ''}<a href="#" class="rsname" data-rprof="${r.id}" title="Voir sa fiche complète"><b>${esc(r.name)}</b></a>
       <div style="font-size:12px;font-weight:700;color:var(--${r.is_manager ? 'ok' : 'txt'})">${kindOf(r)}</div>
       <div class="muted" style="font-size:12px">${esc(r.phone || '')}${r.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div></td>
       <td><span class="code" style="font-size:14px">${esc(r.login)}</span><div class="muted" style="font-size:12px">${r.is_manager ? 'Tous les droits' : levelName(r.perms)}</div></td>
@@ -3230,6 +3246,55 @@ $('rsTbl').addEventListener('change', async (e) => {
     e.target.style.borderColor = 'var(--ok)'; setTimeout(() => { e.target.style.borderColor = ''; }, 1500); }
   catch (err) { oops(err); loadResellers(); }
 });
+// ---------- fiche complète d'un vendeur / du gérant
+let PROF = null, PROF_TAB = 'gains';
+async function showProf(id) {
+  const [p, mv] = await Promise.all([api(`/resellers/${id}/profile?zone=${encodeURIComponent(ZID)}`), api(`/resellers/${id}/moves?zone=${encodeURIComponent(ZID)}`)]);
+  PROF = { p, mv }; renderProf(); $('rsProf').hidden = false; $('rsProf').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function renderProf() {
+  const { p, mv } = PROF, per = Object.fromEntries(p.periods.map((x) => [x.key, x]));
+  const showZone = p.is_manager || p.periods.some((x) => x.zone), showTeam = p.subs.length || p.periods.some((x) => x.team), showAp = p.periods.some((x) => x.apport);
+  const tabs = [['gains', 'Gains et commissions'], ['ventes', 'Ventes'], ['acces', 'Accès'], ['mouv', `Mouvements (${mv.length})`], ['infos', 'Informations']];
+  const max = Math.max(1, ...p.daily.map((d) => d.gross));
+  let body = '';
+  if (PROF_TAB === 'gains') body = `<div class="scroll"><table><tr><th>Période</th><th class="n">Ventes</th><th class="n">Montant vendu</th><th class="n">Commission sur ses ventes</th>${showTeam ? '<th class="n">Part sur son équipe</th>' : ''}${showZone ? '<th class="n">Commission zone</th>' : ''}${showAp ? '<th class="n">Clients apportés</th>' : ''}<th class="n">Total gagné</th></tr>
+      ${p.periods.map((x) => `<tr><td><b>${esc(x.label)}</b></td><td class="n">${x.sales}</td><td class="n">${F(x.gross)}</td><td class="n">${F(x.own)}</td>${showTeam ? `<td class="n">${F(x.team)}</td>` : ''}${showZone ? `<td class="n">${F(x.zone)}</td>` : ''}${showAp ? `<td class="n">${F(x.apport)}</td>` : ''}<td class="n"><b style="color:var(--ok)">${F(x.gains)}</b></td></tr>`).join('')}</table></div>
+    <p class="note">Commission sur ses ventes : ${p.commission_pct} % de ce qu'il vend lui-même.${showTeam ? ' Part sur son équipe : la différence de commission sur les ventes de ses revendeurs.' : ''}${showZone ? ' Commission zone : sa part sur les ventes de la zone.' : ''}</p>`;
+  if (PROF_TAB === 'ventes') body = `<h4 style="margin:0">Ses ventes des 30 derniers jours</h4>
+    <div class="pbars">${p.daily.map((d) => `<div title="${d.day} : ${F(d.gross)} vendus, ${F(d.gains)} gagnés" style="height:${Math.round(d.gross / max * 100)}%"><i style="height:${d.gross ? Math.round(d.gains / d.gross * 100) : 0}%"></i></div>`).join('')}</div>
+    <p class="note" style="margin-top:6px">Clair : montant vendu chaque jour. Foncé : ce qu'il a gagné. Survole une barre pour le détail.</p>
+    <h4>Par forfait (30 jours)</h4><table><tr><th>Forfait</th><th class="n">Ventes</th><th class="n">Montant</th><th class="n">Sa commission</th></tr>
+      ${p.byPlan.map((b) => `<tr><td>${esc(b.label)}</td><td class="n">${b.n}</td><td class="n">${F(b.gross)}</td><td class="n">${F(b.own)}</td></tr>`).join('') || '<tr><td class="muted">Aucune vente ces 30 jours.</td></tr>'}</table>`;
+  if (PROF_TAB === 'acces') body = `<div class="pacc">${p.access.map((a) => `<div class="${a.on ? 'y' : 'n'}">${a.on ? '✓' : '✗'} ${esc(a.label)}</div>`).join('')}</div>
+    <div class="pgrid" style="margin-top:12px"><div><span>Forfaits qu'il peut vendre</span><b>${p.limits.pricings ? esc(p.limits.pricings.join(', ') || 'aucun') : 'tous'}</b></div>
+      <div><span>Plafond de vente par jour</span><b>${p.limits.daily_limit ? F(p.limits.daily_limit) : 'aucun'}</b></div><div><span>Découvert autorisé</span><b>${p.limits.overdraft ? F(p.limits.overdraft) : 'aucun'}</b></div></div>
+    ${p.is_manager ? '' : `<p style="margin-top:12px"><button type="button" class="small ghost" data-rperm="${p.id}" id="profPerm">Modifier ses droits</button></p>`}`;
+  if (PROF_TAB === 'mouv') body = `<div class="scroll"><table>${mv.length ? '<tr><th>Date</th><th>Mouvement</th><th>Détail</th><th class="n">Montant</th><th class="n">Solde après</th></tr>' + mv.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${MOVE[m.kind] || esc(m.kind)}</td><td>${esc(m.note || '')}${m.code ? ' · <span class="code" style="font-size:13px">' + esc(m.code) + '</span>' : ''}</td>
+      ${m.kind === 'wave' ? `<td class="n">${F(m.paid)} payés par Wave</td><td class="n muted">inchangé</td>` : `<td class="n" style="color:var(--${m.amount > 0 ? 'ok' : 'txt'})">${m.amount > 0 ? '+' : ''}${F(m.amount)}</td><td class="n">${F(m.balance_after)}</td>`}</tr>`).join('') : '<tr><td class="empty">Aucun mouvement.</td></tr>'}</table></div>`;
+  if (PROF_TAB === 'infos') body = `<div class="pgrid">${[['Nom et prénom', esc(p.name)], ['Numéro', p.phone ? '+' + esc(p.phone) : '—'], ['Identifiant WiFi Pro', `<span class="code">${esc(p.login)}</span>`],
+      ['Rôle', esc(p.level)], ['Rattaché à', esc(p.parent || 'toi directement')], ['Commission', p.commission_pct + ' %'], ['Numéro Wave', esc(p.wave_number || '—')], ['Code vendeur (QR)', esc(p.ref_code || '—')],
+      ['Compte créé le', dt(p.created_at)], ['Dernière connexion', dt(p.last_seen_at)], ['Téléphones connectés', p.devices], ['État', p.active ? 'actif' : '<b style="color:var(--bad)">suspendu</b>']]
+      .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>
+    ${p.subs.length ? `<h4>Son équipe (${p.subs.length})</h4><div class="pacc">${p.subs.map((x) => `<div><a href="#" class="rsname" data-rprof="${x.id}"><b>${esc(x.name)}</b></a> · ${x.pct} %${x.active ? '' : ' · <span style="color:var(--bad)">suspendu</span>'}</div>`).join('')}</div>` : ''}`;
+  const tel = String(p.phone || '').replace(/\D/g, '');
+  $('rsProf').innerHTML = `<div class="phead"><div class="pav">${esc((p.name || '?')[0].toUpperCase())}</div>
+      <div style="flex:1;min-width:200px"><h3 style="margin:0">${esc(p.name)} ${p.active ? '' : '<span class="chip bad">suspendu</span>'}</h3>
+        <div class="muted">${esc(p.level)} · ${p.phone ? '+' + esc(p.phone) : 'sans numéro'} · <span class="code">${esc(p.login)}</span></div></div>
+      ${tel ? `<a class="btnlike small ghost" href="tel:+${tel}">Appeler</a> <a class="btnlike small ghost" href="https://wa.me/${tel}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+      <button type="button" class="small ghost" id="profX">Fermer</button></div>
+    <div class="pkpis"><div><small>Solde</small><b style="color:var(--${p.balance < 0 ? 'bad' : 'txt'})">${F(p.balance)}</b></div><div><small>Commission</small><b>${p.commission_pct} %</b></div>
+      <div><small>Gagné aujourd'hui</small><b>${F(per.today.gains)}</b></div><div><small>Gagné ce mois-ci</small><b>${F(per.month.gains)}</b></div><div><small>Gagné depuis le début</small><b>${F(per.all.gains)}</b></div>
+      <div><small>Vendu ce mois-ci</small><b>${F(per.month.gross)}</b></div></div>
+    <div class="ptabs">${tabs.map(([k, l]) => `<button type="button" class="small ${PROF_TAB === k ? 'on' : ''}" data-ptab="${k}">${l}</button>`).join('')}</div>${body}`;
+}
+$('rsProf').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-ptab]'); if (t) { PROF_TAB = t.dataset.ptab; renderProf(); return; }
+  if (e.target.closest('#profX')) { $('rsProf').hidden = true; PROF = null; return; }
+  const pr = e.target.closest('[data-rprof]'); if (pr) { e.preventDefault(); showProf(pr.dataset.rprof).catch(oops); return; }
+  if (e.target.closest('#profPerm')) { const b = document.querySelector(`#rsTbl [data-rperm="${PROF.p.id}"]`); if (b) b.click(); }
+});
+$('rsTbl').addEventListener('click', (e) => { const a = e.target.closest('[data-rprof]'); if (a) { e.preventDefault(); PROF_TAB = 'gains'; showProf(a.dataset.rprof).catch(oops); } });
 $('rsTbl').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const id = b.dataset.rcredit || b.dataset.ract || b.dataset.rpw || b.dataset.rhist || b.dataset.rperm || b.dataset.runder; if (!id) return;

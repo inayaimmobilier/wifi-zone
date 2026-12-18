@@ -872,9 +872,10 @@
         <div class="kv"><span>Solde</span><b>${F(r.balance)}</b><span>Aujourd'hui</span><b>${F(r.today)}</b><span>30 jours</span><b>${F(r.month)} (${N(r.month_sales)})</b>
           <span>Sa commission 30 j</span><b>${F(r.month_commission)}</b>${r.perms?.subs ? `<span>Sa part sur détaillants</span><b>${F(r.month_share)}</b>` : ''}<span>Vu</span><b>${ago(r.last_seen_at)}</b></div>
         <label class="f">Créditer son solde (montant reçu, négatif = retrait)</label><input class="in" id="ca" type="number" inputmode="numeric" placeholder="Ex : 10000">
-        <div class="stack"><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>Nouveau mot de passe</button>
+        <div class="stack"><button class="btn soft" data-prof>Fiche complète : gains, commissions, accès, mouvements</button><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>Nouveau mot de passe</button>
           <button class="btn ghost" data-pu>${r.perms?.purchases ? '✓ Voit la liste des achats : retirer' : 'Donner accès à la liste des achats'}</button>
           <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? 'Suspendre' : 'Réactiver'}</button></div>`, (el, close) => {
+        $('[data-prof]', el).onclick = () => { close(); sellerId = r.id; sellerTab = 'gains'; go('resellers', 'seller'); };
         $('[data-pu]', el).onclick = async () => { const on = !r.perms?.purchases;
           try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, perms: { purchases: on } } }); close(); toast(on ? 'Accès à la liste des achats donné ✓' : 'Accès à la liste des achats retiré'); VIEWS.resellers(v); } catch (x) { oops(x); } };
         $('[data-c]', el).onclick = async () => { const amt = parseInt($('#ca', el).value, 10); if (!amt) return toast('Entre un montant', true);
@@ -883,6 +884,41 @@
         $('[data-a]', el).onclick = async () => { try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, active: !r.active } }); close(); toast('Enregistré ✓'); VIEWS.resellers(v); } catch (x) { oops(x); } };
       });
     };
+  };
+
+  // ---------- fiche complète d'un vendeur / du gérant (gains et commissions par période, accès, mouvements)
+  let sellerId = null, sellerTab = 'gains';
+  VIEWS.seller = async (v) => {
+    if (!sellerId) return go('resellers');
+    const [p, mv] = await Promise.all([api(`/resellers/${sellerId}/profile?${zq()}`), api(`/resellers/${sellerId}/moves?${zq()}`)]);
+    setTitle(p.name, p.level);
+    const per = Object.fromEntries(p.periods.map((x) => [x.key, x])), tel = String(p.phone || '').replace(/\D/g, '');
+    const showTeam = p.subs.length || p.periods.some((x) => x.team), showZone = p.is_manager || p.periods.some((x) => x.zone), showAp = p.periods.some((x) => x.apport);
+    const MK = { credit: 'Solde rechargé', retrait: 'Retrait', vente: 'Vente', recharge: 'Recharge compte', apport: 'Client apporté (QR code)', commission: 'Part sur une vente de son équipe', zone: 'Commission sur une vente de la zone', transfert: 'Transfert', reprise: 'Reprise', wave: 'Vente payée par Wave' };
+    let body = '';
+    if (sellerTab === 'gains') body = p.periods.map((x) => `<div class="card mb-10"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><b>${esc(x.label)}</b><b style="color:var(--ok, #1E8A5E)">${F(x.gains)} gagnés</b></div>
+        <div class="kv mt-8"><span>Ventes</span><b>${x.sales} · ${F(x.gross)}</b><span>Commission sur ses ventes</span><b>${F(x.own)}</b>${showTeam ? `<span>Part sur son équipe</span><b>${F(x.team)}</b>` : ''}${showZone ? `<span>Commission zone</span><b>${F(x.zone)}</b>` : ''}${showAp ? `<span>Clients apportés</span><b>${F(x.apport)}</b>` : ''}</div></div>`).join('');
+    if (sellerTab === 'ventes') body = `<div class="sec-title">Par forfait (30 jours)</div><div class="list">${p.byPlan.map((b) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(b.label)}</b><span>${b.n} vente(s) · sa commission ${F(b.own)}</span></div><div class="rt"><b>${F(b.gross)}</b></div></div>`).join('') || '<p class="note">Aucune vente ces 30 jours.</p>'}</div>
+      <div class="sec-title mt-14">Jour par jour (30 jours)</div><div class="list">${p.daily.filter((d) => d.gross || d.gains).reverse().map((d) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(d.day.split('-').reverse().join('/'))}</b><span>gagné ${F(d.gains)}</span></div><div class="rt"><b>${F(d.gross)}</b><span class="note">vendu</span></div></div>`).join('') || '<p class="note">Rien ces 30 jours.</p>'}</div>`;
+    if (sellerTab === 'acces') body = `<div class="list">${p.access.map((a) => `<div class="item" style="cursor:default"><div class="tx"><b style="${a.on ? '' : 'opacity:.55'}">${a.on ? '✓' : '✗'} ${esc(a.label)}</b></div></div>`).join('')}</div>
+      <div class="kv mt-12"><span>Forfaits qu'il peut vendre</span><b>${p.limits.pricings ? esc(p.limits.pricings.join(', ') || 'aucun') : 'tous'}</b><span>Plafond par jour</span><b>${p.limits.daily_limit ? F(p.limits.daily_limit) : 'aucun'}</b><span>Découvert autorisé</span><b>${p.limits.overdraft ? F(p.limits.overdraft) : 'aucun'}</b></div>`;
+    if (sellerTab === 'mouv') body = `<div class="list">${mv.map((m) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(MK[m.kind] || m.kind)}</b><span>${dt(m.created_at)}${m.note ? ' · ' + esc(m.note) : ''}${m.code ? ' · ' + esc(m.code) : ''}</span></div>
+      <div class="rt">${m.kind === 'wave' ? `<b>${F(m.paid)}</b><span class="note">par Wave</span>` : `<b style="color:${m.amount > 0 ? 'var(--ok, #1E8A5E)' : 'inherit'}">${m.amount > 0 ? '+' : ''}${F(m.amount)}</b><span class="note">solde ${F(m.balance_after)}</span>`}</div></div>`).join('') || '<p class="note">Aucun mouvement.</p>'}</div>`;
+    if (sellerTab === 'infos') body = `<div class="kv"><span>Nom et prénom</span><b>${esc(p.name)}</b><span>Numéro</span><b>${p.phone ? '+' + esc(p.phone) : '—'}</b><span>Identifiant</span><b class="code">${esc(p.login)}</b>
+      <span>Rôle</span><b>${esc(p.level)}</b><span>Rattaché à</span><b>${esc(p.parent || 'toi directement')}</b><span>Commission</span><b>${p.commission_pct} %</b><span>Numéro Wave</span><b>${esc(p.wave_number || '—')}</b>
+      <span>Code vendeur</span><b>${esc(p.ref_code || '—')}</b><span>Créé le</span><b>${dt(p.created_at)}</b><span>Dernière connexion</span><b>${p.last_seen_at ? dt(p.last_seen_at) : '—'}</b><span>Téléphones connectés</span><b>${p.devices}</b><span>État</span><b>${p.active ? 'actif' : 'suspendu'}</b></div>
+      ${p.subs.length ? `<div class="sec-title mt-14">Son équipe (${p.subs.length})</div><div class="list">${p.subs.map((x) => `<div class="item" data-sub="${x.id}"><div class="tx"><b>${esc(x.name)}</b><span>${x.pct} %${x.active ? '' : ' · suspendu'}</span></div></div>`).join('')}</div>` : ''}`;
+    const T = [['gains', 'Gains'], ['ventes', 'Ventes'], ['acces', 'Accès'], ['mouv', 'Mouvements'], ['infos', 'Infos']];
+    v.innerHTML = `${back('Revendeurs')}
+      <div class="card mb-12"><div style="display:flex;justify-content:space-between;gap:10px"><div><b style="font-size:20px">${esc(p.name)}</b> ${p.active ? '' : '<span class="badge b-bad">suspendu</span>'}<div class="note">${esc(p.level)} · ${p.commission_pct} %</div></div>
+        <div style="text-align:right"><b>${F(p.balance)}</b><div class="note">solde</div></div></div>
+        ${tel ? `<div class="grid2 mt-10"><a class="btn tdn" href="tel:+${tel}">${I('phone')} Appeler</a><a class="btn wa tdn" href="https://wa.me/${tel}" target="_blank" rel="noopener">WhatsApp</a></div>` : ''}
+        <div class="kv mt-10"><span>Gagné aujourd'hui</span><b>${F(per.today.gains)}</b><span>Gagné ce mois-ci</span><b>${F(per.month.gains)}</b><span>Gagné depuis le début</span><b>${F(per.all.gains)}</b><span>Vendu ce mois-ci</span><b>${F(per.month.gross)}</b></div></div>
+      <div class="mb-12" style="display:flex;gap:6px;flex-wrap:wrap">${T.map(([k, l]) => `<button class="btn ${sellerTab === k ? '' : 'ghost'} sm" style="width:auto" data-st="${k}">${l}</button>`).join('')}</div>${body}`;
+    bindBack(v);
+    $('[data-back]', v).onclick = () => go('resellers');
+    $$('[data-st]', v).forEach((b) => { b.onclick = () => { sellerTab = b.dataset.st; VIEWS.seller(v); }; });
+    $$('[data-sub]', v).forEach((b) => { b.onclick = () => { sellerId = +b.dataset.sub; sellerTab = 'gains'; VIEWS.seller(v); window.scrollTo(0, 0); }; });
   };
 
   // ---------- forfaits (gérant)
