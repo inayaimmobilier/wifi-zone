@@ -282,7 +282,17 @@
       return false;
     });
     const q = $('[data-q]', el); q.textContent = 'Déconnexion';
-    q.onclick = (e) => { e.stopPropagation(); locked = false; el.remove(); store.set(PIN_KEY, null); logout('', true); };
+    // Déconnexion en 2 touches : la 1re demande confirmation (évite une déconnexion par mégarde), la 2e (dans les 5 s) déconnecte
+    let armed = null;
+    q.onclick = (e) => {
+      e.stopPropagation();
+      if (!armed) {
+        q.textContent = 'Sûr ? Retoucher'; q.style.color = '#ff6b5a';
+        armed = setTimeout(() => { armed = null; q.textContent = 'Déconnexion'; q.style.color = ''; }, 5000);
+        return;
+      }
+      clearTimeout(armed); locked = false; el.remove(); store.set(PIN_KEY, null); logout('', true);
+    };
   }
   function setPin(forced) {
     const first = pinPad(forced ? 'Choisis ton code de verrouillage' : 'Nouveau code PIN', forced ? '4 chiffres, demandés à chaque retour dans WiFi Pro. Ne le donne à personne.' : 'Choisis 4 chiffres', async (p1) => {

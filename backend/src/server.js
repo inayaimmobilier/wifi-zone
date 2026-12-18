@@ -5117,12 +5117,20 @@ app.get('/api/alerts/feed', limiter(60_000, 30, 400), async (req, res) => {
       from payments p join zones z on z.id=p.zone_id
      where p.manual and p.status='pending' and p.created_at > $1 and p.created_at <= $2
      order by at limit 30`, [since, now]);
+  const { rows: urg } = await db.query(`select a.id, a.message, a.created_at, z.name as zone from alerts a join zones z on z.id=a.zone_id
+      where a.kind='wavebiz_down' and a.resolved_at is null`).catch(() => ({ rows: [] }));
+  const REP = 15 * 60e3, urgent = [];
+  for (const a of urg) {
+    const t0 = new Date(a.created_at).getTime(), slot = Math.floor((now - t0) / REP), at = t0 + slot * REP;
+    if (at > since.getTime() && at <= now.getTime()) urgent.push({ id: `${a.id}:u${slot}`, urgent: true, title: `🚨 URGENT · Wave Business déconnecté · ${a.zone}`,
+      body: (slot ? `Toujours déconnecté depuis ${Math.round((now - t0) / 60e3)} min. ` : '') + a.message });
+  }
   const F0 = (n) => Number(n || 0).toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ') + ' F';
-  res.json({ now: now.toISOString(), events: rows.map((e) => e.kind === 'sale'
+  res.json({ now: now.toISOString(), events: [...urgent, ...rows.map((e) => e.kind === 'sale'
     ? { id: e.id + ':s', title: `💰 Vente ${F0(e.amount)} · ${e.label || ''}`,
         body: [METHOD_NAME[e.method] || e.method || 'Paiement', e.reviewed_by === 'Wave Business (auto)' ? 'vérifié automatiquement' : e.reviewed_by ? 'validé par ' + e.reviewed_by : null,
           e.seller ? 'vendeur ' + e.seller : null, e.status === 'paid_no_stock' ? '⚠️ plus de code en stock' : null, e.zone].filter(Boolean).join(' · ') }
-    : { id: e.id + ':w', title: `🔔 Un client attend son ticket · ${F0(e.amount)}`, body: `${e.label || ''} · ${METHOD_NAME[e.method] || 'Wave'} · à vérifier · ${e.zone}` }) });
+    : { id: e.id + ':w', title: `🔔 Un client attend son ticket · ${F0(e.amount)}`, body: `${e.label || ''} · ${METHOD_NAME[e.method] || 'Wave'} · à vérifier · ${e.zone}` })] });
 });
 
 // ---------------------------------------------------------------- WAVE BUSINESS CONNECTÉ
@@ -5170,12 +5178,15 @@ app.post('/api/admin/wavebiz/sms', async (req, res) => {
     WB_PENDING.delete(zone);
     const w = { mobile: p.mobile, business: v.business, wallet: v.wallet, sid: wavebiz.seal(v.sid), at: new Date().toISOString(), err: null, matched: 0 };
     await db.query('update zones set wavebiz=$2 where id=$1', [zone, JSON.stringify(w)]);
+    const { rows: [zz] } = await db.query('select id, name from zones where id=$1', [zone]);
+    if (zz) await clear(zz, 'wavebiz_down', 'Wave Business reconnecté : les paiements Wave sont de nouveau validés tout seuls.').catch(() => {});
     wbCheck().catch(() => {});
     res.json({ ok: true, ...wbView(w) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.delete('/api/admin/wavebiz', async (req, res) => {
   WB_PENDING.delete(req.query.zone);
+  await db.query("update alerts set resolved_at=now() where zone_id=$1 and kind='wavebiz_down' and resolved_at is null", [req.query.zone]).catch(() => {});   // déconnexion voulue : pas d'alarme
   await db.query('update zones set wavebiz=null where id=$1', [req.query.zone]).catch(() => {});
   res.json({ ok: true });
 });
@@ -5208,7 +5219,7 @@ async function wbCheck() {
       const w = z.wavebiz, sid = wavebiz.open(w.sid);
       const off = async (msg) => {
         await db.query("update zones set wavebiz = wavebiz - 'sid' || jsonb_build_object('err', $2::text) where id=$1", [z.id, msg]);
-        notify(`⚠️ Wave Business déconnecté — ${z.name}\n${msg}\nReconnecte-le dans le tableau de bord → Paiements par lien : en attendant, valide les paiements Wave à la main.`, z.id).catch(() => {});
+        await raise(z, 'wavebiz_down', 'bad', `Wave Business DÉCONNECTÉ (${msg}) : les paiements Wave ne sont plus validés tout seuls. Reconnecte-le tout de suite (Paiements par lien) ; en attendant, valide les paiements Wave à la main.`).catch(() => {});
       };
       if (!sid) { await off('Session illisible (mot de passe gérant changé ?)'); continue; }
       await db.query(`update payments set status='cancelled', completed_at=now(), review_note=$2 where zone_id=$1 and manual and method='WAVE' and status='pending'
@@ -5216,8 +5227,8 @@ async function wbCheck() {
       const { rows: pend } = await db.query(`select id, coalesce(due, amount) as amount, due, reseller_id, phone, pay_phone, payer_at, created_at from payments where zone_id=$1 and manual
           and (status='pending' or (status='cancelled' and review_note in ($2, $3)))
           and method='WAVE' and wave_tx is null and created_at > now() - interval '24 hours' order by created_at`, [z.id, WB_EXPIRED, WB_DUP]);
-      // sans paiement en attente : on vérifie quand même la session toutes les 30 min (alerte si elle a expiré)
-      if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 30 * 60e3) continue;
+      // sans paiement en attente : on vérifie quand même la session toutes les 10 min (alerte d'urgence si elle a expiré)
+      if (!pend.length && w.ok_at && Date.now() - new Date(w.ok_at) < 10 * 60e3) continue;
       let got;
       try { got = await wavebiz.received(w.mobile, sid, w.wallet, pend.length ? new Date(pend[0].created_at) - 15 * 60e3 : Date.now() - 3600e3); }
       catch (e) {
