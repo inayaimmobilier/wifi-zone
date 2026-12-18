@@ -298,6 +298,17 @@ nav a .badge{border-radius:3px;font-family:var(--fd);font-size:12px}
 .router{border-radius:4px}
 .pagehead h2{font:700 22px/1.1 var(--fd);letter-spacing:.02em;text-transform:uppercase}
 .card{border-radius:8px}
+.rsdanger{border:2px solid var(--bad)}
+.rsdanger h3{color:var(--bad)}
+.rsrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.rssecs{display:grid;gap:8px;margin-top:14px}
+.rssecs label,.rsall{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.rssecs label small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.rsall{margin-top:8px;border-color:var(--bad);background:var(--badbg)}
+.rsbox{margin-top:16px;padding:14px;border-radius:10px;background:var(--badbg);border:1px solid color-mix(in srgb,var(--bad) 30%,transparent)}
+.rsbox ul{margin:6px 0 10px 18px;padding:0}
+.rsphrase{font:700 20px ui-monospace,monospace;letter-spacing:.06em;color:var(--bad);user-select:none}
+button.rsgo{background:var(--bad)}button.rsgo:hover{background:var(--bad);filter:brightness(.92)}
 .card h3{font:700 13px var(--fd);letter-spacing:.12em;color:var(--txt)}
 [data-go]:hover{border-color:var(--txt);box-shadow:0 0 0 1px var(--txt) inset;transform:none}
 .kpi::after{opacity:1}
@@ -1144,6 +1155,24 @@ th:first-child,th:last-child{border-radius:0}
       </div>
     </section>
 
+    <!-- ===================== RÉINITIALISATION ===================== -->
+    <section class="page" id="p-reset">
+      <div class="pagehead"><h2>Réinitialisation</h2></div>
+      <div class="card rsdanger">
+        <h3>⚠️ Effacer des données</h3>
+        <p class="note" style="margin-top:0">Pour repartir à zéro après les essais. <b>La configuration n'est jamais touchée</b> : zones, forfaits, routeurs, vendeurs, codes, publicités et promos restent en place.
+          Une <b>copie de secours</b> de tout ce qui est effacé est gardée 30 jours : tu peux la remettre en place en bas de cette page.</p>
+        <div class="rsrow"><label for="rsZone"><b>Zone</b></label><select id="rsZone" style="max-width:320px"></select></div>
+        <div id="rsSecs" class="rssecs"></div>
+        <label class="rsall"><input type="checkbox" id="rsAll"> <b>Tout réinitialiser</b> (toutes les parties ci-dessus)</label>
+        <div style="margin-top:14px"><button type="button" id="rsPrev" class="ghost">Voir ce qui sera effacé</button></div>
+        <div id="rsStep" hidden></div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>Copies de secours (30 jours)</h3>
+        <p class="note" style="margin-top:0">Remet en place tout ce qu'une réinitialisation a effacé. Il faut retaper ton mot de passe.</p>
+        <div class="rsrow"><input type="password" id="rsBkPw" placeholder="Mot de passe du gérant" autocomplete="current-password" style="max-width:260px"></div>
+        <div class="tblwrap"><table id="rsBk"></table></div></div>
+    </section>
     <!-- ===================== TOUTES LES ZONES ===================== -->
     <section class="page" id="p-zones">
       <div class="pagehead"><h2>Toutes mes zones Wi-Fi</h2><div class="tools"><button type="button" id="newBtn2">＋ Ajouter une zone</button></div></div>
@@ -1190,7 +1219,7 @@ const PAGES = [
   ['#','Ventes'], ['sales','wallet','Ventes'], ['purchases','wallet','Achats & validations'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['netdev','users','Tous les appareils'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
-  ['#','Administration'], ['journal','activity','Historique'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'],
+  ['#','Administration'], ['journal','activity','Historique'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'], ['reset','shield','Réinitialisation'],
 ];
 // Icônes au trait (même style partout)
 const ICO = {
@@ -1379,6 +1408,7 @@ async function loadPage(auto) {
     if (PAGE === 'devices') await loadDevices();
     if (PAGE === 'netdev') await loadNetdev();
     if (PAGE === 'purchases') await loadPurchases();
+    if (PAGE === 'reset' && !auto) await loadReset();
     if (PAGE === 'sites') await loadSites();
     if (PAGE === 'support') await loadSupport();
     if (PAGE === 'journal' && (!auto || (!J.more && !document.activeElement?.closest('#p-journal')))) await loadJournal();
@@ -2100,6 +2130,78 @@ const PU_ST = { todo: ['À valider', 'pending'], wait: ['En attente de l\'opéra
   refused: ['Refusé', 'bad'], failed: ['Échoué', 'bad'], cancelled: ['Annulé / abandonné', 'cancelled'] };
 const PU_TABS = [['all', 'Tous'], ['todo', 'À valider'], ['ok', 'Validés'], ['nostock', 'Sans code'], ['ko', 'Refusés / échoués'], ['wait', 'En attente'], ['cancelled', 'Annulés']];
 const puIn = (x, f) => f === 'all' || (f === 'ko' ? ['refused', 'failed'].includes(x.state) : x.state === f);
+// ---------- Réinitialisation (barrières : aperçu, phrase à recopier, mot de passe, 15 s d'attente, copie de secours)
+let RZ = null, RZ_T = null;
+const RZ_TBL = { payments: 'ventes, achats et tentatives', reseller_moves: 'mouvements de solde des vendeurs', support_threads: 'conversations clients', support_msgs: 'messages clients',
+  support_files: 'fichiers envoyés', team_threads: 'conversations d\'équipe', team_msgs: 'messages d\'équipe', clients: 'comptes clients', client_ids: 'connexions de comptes clients',
+  alerts: 'alertes', usage_hourly: 'relevés de consommation (heures)', usage_daily: 'relevés de consommation (jours)', router_samples: 'points de courbe du routeur', ad_stats: 'statistiques des publicités' };
+async function loadReset() {
+  RZ = await api('/reset/info');
+  const keep = $('rsZone').value;
+  $('rsZone').innerHTML = ZONES.map((z) => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join('') + '<option value="all">⚠️ Toutes les zones</option>';
+  $('rsZone').value = keep || ZID;
+  if (!$('rsSecs').children.length) $('rsSecs').innerHTML = RZ.sections.map((x) => `<label><input type="checkbox" data-rs="${x.key}"><span><b>${esc(x.label)}</b><small>${esc(x.desc)}</small></span></label>`).join('');
+  $('rsBk').innerHTML = RZ.backups.length ? '<tr><th>N°</th><th>Date</th><th>Zone</th><th>Effacé</th><th></th></tr>' + RZ.backups.map((b) => {
+    const tot = (b.summary || []).reduce((a, x) => a + x.rows.reduce((u, r) => u + r[1], 0), 0);
+    return `<tr><td>${b.id}</td><td>${dt(b.created_at)}</td><td>${b.all_zones ? 'Toutes les zones' : esc(b.zones || '—')}</td>
+      <td>${esc((b.summary || []).map((x) => x.label).join(', '))} · ${tot} élément(s)</td>
+      <td>${b.restored_at ? '<span class="chip">Remise en place ' + dt(b.restored_at) + '</span>' : `<button type="button" class="small ghost" data-rsback="${b.id}">Remettre en place</button>`}</td></tr>`;
+  }).join('') : '<tr><td class="muted">Aucune réinitialisation ces 30 derniers jours.</td></tr>';
+}
+function rsCancel() { clearInterval(RZ_T); $('rsStep').hidden = true; $('rsStep').innerHTML = ''; $('rsPrev').disabled = false; }
+$('rsAll').onchange = () => { document.querySelectorAll('[data-rs]').forEach((c) => { c.checked = $('rsAll').checked; }); rsCancel(); };
+$('rsSecs').addEventListener('change', () => { $('rsAll').checked = [...document.querySelectorAll('[data-rs]')].every((c) => c.checked); rsCancel(); });
+$('rsZone').onchange = rsCancel;
+$('rsPrev').onclick = async () => {
+  try {
+    const sections = [...document.querySelectorAll('[data-rs]:checked')].map((c) => c.dataset.rs), zone = $('rsZone').value;
+    const d = await api('/reset/preview', { method: 'POST', body: JSON.stringify({ zone, sections }) });
+    const where = zone === 'all' ? `TOUTES LES ZONES (${d.zone_count})` : esc($('rsZone').selectedOptions[0].textContent);
+    $('rsPrev').disabled = true;
+    $('rsStep').innerHTML = `<div class="rsbox"><b>Zone : ${where}</b>${d.counts.map((x) => `<div style="margin-top:10px"><b>${esc(x.label)}</b><ul>${
+        x.rows.filter((r) => r[1]).map((r) => `<li>${r[1]} ${esc(RZ_TBL[r[0]] || r[0])}</li>`).join('') || '<li>rien à effacer</li>'}${
+        x.key === 'sales' && x.gross ? `<li><b>${x.sales_ok} vente(s) réussie(s) pour ${F(x.gross)}</b> retirée(s) du chiffre d'affaires</li>` : ''}${
+        x.key === 'sales' && x.sellers ? `<li>solde de ${x.sellers} vendeur(s) remis à 0 (total actuel ${F(x.balances)})</li>` : ''}</ul></div>`).join('')}
+      <p style="margin:12px 0 6px">Pour confirmer, recopie exactement : <span class="rsphrase">${esc(d.phrase)}</span></p>
+      <div class="rsrow" style="margin-top:6px"><input id="rsPhrase" autocomplete="off" placeholder="Phrase de confirmation" style="max-width:220px">
+        <input id="rsPw" type="password" autocomplete="current-password" placeholder="Mot de passe du gérant" style="max-width:220px"></div>
+      <div class="rsrow"><button type="button" class="rsgo" id="rsGo" disabled>Effacer définitivement</button><button type="button" class="ghost" id="rsNo">Annuler</button>
+        <span class="muted" id="rsWait"></span></div></div>`;
+    $('rsStep').hidden = false;
+    let left = d.wait_s;
+    const upd = () => {
+      const okP = $('rsPhrase').value.trim().toUpperCase().replace(/\s+/g, ' ') === d.phrase, okW = $('rsPw').value.length > 0;
+      $('rsWait').textContent = left > 0 ? `Relis bien la liste : bouton disponible dans ${left} s` : !okP ? 'Recopie la phrase de confirmation' : !okW ? 'Tape ton mot de passe' : '';
+      $('rsGo').disabled = left > 0 || !okP || !okW;
+    };
+    upd(); RZ_T = setInterval(() => { left--; upd(); if (left <= 0) clearInterval(RZ_T); }, 1000);
+    $('rsPhrase').oninput = upd; $('rsPw').oninput = upd;
+    $('rsPhrase').onpaste = (e) => e.preventDefault();   // à taper soi-même
+    $('rsNo').onclick = rsCancel;
+    $('rsGo').onclick = async () => {
+      if (!confirm('Dernière vérification : effacer ces données ? (une copie de secours est gardée 30 jours)')) return;
+      $('rsGo').disabled = true;
+      try {
+        const x = await api('/reset', { method: 'POST', body: JSON.stringify({ id: d.id, phrase: $('rsPhrase').value, password: $('rsPw').value }) });
+        rsCancel(); document.querySelectorAll('[data-rs]').forEach((c) => { c.checked = false; }); $('rsAll').checked = false;
+        alert(`Réinitialisation faite : ${x.deleted} élément(s) effacé(s). Copie de secours n° ${x.backup} gardée 30 jours.`);
+        STATS = null; await loadReset();
+      } catch (e) { oops(e); if (/expiré|annulé/.test(e.message)) rsCancel(); else upd(); }
+    };
+  } catch (e) { oops(e); }
+};
+$('rsBk').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-rsback]'); if (!b) return;
+  if (!$('rsBkPw').value) { alert('Tape d\'abord ton mot de passe au-dessus de la liste.'); $('rsBkPw').focus(); return; }
+  if (!confirm('Remettre en place la copie n° ' + b.dataset.rsback + ' ? Les données effacées reviennent.')) return;
+  b.disabled = true;
+  try {
+    const x = await api('/reset/backups/' + b.dataset.rsback + '/restore', { method: 'POST', body: JSON.stringify({ password: $('rsBkPw').value }) });
+    $('rsBkPw').value = '';
+    alert(`Copie remise en place : ${x.restored} élément(s) revenu(s)` + (x.skipped ? `, ${x.skipped} impossible(s) (forfait ou code supprimé depuis).` : '.'));
+    await loadReset();
+  } catch (x) { b.disabled = false; oops(x); }
+});
 async function loadPurchases() {
   const zid = ZID, d = await api('/purchases?zone=' + encodeURIComponent(zid) + '&days=' + $('puDays').value);
   if (zid !== ZID) return;

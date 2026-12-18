@@ -4286,7 +4286,7 @@ const J_WHAT = { zones: 'Zone', equipments: 'Équipement', commands: 'Commande r
   sell: 'Vente au comptoir', clients: 'Client Mon Wi-Fi', accounts: 'Compte client', resellers: 'Revendeur', resolve: 'Paiement', recheck: 'Paiement',
   pricing: 'Forfait', paper: 'Tickets papier', tickets: 'Codes', codes: 'Codes', recharge: 'Recharge de compte', subs: 'Détaillant',
   sessions: 'Appareils connectés', logout: 'Déconnexion' };
-const J_SKIP = /\/(typing|preview|login)$|^\/alerts\/device$|^\/support\/[^/]+$/;
+const J_SKIP = /^\/reset(\/|$)|\/(typing|preview|login)$|^\/alerts\/device$|^\/support\/[^/]+$/;
 const J_HIDE = /pass|pin|secret|token|key|image|proof|otp|sid|video|data|html|file/i;
 const J_KEY = { name: 'nom', phone: 'numéro', mobile: 'numéro', login: 'identifiant', amount: 'montant', note: 'note', label: 'nom', price: 'prix',
   code: 'code', codes: 'codes', action: 'décision', reason: 'motif', days: 'jours', hours: 'heures', count: 'nombre', qty: 'quantité', mac: 'appareil',
@@ -5054,6 +5054,156 @@ app.get('/api/admin/wave', async (req, res) => res.json(await WAVE.list(req.quer
 // ---------------------------------------------------------------- ACHATS : tous les achats et tentatives d'achat
 // Pour chacun : état (à valider, validé, refusé, échoué, en attente, annulé), dates, et comment il a été validé
 // (automatiquement : paiement en ligne, Wave Business ; ou à la main : par qui).
+// ---------------------------------------------------------------- RÉINITIALISATION (gérant, tableau de bord uniquement)
+// Efface des données d'activité d'une zone ou de toutes les zones (par ex. les ventes faites pendant les essais).
+// Barrières contre les accidents :
+//   1. tableau de bord seulement (pas depuis l'application WiFi Pro) ;
+//   2. aperçu obligatoire de ce qui sera effacé, avec une phrase de confirmation tirée au hasard à recopier ;
+//   3. mot de passe du gérant retapé (les erreurs comptent dans le blocage de 30 minutes) ;
+//   4. au moins 15 secondes entre l'aperçu et l'effacement, aperçu valable 10 minutes et une seule fois ;
+//   5. copie de secours automatique, gardée 30 jours, qui permet de tout remettre en place ;
+//   6. inscrit dans l'historique et signalé sur Telegram.
+// La configuration n'est jamais touchée : zones, forfaits, routeurs, vendeurs, codes, publicités, promos.
+const RS_CHILD = (t, col, parent) => ({ t, w: `${col} in (select id from ${parent} where zone_id = any($1))` });
+const RESET_SECTIONS = {
+  sales: { label: 'Ventes et achats', desc: 'Toutes les ventes, achats et tentatives d\'achat (chiffre d\'affaires remis à zéro), l\'historique des soldes des vendeurs et leurs soldes. Les codes déjà vendus continuent de fonctionner.',
+    tables: [{ t: 'payments', w: 'zone_id = any($1)' }, RS_CHILD('reseller_moves', 'reseller_id', 'resellers')] },
+  messages: { label: 'Messages', desc: 'Conversations avec les clients et messages de l\'équipe (vendeurs).',
+    tables: [{ t: 'support_threads', w: 'zone_id = any($1)' }, RS_CHILD('support_msgs', 'thread_id', 'support_threads'), RS_CHILD('support_files', 'thread_id', 'support_threads'),
+      { t: 'team_threads', w: 'zone_id = any($1)' }, RS_CHILD('team_msgs', 'thread_id', 'team_threads')] },
+  clients: { label: 'Comptes clients Mon Wi-Fi', desc: 'Comptes clients créés avec un numéro de téléphone (ils devront recréer leur compte). Leurs codes restent valables.',
+    tables: [{ t: 'clients', w: 'zone_id = any($1)' }, RS_CHILD('client_ids', 'client_id', 'clients')] },
+  stats: { label: 'Statistiques et alertes', desc: 'Consommation des clients, courbes du routeur, alertes, vues et clics des publicités.',
+    tables: [{ t: 'alerts', w: 'zone_id = any($1)' }, { t: 'usage_hourly', w: 'zone_id = any($1)' }, { t: 'usage_daily', w: 'zone_id = any($1)' },
+      { t: 'router_samples', w: 'zone_id = any($1)' }, RS_CHILD('ad_stats', 'ad_id', 'ads')] },
+};
+const RESET_PREV = new Map();   // aperçus en attente : id -> { zones, sections, phrase, at, tries }
+const RESET_WAIT_S = 15;
+db.query(`create table if not exists reset_backups (
+  id serial primary key, created_at timestamptz not null default now(), zone_ids uuid[] not null, all_zones boolean not null default false,
+  sections text[] not null, summary jsonb not null, data jsonb not null, restored_at timestamptz)`)
+  .then(() => db.query("delete from reset_backups where created_at < now() - interval '30 days'")).catch((e) => console.error('reset_backups', e.message));
+const resetZones = async (zone) => (zone === 'all'
+  ? (await db.query('select id from zones')).rows.map((r) => r.id)
+  : UUID.test(String(zone || '')) ? (await db.query('select id from zones where id=$1', [zone])).rows.map((r) => r.id) : []);
+const resetSecs = (s) => [...new Set((Array.isArray(s) ? s : []).filter((k) => RESET_SECTIONS[k]))];
+const resetDashOnly = (req, res) => { if (req.adminToken) { res.status(403).json({ error: 'La réinitialisation se fait seulement depuis le tableau de bord (ordinateur).' }); return false; } return true; };
+function resetPw(req, res) {
+  const key = 'adm:' + req.ip, pw = process.env.ADMIN_PASSWORD;
+  if (lockedOut(key)) { res.status(429).json({ error: 'Trop d\'essais : réessaie dans 30 minutes.' }); return false; }
+  if (!pw || !safeEq(String(req.body?.password || ''), pw)) { failed(key); res.status(403).json({ error: 'Mot de passe incorrect : rien n\'a été effacé.' }); return false; }
+  return true;
+}
+async function resetCounts(c, zones, secs) {
+  const out = [];
+  for (const k of secs) {
+    const rows = [];
+    for (const tb of RESET_SECTIONS[k].tables) rows.push([tb.t, (await c.query(`select count(*)::int as n from ${tb.t} where ${tb.w}`, [zones])).rows[0].n]);
+    const o = { key: k, label: RESET_SECTIONS[k].label, rows };
+    if (k === 'sales') {
+      const { rows: [s] } = await c.query("select count(*) filter (where status='success')::int as ok, coalesce(sum(amount) filter (where status='success'),0)::int as gross from payments where zone_id = any($1)", [zones]);
+      const { rows: [b] } = await c.query('select coalesce(sum(balance),0)::int as bal, count(*) filter (where balance<>0)::int as n from resellers where zone_id = any($1)', [zones]);
+      Object.assign(o, { sales_ok: s.ok, gross: s.gross, balances: b.bal, sellers: b.n });
+    }
+    out.push(o);
+  }
+  return out;
+}
+app.get('/api/admin/reset/info', async (req, res) => {
+  const { rows } = await db.query(`select b.id, b.created_at, b.all_zones, b.sections, b.summary, b.restored_at,
+      (select string_agg(z.name, ', ') from zones z where z.id = any(b.zone_ids)) as zones
+      from reset_backups b where b.created_at > now() - interval '30 days' order by b.id desc limit 30`).catch(() => ({ rows: [] }));
+  res.json({ sections: Object.entries(RESET_SECTIONS).map(([key, s]) => ({ key, label: s.label, desc: s.desc })), backups: rows, wait_s: RESET_WAIT_S });
+});
+app.post('/api/admin/reset/preview', async (req, res) => {
+  try {
+    if (!resetDashOnly(req, res)) return;
+    const zones = await resetZones(req.body?.zone), secs = resetSecs(req.body?.sections);
+    if (!zones.length) return res.status(400).json({ error: 'Choisis une zone.' });
+    if (!secs.length) return res.status(400).json({ error: 'Coche au moins une partie à effacer.' });
+    const counts = await resetCounts(db, zones, secs);
+    const id = crypto.randomBytes(12).toString('hex'), phrase = 'EFFACER ' + crypto.randomInt(1000, 10000);
+    for (const [k, v] of RESET_PREV) if (Date.now() - v.at > 10 * 60_000) RESET_PREV.delete(k);
+    RESET_PREV.set(id, { zones, all: req.body.zone === 'all', sections: secs, phrase, at: Date.now(), tries: 0 });
+    res.json({ id, phrase, wait_s: RESET_WAIT_S, counts, zone_count: zones.length });
+  } catch (e) { console.error('reset/preview', e.message); res.status(400).json({ error: 'Aperçu impossible : ' + e.message }); }
+});
+app.post('/api/admin/reset', async (req, res) => {
+  if (!resetDashOnly(req, res)) return;
+  const id = String(req.body?.id || ''), p = RESET_PREV.get(id);
+  if (!p || Date.now() - p.at > 10 * 60_000) { RESET_PREV.delete(id); return res.status(400).json({ error: 'Aperçu expiré : refais « Voir ce qui sera effacé ».' }); }
+  if (Date.now() - p.at < RESET_WAIT_S * 1000) return res.status(400).json({ error: `Attends encore ${Math.ceil((RESET_WAIT_S * 1000 - (Date.now() - p.at)) / 1000)} s et relis bien ce qui sera effacé.` });
+  if (String(req.body?.phrase || '').trim().toUpperCase().replace(/\s+/g, ' ') !== p.phrase) {
+    if (++p.tries >= 3) RESET_PREV.delete(id);
+    return res.status(400).json({ error: `Phrase de confirmation incorrecte : recopie exactement « ${p.phrase} ».` + (p.tries >= 3 ? ' Aperçu annulé.' : '') });
+  }
+  if (!resetPw(req, res)) { if (++p.tries >= 3) RESET_PREV.delete(id); return; }
+  RESET_PREV.delete(id);   // un aperçu ne sert qu'une fois
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const summary = await resetCounts(c, p.zones, p.sections), data = {};
+    for (const k of p.sections) for (const tb of RESET_SECTIONS[k].tables) {
+      data[tb.t] = (await c.query(`select coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) as j from ${tb.t} x where ${tb.w}`, [p.zones])).rows[0].j;
+    }
+    if (p.sections.includes('sales')) data._balances = (await c.query('select id, balance from resellers where zone_id = any($1) and balance <> 0', [p.zones])).rows;
+    const { rows: [b] } = await c.query('insert into reset_backups(zone_ids, all_zones, sections, summary, data) values($1,$2,$3,$4,$5) returning id',
+      [p.zones, p.all, p.sections, JSON.stringify(summary), JSON.stringify(data)]);
+    let total = 0;
+    for (const k of p.sections) for (const tb of [...RESET_SECTIONS[k].tables].reverse()) total += (await c.query(`delete from ${tb.t} where ${tb.w}`, [p.zones])).rowCount;
+    if (p.sections.includes('sales')) await c.query('update resellers set balance=0 where zone_id = any($1) and balance <> 0', [p.zones]);
+    const what = p.sections.map((k) => RESET_SECTIONS[k].label).join(', ');
+    const { rows: zn } = await c.query('select name from zones where id = any($1)', [p.zones]);
+    const where = p.all ? 'toutes les zones' : zn.map((z) => z.name).join(', ');
+    await c.query('insert into journal(zone_id, cat, actor, action, detail) values($1,$2,$3,$4,$5)',
+      [p.all ? null : p.zones[0], 'action', 'Gérant (tableau de bord)', 'Réinitialisation : données effacées', `${what} · ${where} · ${total} élément(s) · copie de secours n° ${b.id}`]);
+    await c.query('commit');
+    notify(`⚠️ Réinitialisation faite depuis le tableau de bord\n${what}\nZone : ${where}\n${total} élément(s) effacé(s). Copie de secours n° ${b.id} (30 jours).`, p.all ? null : p.zones[0]).catch(() => {});
+    res.json({ ok: true, backup: b.id, deleted: total, summary });
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    console.error('reset', e.message); res.status(500).json({ error: 'Réinitialisation annulée, rien n\'a été effacé : ' + e.message });
+  } finally { c.release(); }
+});
+// Remettre en place une copie de secours (mot de passe retapé). Une ligne qui ne peut plus revenir (forfait ou code
+// supprimé depuis) est sautée ; tout le reste revient tel quel.
+app.post('/api/admin/reset/backups/:id/restore', async (req, res) => {
+  if (!resetDashOnly(req, res)) return;
+  if (!/^\d{1,9}$/.test(req.params.id)) return res.status(404).json({ error: 'Copie inconnue' });
+  if (!resetPw(req, res)) return;
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [b] } = await c.query("select * from reset_backups where id=$1 and created_at > now() - interval '30 days' for update", [req.params.id]);
+    if (!b) { await c.query('rollback'); return res.status(404).json({ error: 'Copie inconnue ou trop ancienne (30 jours)' }); }
+    if (b.restored_at) { await c.query('rollback'); return res.status(400).json({ error: 'Cette copie a déjà été remise en place.' }); }
+    let back = 0, skipped = 0;
+    for (const k of b.sections) for (const tb of RESET_SECTIONS[k]?.tables || []) {
+      const rows = b.data[tb.t] || [];
+      if (!rows.length) continue;
+      const ins = `insert into ${tb.t} select * from jsonb_populate_recordset(null::${tb.t}, $1) on conflict do nothing`;
+      await c.query('savepoint rs');
+      try { back += (await c.query(ins, [JSON.stringify(rows)])).rowCount; await c.query('release savepoint rs'); } catch (e) {
+        await c.query('rollback to savepoint rs');
+        for (const r of rows) {   // une ligne qui bloque (forfait supprimé…) ne doit pas empêcher les autres
+          await c.query('savepoint rs1');
+          try { back += (await c.query(ins, [JSON.stringify([r])])).rowCount; await c.query('release savepoint rs1'); } catch (x) { skipped++; await c.query('rollback to savepoint rs1'); }
+        }
+      }
+    }
+    for (const r of b.data._balances || []) await c.query('update resellers set balance = balance + $2 where id=$1', [r.id, r.balance]);
+    await c.query('update reset_backups set restored_at=now() where id=$1', [b.id]);
+    await c.query('insert into journal(zone_id, cat, actor, action, detail) values($1,$2,$3,$4,$5)',
+      [b.all_zones ? null : b.zone_ids[0], 'action', 'Gérant (tableau de bord)', 'Réinitialisation : copie de secours remise en place', `Copie n° ${b.id} · ${back} élément(s) revenu(s)` + (skipped ? ` · ${skipped} impossible(s)` : '')]);
+    await c.query('commit');
+    notify(`↩️ Copie de secours n° ${b.id} remise en place : ${back} élément(s) revenu(s).`, b.all_zones ? null : b.zone_ids[0]).catch(() => {});
+    res.json({ ok: true, restored: back, skipped });
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    console.error('reset/restore', e.message); res.status(500).json({ error: 'Remise en place impossible : ' + e.message });
+  } finally { c.release(); }
+});
+
 const DIRECT_METHODS = ['PAPIER', 'ESPECES', 'MOMO_DIRECT', 'REVENDEUR'];
 const PAY_EXTRA = { ESPECES: 'Espèces', MOMO_DIRECT: 'Mobile money (direct)', REVENDEUR: 'Solde du vendeur', CINETPAY: 'CinetPay' };
 const payName = (m) => PAY_EXTRA[m] || METHOD_NAME[m] || m || '';
