@@ -3719,12 +3719,12 @@ app.post('/api/reseller/login', rateLimit({ windowMs: 15 * 60_000, max: 20 }), a
 });
 
 // ---- Droits d'un revendeur. Par défaut : vendre, recharger, voir ses statistiques et ses codes.
-const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false, messages: false, payments: false,
+const RS_DEFAULT = { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true, subs: false, messages: false, payments: false, purchases: false,
   pricings: null, daily_limit: 0, overdraft: 0 };
 const rsPerms = (r) => ({ ...RS_DEFAULT, ...(r?.perms || {}) });
 function cleanPerms(p) {
   const o = {};
-  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs', 'messages', 'payments']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
+  for (const k of ['sell', 'recharge', 'create_accounts', 'stats', 'codes', 'suspend', 'phones', 'subs', 'messages', 'payments', 'purchases']) if (p[k] !== undefined) o[k] = Boolean(p[k]);
   if (p.pricings !== undefined) {
     if (p.pricings === null) o.pricings = null;
     else if (Array.isArray(p.pricings) && p.pricings.every((x) => Number.isInteger(Number(x)))) o.pricings = [...new Set(p.pricings.map(Number))].slice(0, 50);
@@ -5061,14 +5061,16 @@ const PURCH = {
     return p?.proof || null;
   },
 };
-app.get('/api/admin/purchases', async (req, res) => res.set('Cache-Control', 'no-store').json(await PURCH.list(req.query.zone, req.query.days)));
+app.get('/api/admin/purchases', async (req, res) => res.set('Cache-Control', 'no-store').json({ ...(await PURCH.list(req.query.zone, req.query.days)), can_review: true }));
 app.get('/api/admin/purchases/:id/proof', async (req, res) => { const p = await PURCH.proof(req.query.zone, req.params.id); p ? res.json({ proof: p }) : res.status(404).json({ error: 'Pas de capture' }); });
-app.get('/api/reseller/purchases', wavePerm, async (req, res) => {
+// Liste des achats pour le gérant / un vendeur : seulement si l'administrateur lui a donné le droit « purchases ».
+// Valider ou refuser reste lié au droit « payments » (vérifier les paiements).
+const purchPerm = needPerm('purchases', "L'administrateur ne t'a pas donné accès à la liste des achats.");
+app.get('/api/reseller/purchases', purchPerm, async (req, res) => {
   const r = await PURCH.list(req.rs.zone_id, req.query.days);
-  // un vendeur ne relance pas les vérifications techniques (opérateur, stock) : il valide seulement les paiements par lien
-  res.set('Cache-Control', 'no-store').json(r);
+  res.set('Cache-Control', 'no-store').json({ ...r, can_review: !!rsPerms(req.rs).payments });
 });
-app.get('/api/reseller/purchases/:id/proof', wavePerm, async (req, res) => { const p = await PURCH.proof(req.rs.zone_id, req.params.id); p ? res.json({ proof: p }) : res.status(404).json({ error: 'Pas de capture' }); });
+app.get('/api/reseller/purchases/:id/proof', purchPerm, async (req, res) => { const p = await PURCH.proof(req.rs.zone_id, req.params.id); p ? res.json({ proof: p }) : res.status(404).json({ error: 'Pas de capture' }); });
 // Liens de paiement de chaque forfait (Wave, Orange Money)
 app.get('/api/admin/paylinks', async (req, res) => {
   if (UUID.test(String(req.query.zone || ''))) await fillPayLinks(req.query.zone);

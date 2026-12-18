@@ -3106,13 +3106,13 @@ $('rsTbl').addEventListener('click', async (e) => {
 // ---------- droits des revendeurs
 const PERM_LABELS = { subs: 'Créer et gérer ses détaillants (grossiste)', sell: 'Vendre des codes', recharge: 'Recharger des comptes clients', create_accounts: 'Créer des comptes clients',
   stats: 'Voir ses statistiques', codes: 'Voir ses codes vendus et leur état', suspend: 'Suspendre / réactiver ses codes',
-  phones: 'Voir les numéros des clients', messages: 'Recevoir les messages des clients et y répondre', payments: 'Vérifier et valider les paiements Wave' };
+  phones: 'Voir les numéros des clients', messages: 'Recevoir les messages des clients et y répondre', payments: 'Vérifier et valider les paiements Wave', purchases: 'Voir la liste des achats (tous les achats de la zone)' };
 const LEVELS = {
   vendeur: { sell: true, recharge: false, create_accounts: false, stats: false, codes: false, suspend: false, phones: false },
   revendeur: { sell: true, recharge: true, create_accounts: false, stats: true, codes: true, suspend: false, phones: true },
   partenaire: { sell: true, recharge: true, create_accounts: true, stats: true, codes: true, suspend: true, phones: true },
 };
-function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => x !== 'subs' && x !== 'messages' && x !== 'payments').every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
+function levelOf(p) { return Object.keys(LEVELS).find((k) => Object.keys(PERM_LABELS).filter((x) => !['subs', 'messages', 'payments', 'purchases'].includes(x)).every((x) => !!p[x] === LEVELS[k][x])) || 'perso'; }
 function levelName(p) {
   if (!p) return '';
   if (p.subs) return 'Grossiste' + (p.daily_limit ? ' · plafond ' + F(p.daily_limit) + '/j' : '');
@@ -3135,7 +3135,7 @@ async function openPerms(r) {
   $('pDaily').value = p.daily_limit || ''; $('pOver').value = p.overdraft || '';
   $('rsPerm').hidden = false; $('rsPerm').scrollIntoView({ behavior: 'smooth' });
 }
-$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked, m = document.querySelector('[data-perm=messages]')?.checked, py = document.querySelector('[data-perm=payments]')?.checked; if (L) drawBoxes({ ...L, subs: g, messages: m, payments: py }); };
+$('pLevel').onchange = () => { const L = LEVELS[$('pLevel').value]; const g = document.querySelector('[data-perm=subs]')?.checked, m = document.querySelector('[data-perm=messages]')?.checked, py = document.querySelector('[data-perm=payments]')?.checked, pu = document.querySelector('[data-perm=purchases]')?.checked; if (L) drawBoxes({ ...L, subs: g, messages: m, payments: py, purchases: pu }); };
 $('pBoxes').addEventListener('change', () => {
   const p = {}; document.querySelectorAll('[data-perm]').forEach((c) => { p[c.dataset.perm] = c.checked; });
   $('pLevel').value = levelOf(p);

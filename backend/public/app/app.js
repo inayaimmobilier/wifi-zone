@@ -676,37 +676,42 @@
     if (S.role === 'admin') {
       setTitle('Plus', zoneObj().name);
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
-      v.innerHTML = `<div class="sec-title">Ventes</div><div class="list">
-          ${it('portal', 'eye', 'Voir le portail captif', 'La page que voit le client en se connectant au Wi-Fi')}
-          ${it('netdev', 'users', 'Tous les appareils', 'Sur le réseau : avec internet et sans internet')}
-          ${it('myqr', 'store', 'QR code de la zone', 'Le client scanne avec son téléphone : il achète et paie lui-même')}
-          ${it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire')}
-          ${it('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces')}
-          ${it('purchases', 'wallet', 'Achats & validations', 'Tous les achats : à valider, validés, refusés')}
-          ${it('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, vérifier, valider')}
-          ${it('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre')}
-          ${it('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits')}</div>
-        <div class="sec-title">Offre</div><div class="list">
-          ${it('plans', 'tag', 'Forfaits', 'Prix, débit, mise en vente')}
-          ${it('promos', 'ticket', 'Promos gratuites', 'Accès offerts : 24 h, 3 jours… sur le portail')}
-          ${it('ads', 'tag', 'Portail & publicités', 'Bannières, plein écran, vidéos, statistiques')}
-          ${it('qrwifi', 'wifi', 'QR code Wi-Fi à imprimer', 'Le client scanne : connecté au Wi-Fi, portail ouvert')}
-          ${it('qrsite', 'store', 'QR code du site à imprimer', 'Pour le point de vente : le client scanne, le site s\'ouvre')}</div>
-        <div class="sec-title">Réseau</div><div class="list">
-          ${it('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance')}
-          ${it('devices', 'shield', 'Accès libres', 'Appareils sans code, ou bloqués')}
-          ${it('usage', 'chart', 'Consommation', 'Par heure, jour, mois · classement des clients')}
-          ${it('livebw', 'gauge', 'Bande passante en direct', 'Qui utilise internet maintenant, appareil par appareil')}
-          ${it('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, par branche, clients bridés')}</div>
-        <div class="sec-title">Administration</div><div class="list">
-          ${it('journal', 'clock', 'Historique', 'Toutes les opérations : ventes, paiements, codes, actions, connexions')}
-          ${it('salealerts', 'bell', 'Alertes de vente', 'Le téléphone sonne à chaque vente, même application fermée')}
-          ${it('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité')}
-          ${it('alerts', 'bell', 'Alertes', 'Historique des alertes')}
-          ${it('full', 'globe', 'Tableau de bord complet', 'Équipements, portail, réglages avancés')}</div>
-        <div class="sec-title">Sécurité</div><div class="list">
-          ${it('security', 'lock', 'Sécurité', 'Code de verrouillage · appareils connectés')}
-          <div class="item" data-s="logout"><div class="av tone-bad">${I('out')}</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div></div>
+      // Menu rangé par besoin : la recherche en haut filtre tout (titre, description, mots-clés)
+      const nb = zoneObj().wave_pending || 0;
+      const sec = (t, items) => `<section data-sec><div class="sec-title">${t}</div><div class="list">${items.join('')}</div></section>`;
+      const itk = (k, ic, t, sub, kw = '', extra = '') => it(k, ic, t, sub).replace('class="item"', `class="item" data-kw="${esc((t + ' ' + sub + ' ' + kw).toLowerCase())}"`).replace('<span class="chev">', extra + '<span class="chev">');
+      v.innerHTML = `<input class="in" id="mq" type="search" placeholder="Chercher : paiement, forfait, routeur, QR…" autocomplete="off" style="margin:4px 0 6px">
+        ${sec('Paiements', [
+          itk('purchases', 'wallet', 'Achats & validations', nb ? nb + ' paiement(s) à valider' : 'Tous les achats : à valider, validés, refusés', 'vente achat valider refuser capture wave orange', nb ? `<span class="badge b-warn" style="margin-right:6px">${nb}</span>` : ''),
+          itk('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, numéros, liens', 'lien numero operateur'),
+          itk('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits', 'vendeur commission'),
+          itk('salealerts', 'bell', 'Alertes de vente', 'Le téléphone sonne à chaque vente', 'notification son')])}
+        ${sec('Clients', [
+          itk('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros, codes : appeler ou écrire', 'telephone contact'),
+          itk('msgs', 'chat', 'Messages', 'Clients, équipe de vente, annonces', 'support discussion'),
+          itk('accounts', 'users', 'Comptes clients', 'Créer, recharger, suspendre', 'login abonnement')])}
+        ${sec('Forfaits & portail', [
+          itk('plans', 'tag', 'Forfaits', 'Prix, débit, appareils, mise en vente', 'tarif burst'),
+          itk('promos', 'ticket', 'Promos gratuites', 'Accès offerts sur le portail', 'gratuit offert'),
+          itk('portal', 'eye', 'Voir le portail captif', 'Ce que voit le client en se connectant', 'apercu page connexion'),
+          itk('ads', 'tag', 'Portail & publicités', 'Bannières, plein écran, vidéos', 'pub image video'),
+          itk('qr', 'store', 'QR codes', 'De la zone, du Wi-Fi, du site : afficher ou imprimer', 'scanner imprimer')])}
+        ${sec('Réseau', [
+          itk('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance', 'mikrotik redemarrer'),
+          itk('netdev', 'users', 'Tous les appareils', 'Avec et sans internet · conflits d’adresses', 'ip conflit telephone tv'),
+          itk('devices', 'shield', 'Accès libres', 'Appareils autorisés sans code, ou bloqués', 'bloquer autoriser mac'),
+          itk('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité', 'parametres')])}
+        ${sec('Suivi', [
+          itk('livebw', 'gauge', 'Débit en direct', 'Qui utilise internet maintenant', 'bande passante'),
+          itk('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, clients bridés', 'limite'),
+          itk('usage', 'chart', 'Consommation', 'Par heure, jour, mois · classement', 'donnees go'),
+          itk('alerts', 'bell', 'Alertes', 'Pannes, stock, réseau : historique', 'probleme'),
+          itk('journal', 'clock', 'Historique', 'Toutes les opérations et connexions', 'journal')])}
+        ${sec('Mon compte', [
+          itk('security', 'lock', 'Sécurité', 'Code de verrouillage · appareils connectés', 'pin'),
+          itk('full', 'globe', 'Tableau de bord complet', 'Sur ordinateur : équipements, réglages avancés', 'admin'),
+          '<div class="item" data-s="logout" data-kw="se deconnecter sortir"><div class="av tone-bad">' + I('out') + '</div><div class="tx"><b>Se déconnecter</b><span>Ferme la session sur ce téléphone</span></div></div>'])}
+        <p class="note tc" id="mqNone" hidden>Rien trouvé.</p>
         <p class="note tc mt-18">WiFi Pro · gérant · <span id="appver"></span></p>`;
     } else {
       const p = S.me?.perms || {};
@@ -718,7 +723,7 @@
           ${it('rpaper', 'ticket', 'Tickets papier', 'Lots confiés par le gérant : codes à vendre en espèces')}
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
           ${p.subs ? it('rsubs', 'store', S.me?.manager ? 'Mon équipe' : 'Mes revendeurs', S.me?.manager ? 'Grossistes et revendeurs, solde, droits' : 'Créer, transférer du solde, droits') : ''}
-          ${p.payments ? it('purchases', 'wallet', 'Achats & validations', 'Tous les achats : à valider, validés, refusés') : ''}
+          ${p.purchases ? it('purchases', 'wallet', 'Achats & validations', p.payments ? 'Tous les achats : à valider, validés, refusés' : 'Tous les achats de la zone et leur état') : ''}
           ${p.payments ? it('wave', 'wallet', 'Paiements par lien', 'Wave, Orange, MTN, Moov : vérifier, valider') : ''}
           ${S.me?.wave_sell ? it('wavenum', 'wallet', 'Mon numéro Wave', S.me.wave_payer ? 'Je paie depuis le ' + esc(telFmt(S.me.wave_payer, S.me.dial)) : 'À déclarer pour vendre en payant par Wave') : ''}
           ${it('security', 'lock', 'Sécurité', 'Code de verrouillage')}
@@ -736,7 +741,30 @@
       if (s === 'portal') { showPortal(); return; }
       if (s === 'qrsite') { location.href = '/qr-site.html?zone=' + encodeURIComponent(S.zone || ''); return; }
       if (s === 'wavenum') { if (await setWaveNumber(S.me)) VIEWS.more(v); return; }
+      if (s === 'qr') {
+        sheet(`<h2>QR codes</h2><div class="list">
+          <div class="item" data-q="myqr"><div class="av">${I('store')}</div><div class="tx"><b>QR code de la zone</b><span>Afficher : le client scanne, achète et paie lui-même</span></div></div>
+          <div class="item" data-q="qrwifi"><div class="av">${I('wifi')}</div><div class="tx"><b>QR code Wi-Fi à imprimer</b><span>Le client scanne : connecté au Wi-Fi, portail ouvert</span></div></div>
+          <div class="item" data-q="qrsite"><div class="av">${I('store')}</div><div class="tx"><b>QR code du site à imprimer</b><span>Pour le point de vente : le site s'ouvre</span></div></div></div>
+          <button class="btn ghost mt-10" data-x>Fermer</button>`, (el, close) => {
+          $('[data-x]', el).onclick = close;
+          el.onclick = (ev) => { const q = ev.target.closest('[data-q]'); if (!q) return; close();
+            if (q.dataset.q === 'myqr') showQr(); else location.href = '/' + (q.dataset.q === 'qrwifi' ? 'qr-wifi' : 'qr-site') + '.html?zone=' + encodeURIComponent(S.zone || ''); };
+        });
+        return;
+      }
       go('more', s);
+    };
+    const mq = $('#mq', v);
+    if (mq) mq.oninput = () => {
+      const q = mq.value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      let any = false;
+      $$('[data-sec]', v).forEach((sc) => {
+        let n = 0;
+        $$('[data-kw]', sc).forEach((x) => { const hit = !q || x.dataset.kw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q); x.hidden = !hit; if (hit) n++; });
+        sc.hidden = !n; if (n) any = true;
+      });
+      $('#mqNone', v).hidden = any;
     };
   };
 
@@ -835,7 +863,10 @@
           <span>Sa commission 30 j</span><b>${F(r.month_commission)}</b>${r.perms?.subs ? `<span>Sa part sur détaillants</span><b>${F(r.month_share)}</b>` : ''}<span>Vu</span><b>${ago(r.last_seen_at)}</b></div>
         <label class="f">Créditer son solde (montant reçu, négatif = retrait)</label><input class="in" id="ca" type="number" inputmode="numeric" placeholder="Ex : 10000">
         <div class="stack"><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>Nouveau mot de passe</button>
+          <button class="btn ghost" data-pu>${r.perms?.purchases ? '✓ Voit la liste des achats : retirer' : 'Donner accès à la liste des achats'}</button>
           <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? 'Suspendre' : 'Réactiver'}</button></div>`, (el, close) => {
+        $('[data-pu]', el).onclick = async () => { const on = !r.perms?.purchases;
+          try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, perms: { purchases: on } } }); close(); toast(on ? 'Accès à la liste des achats donné ✓' : 'Accès à la liste des achats retiré'); VIEWS.resellers(v); } catch (x) { oops(x); } };
         $('[data-c]', el).onclick = async () => { const amt = parseInt($('#ca', el).value, 10); if (!amt) return toast('Entre un montant', true);
           try { const x = await api(`/resellers/${r.id}/credit`, { body: { zone: S.zone, amount: amt, note: amt > 0 ? 'espèces reçues' : 'retrait' } }); close(); toast('Nouveau solde : ' + F(x.balance)); VIEWS.resellers(v); } catch (x) { oops(x); } };
         $('[data-p]', el).onclick = async () => { try { const x = await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(x.password)}</div><div class="sub tc">${esc(r.name)} est déconnecté de ses autres appareils.</div>`); } catch (x) { oops(x); } };
@@ -1983,7 +2014,7 @@
       ${x.review_note && ['refused', 'failed', 'cancelled'].includes(x.state) ? `<span class="note" style="white-space:normal">« ${esc(x.review_note)} »</span>` : ''}
       ${x.state === 'todo' ? `<span class="note" style="white-space:normal">${x.proof_at ? 'Capture reçue le ' + dt(x.proof_at) : 'Sans capture : vérifie ce numéro dans ton application'}</span>` : ''}
       ${x.dup_proof ? '<span style="color:#C0392B;font-weight:700;white-space:normal">⚠ Même capture qu’un autre achat</span>' : ''}
-      ${x.state === 'todo' ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">${x.has_proof ? `<button class="btn ghost sm" data-pimg="${x.id}">Capture</button>` : ''}<button class="btn sm" data-pok="${x.id}">✓ Valider</button><button class="btn ghost sm" data-pno="${x.id}">✕ Refuser</button></div>` : ''}
+      ${x.state === 'todo' ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">${x.has_proof ? `<button class="btn ghost sm" data-pimg="${x.id}">Capture</button>` : ''}${d.can_review !== false ? `<button class="btn sm" data-pok="${x.id}">✓ Valider</button><button class="btn ghost sm" data-pno="${x.id}">✕ Refuser</button>` : ''}</div>` : ''}
       </div></div>`; };
     v.innerHTML = `${back()}<div class="mb-12" style="display:flex;gap:8px;flex-wrap:wrap">${TABS.map(([k, l]) => `<button class="btn ${puTab === k ? '' : 'ghost'} sm" style="width:auto" data-pt="${k}">${l} (${d.list.filter((x) => has(x, k)).length})</button>`).join('')}</div>
       <div class="mb-12" style="display:flex;gap:8px;flex-wrap:wrap">${[[1, 'Aujourd’hui'], [7, '7 jours'], [30, '30 jours'], [90, '90 jours']].map(([k, l]) => `<button class="btn ${puDays === k ? '' : 'ghost'} sm" style="width:auto" data-pd="${k}">${l}</button>`).join('')}</div>
