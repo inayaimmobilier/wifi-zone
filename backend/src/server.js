@@ -2443,13 +2443,29 @@ app.get('/api/router/cmd-ack', async (req, res) => {
 const AP_OUI = new Set(['7C:B5:9B', '50:C7:BF', '60:E3:27', '98:DA:C4', 'A4:2B:B0', 'C0:4A:00', 'EC:08:6B', 'F4:F2:6D', '14:CC:20', '18:A6:F7',
   '30:B5:C2', '54:AF:97', '74:DA:88', '84:16:F9', 'AC:84:C6', 'B0:4E:26', 'C4:6E:1F', 'D8:07:B6', 'E8:48:B8', '5C:A6:E6',   // TP-Link
   '24:A4:3C', '44:D9:E7', '68:72:51', '78:8A:20', '80:2A:A8', 'B4:FB:E4', 'DC:9F:DB', 'F0:9F:C2', 'FC:EC:DA', '74:83:C2', 'E0:63:DA', '18:E8:29', '70:A7:41', // Ubiquiti
-  '4C:5E:0C', '6C:3B:6B', 'D4:CA:6D', 'E4:8D:8C', '48:8F:5A', '74:4D:28', 'CC:2D:E0', 'B8:69:F4', '2C:C8:1B', 'DC:2C:6E', '18:FD:74', '64:D1:54']); // MikroTik
+  '4C:5E:0C', '6C:3B:6B', 'D4:CA:6D', 'E4:8D:8C', '48:8F:5A', '74:4D:28', 'CC:2D:E0', 'B8:69:F4', '2C:C8:1B', 'DC:2C:6E', '18:FD:74', '64:D1:54', '08:55:31', '48:A9:8A', 'C4:AD:34', 'D4:01:C3', 'F4:1E:57', '78:9A:18', // MikroTik
+  '00:31:92', '1C:3B:F3', '28:87:BA', '3C:84:6A', '40:ED:00', '5C:62:8B', '9C:A2:F4', 'B0:95:75', 'CC:32:E5', 'E4:C3:2A', '10:27:F5', '3C:52:A1', '48:22:54', '78:8C:B5', 'A8:42:A1', // TP-Link
+  '04:18:D6', '24:5A:4C', '68:D7:9A', 'AC:8B:A9', 'F4:92:BF', '00:27:22', '00:15:6D', // Ubiquiti
+  'C8:3A:35', 'D8:32:14', '50:2B:73', 'CC:2D:21', // Tenda
+  '40:A5:EF']); // Comfast
 const PHONE_RE = /iphone|ipad|android|galaxy|redmi|xiaomi|tecno|infinix|itel|oppo|vivo|huawei|honor|realme|pixel|nokia|samsung|^s\d\d|^a\d\d|desktop|laptop|^pc|macbook|windows/i;
 const AP_NAME_RE = /^(eap|tl-|archer|deco|cpe|wa\d|wl\d|omada|uap|u6|nano|loco|tenda|cudy|mercusys|re\d|ap[-_ ]?\d|access.?point|mikrotik|cap|hap|wap|ubnt|reyee|ruijie)/i;
 const randomMac = (m) => /^.[26AE]/i.test(m);
-async function autoEquip(z, nbs, leases) {
+// fixed : appareils qui parlent avec une adresse que le DHCP ne leur a pas donnée (table ARP du routeur). Un point d'accès
+// réglé en adresse fixe (DHCP coupé) y apparaît avec sa vraie adresse : il est alors surveillé et mesuré comme les autres.
+async function autoEquip(z, nbs, leases, fixed = []) {
+  const HOT = /^10\.10\.\d+\.\d+$/;
+  const arpIp = new Map(fixed.filter((x) => !x.other && HOT.test(x.ip) && x.ip !== '10.10.0.1').map((x) => [x.mac, x.ip]));
+  const { rows: eq } = await db.query('select id, ip, mac, auto from equipments where zone_id=$1', [z.id]);
+  // déjà trouvés sans adresse (« adresse fixe … ») : leur adresse est maintenant connue -> surveillés et mesurés
+  for (const e of eq) {
+    const ip = e.mac && /^adresse fixe/.test(e.ip) ? arpIp.get(e.mac) : null;
+    if (ip && !eq.some((x) => x.ip === ip)) {
+      const { rowCount } = await db.query('update equipments set ip=$3 where id=$1 and zone_id=$2', [e.id, z.id, ip]).catch(() => ({ rowCount: 0 }));
+      if (rowCount) { e.ip = ip; wake(z.id); }
+    }
+  }
   if (!nbs.length && !leases.length) return;
-  const { rows: eq } = await db.query('select ip, mac from equipments where zone_id=$1', [z.id]);
   const { rows: [zz] } = await db.query('select equip_ignore from zones where id=$1', [z.id]);
   const known = new Set(eq.map((e) => e.mac).filter(Boolean)), ign = new Set(zz?.equip_ignore || []), used = new Set(eq.map((e) => e.ip));
   const ouis = new Set([...AP_OUI, ...eq.filter((e) => e.mac).map((e) => e.mac.slice(0, 8))]);
@@ -2457,13 +2473,13 @@ async function autoEquip(z, nbs, leases) {
   const cands = new Map();
   for (const n of nbs) {
     if (/^ether1(,|$)/.test(n.port)) continue;                       // côté Starlink : pas un équipement de la zone
-    cands.set(n.mac, { mac: n.mac, ip: lease.get(n.mac)?.ip || n.ip, name: n.name, model: n.model });
+    cands.set(n.mac, { mac: n.mac, ip: lease.get(n.mac)?.ip || arpIp.get(n.mac) || n.ip, name: n.name, model: n.model });
   }
   for (const l of leases) {
     if (cands.has(l.mac) || randomMac(l.mac)) continue;
     const nm = l.nodhcp ? '' : l.name;
     if (PHONE_RE.test(nm)) continue;
-    if (l.nodhcp || ouis.has(l.mac.slice(0, 8)) || AP_NAME_RE.test(nm)) cands.set(l.mac, { mac: l.mac, ip: l.nodhcp ? '' : l.ip, name: nm, model: '' });
+    if (l.nodhcp || ouis.has(l.mac.slice(0, 8)) || AP_NAME_RE.test(nm)) cands.set(l.mac, { mac: l.mac, ip: l.nodhcp ? (arpIp.get(l.mac) || '') : l.ip, name: nm, model: '' });
   }
   let added = 0;
   for (const c of cands.values()) {
@@ -2776,7 +2792,7 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
        ['0', '1', '2'].includes(kv.wan) ? kv.wan : null, JSON.stringify(byp)]);
     if (kv.cfok === '1') await ipConflicts(z, kv, fixed, busy, sessions).catch((e) => console.error('ipConflicts', e.message));
-    await autoEquip(z, nbs, leases).catch((e) => console.error('autoEquip', e.message));
+    await autoEquip(z, nbs, leases, fixed).catch((e) => console.error('autoEquip', e.message));
     // Autre serveur d'adresses sur le réseau des clients (vu par la détection du routeur, active seulement si rgok=1) :
     // ses utilisateurs reçoivent internet sans passer par le hotspot, donc sans code
     if (kv.rgok === '1') {
@@ -4753,8 +4769,20 @@ app.get('/api/admin/equipments', async (req, res) => {
   ]);
   // appareils vus sur le réseau (bails DHCP), pour choisir l'adresse MAC d'un point d'accès sans la recopier
   const known = new Set(rows.map((e) => e.mac));
-  res.json({ list: rows, seen: (st?.leases || []).filter((l) => !known.has(l.mac)),
+  const { rows: [zi] } = await db.query('select equip_ignore from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] }));
+  res.json({ list: rows, seen: (st?.leases || []).filter((l) => !known.has(l.mac)), ignored: zi?.equip_ignore || [],
     leases_applied: z ? (await leasesScript(req.query.zone)).hash === z.leases_hash : false });
+});
+// Détection automatique : « Rechercher maintenant » (le routeur fait une synchro tout de suite) et retour d'un appareil retiré
+app.post('/api/admin/equipments/scan', async (req, res) => {
+  const zone = String(req.body?.zone || ''); if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+  wake(zone); res.json({ ok: true });
+});
+app.post('/api/admin/equipments/unignore', async (req, res) => {
+  const zone = String(req.body?.zone || ''), mac = String(req.body?.mac || '').toUpperCase();
+  if (!UUID.test(zone) || !MAC_RE.test(mac)) return res.status(400).json({ error: 'Appareil inconnu' });
+  await db.query("update zones set equip_ignore = coalesce((select jsonb_agg(x) from jsonb_array_elements_text(equip_ignore) x where x <> $2), '[]'::jsonb) where id=$1", [zone, mac]);
+  wake(zone); res.json({ ok: true });
 });
 app.post('/api/admin/equipments', async (req, res) => {
   try {
