@@ -1983,6 +1983,9 @@ app.get('/api/router/sync', async (req, res) => {
         cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
           RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
           `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
+      else if (c.kind === 'linediag')
+        // Diagnostic de ligne demandé depuis le tableau de bord : le routeur mesure lui-même la qualité de chaque ligne
+        cmdLines.push(lineDiagScript(z, c.id, eqIps));
       else if (c.kind === 'backup')
         cmdLines.push(`:do { /system script run wz-sauvegarde; ${ack}; :log info "sync-tickets : sauvegarde demandee depuis le tableau de bord" } on-error={ :log warning "sync-tickets : sauvegarde impossible" }`);
       else if (c.kind === 'reboot')
@@ -4787,7 +4790,7 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
-const CMD_LABEL = { kick_oldest: 'Limite d\'appareils : le plus ancien déconnecté', kick_dev: 'Forfait non permis sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant' };   // kick_user : demandé par le client lui-même (/api/takeover)
+const CMD_LABEL = { kick_oldest: 'Limite d\'appareils : le plus ancien déconnecté', kick_dev: 'Forfait non permis sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant', linediag: 'Diagnostic de ligne' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows }, { rows: [st] }] = await Promise.all([
@@ -4796,6 +4799,132 @@ app.get('/api/admin/commands', async (req, res) => {
     db.query('select policy, ntp, backup_at from router_status where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
   ]);
   res.json({ list: rows, can_reboot: /reboot/.test(st?.policy || ''), policy_known: Boolean(st?.policy), ntp: st?.ntp || null, backup_at: st?.backup_at || null });
+});
+// ---------------------------------------------------------------- DIAGNOSTIC DE LIGNE À DISTANCE
+// Le gérant appuie sur un bouton (sans être sur place). À sa synchro suivante, le routeur mesure lui-même :
+//  - chaque point d'accès / antenne : 50 paquets de taille réelle (1400 octets) -> pertes, temps moyen et maximal,
+//    et le port du routeur derrière lequel il se trouve ;
+//  - la connexion Internet (8.8.8.8), pour savoir si le problème touche toute la zone ;
+//  - chaque port du routeur : vitesse négociée (10 / 100 / 1000 Mbit/s), duplex, erreurs de câble, débit en cours.
+// Le serveur en tire un verdict clair par ligne (câble abîmé, lien saturé, Internet lent…).
+function lineDiagScript(z, cmdId, eqIps) {
+  const url = `${PUBLIC_URL}/api/router/linediag?zone=${z.id}&token=${z.router_token}&id=${cmdId}`;
+  const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${cmdId}" mode=https check-certificate=yes output=none`;
+  const probe = (key, ipExpr, size, count) =>
+    ` :local s 0; :local r 0; :local mn ""; :local av ""; :local mx "";` +
+    ` :do { :local f [/tool flood-ping address=${ipExpr} count=${count} size=${size} as-value]; :set s ($f->"sent"); :set r ($f->"received");` +
+    ` :set mn [:tostr ($f->"min-rtt")]; :set av [:tostr ($f->"avg-rtt")]; :set mx [:tostr ($f->"max-rtt")] }` +
+    ` on-error={ :do { :set s 20; :set r [/ping ${ipExpr} count=20 size=${size} interval=100ms] } on-error={} };` +
+    ` :local pt ""; :do { :local m [/ip arp get [:pick [/ip arp find where address=${ipExpr}] 0] mac-address];` +
+    ` :set pt [:tostr [/interface bridge host get [:pick [/interface bridge host find where mac-address=$m] 0] on-interface]] } on-error={};` +
+    ` :set d ($d . "\\n${key}=" . ${ipExpr} . ";" . $s . ";" . $r . ";" . $mn . ";" . $av . ";" . $mx . ";" . $pt);`;
+  return ':do { :local d "v=1";' +
+    (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={${probe('q', '$ip', 1400, 50)} };` : '') +
+    ` :do {${probe('w', '"8.8.8.8"', 1000, 30)} } on-error={};` +
+    ' :foreach i in=[/interface ethernet find] do={ :local n [/interface ethernet get $i name]; :local st ""; :local rt ""; :local fd "";' +
+    ' :do { :local m [/interface ethernet monitor $i once as-value]; :set st [:tostr ($m->"status")]; :set rt [:tostr ($m->"rate")]; :set fd [:tostr ($m->"full-duplex")] } on-error={};' +
+    ' :local fc ""; :local re ""; :local te ""; :local rp ""; :local rb ""; :local tb "";' +
+    ' :do { :set fc [:tostr [/interface ethernet get $i rx-fcs-error]] } on-error={};' +
+    ' :do { :set re [:tostr [/interface get [find name=$n] rx-error]] } on-error={}; :do { :set te [:tostr [/interface get [find name=$n] tx-error]] } on-error={};' +
+    ' :do { :set rp [:tostr [/interface get [find name=$n] rx-packet]] } on-error={};' +
+    ' :do { :local t [/interface monitor-traffic $n once as-value]; :set rb [:tostr ($t->"rx-bits-per-second")]; :set tb [:tostr ($t->"tx-bits-per-second")] } on-error={};' +
+    ' :set d ($d . "\\ni=" . $n . ";" . $st . ";" . $rt . ";" . $fd . ";" . $fc . ";" . $re . ";" . $te . ";" . $rp . ";" . $rb . ";" . $tb) };' +
+    ` /tool fetch url="${url}" mode=https check-certificate=yes http-method=post http-header-field="Content-Type: text/plain" http-data=$d output=none; ${ack};` +
+    ' :log info "sync-tickets : diagnostic de ligne envoye" } on-error={ :log warning "sync-tickets : diagnostic de ligne impossible" }';
+}
+db.query(`create table if not exists line_diags (id serial primary key, zone_id uuid not null references zones(id) on delete cascade,
+  at timestamptz not null default now(), cmd_id integer, result jsonb not null)`)
+  .then(() => db.query("delete from line_diags where at < now() - interval '60 days'")).catch((e) => console.error('line_diags', e.message));
+// temps renvoyé par RouterOS : « 1ms », « 0.5ms », « 00:00:00.001234 » ou « 1ms234us » selon la version -> millisecondes
+function rosMs(v) {
+  const s = String(v || '').trim(); if (!s) return null;
+  let m = /^(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(s);
+  if (m) return Math.round(((+m[1] * 3600 + +m[2] * 60 + +m[3]) * 1000) * 10) / 10;
+  let ms = 0, hit = false;
+  for (const [, n, u] of s.matchAll(/(\d+(?:\.\d+)?)(ms|us|s)/g)) { hit = true; ms += u === 's' ? +n * 1000 : u === 'ms' ? +n : +n / 1000; }
+  if (hit) return Math.round(ms * 10) / 10;
+  return /^\d+(\.\d+)?$/.test(s) ? +s : null;
+}
+const rosRate = (v) => { const m = /^([\d.]+)\s*([MG])bps$/i.exec(String(v || '')); return m ? Math.round(+m[1] * (m[2].toUpperCase() === 'G' ? 1000 : 1)) : null; };   // Mbit/s
+const numOr = (v) => (/^\d+$/.test(String(v || '')) ? +v : null);
+function diagPort(p) {
+  const issues = [];
+  if (p.status && !/link-ok/.test(p.status)) return { ...p, level: 'off', verdict: 'Rien de branché (ou câble coupé)' };
+  if (p.rate === 10) issues.push(['bad', 'Port bloqué à 10 Mbit/s : câble ou prise RJ45 abîmé, à refaire (ou câble trop long)']);
+  if (p.duplex === 'false') issues.push(['bad', 'Liaison en demi-duplex : mauvaise négociation, câble ou équipement à vérifier']);
+  if (p.fcs != null && p.fcs > 50 && p.rx_packets && p.fcs / p.rx_packets > 0.0005) issues.push(['bad', `Erreurs de câble (${p.fcs} paquets abîmés) : câble ou prise défectueux`]);
+  if (p.rate && p.load_mbps != null && p.load_mbps > p.rate * 0.8) issues.push(['warn', `Port presque saturé (${p.load_mbps} Mbit/s sur ${p.rate})`]);
+  if (p.rate === 100 && !issues.length) issues.push(['info', 'Port à 100 Mbit/s : correct pour une trentaine de clients ; si tout le matériel est gigabit, un fil du câble est peut-être coupé']);
+  const lvl = issues.some((x) => x[0] === 'bad') ? 'bad' : issues.some((x) => x[0] === 'warn') ? 'warn' : 'ok';
+  return { ...p, level: lvl, verdict: issues.length ? issues.map((x) => x[1]).join(' · ') : 'Bon' };
+}
+function diagProbe(q, port, wan) {
+  const loss = q.sent ? Math.round((q.sent - q.recv) / q.sent * 1000) / 10 : null, out = { ...q, loss };
+  if (!q.recv) return { ...out, level: 'bad', verdict: wan ? 'Internet ne répond pas : la connexion de la zone est coupée' : 'Ne répond pas : éteint, débranché, ou adresse IP changée' };
+  const issues = [];
+  if (loss >= 5) issues.push(['bad', `${loss} % de pertes`]); else if (loss >= 1) issues.push(['warn', `${loss} % de pertes`]);
+  if (wan) {
+    if (q.avg > 150) issues.push(['warn', `Internet lent (${q.avg} ms de moyenne)`]);
+    const lvl = issues.some((x) => x[0] === 'bad') ? 'bad' : issues.length ? 'warn' : 'ok';
+    return { ...out, level: lvl, verdict: lvl === 'ok' ? 'Connexion Internet bonne : le problème est sur le réseau de la zone, pas chez le fournisseur'
+      : issues.map((x) => x[1]).join(' · ') + ' : la connexion Internet elle-même est mauvaise, toute la zone est touchée (voir le fournisseur ou l\'antenne Internet)' };
+  }
+  if (q.avg != null && q.avg > 20) issues.push(['warn', `réponse lente (${q.avg} ms en moyenne)`]);
+  else if (q.max != null && q.max > 150) issues.push(['warn', `pics de lenteur (jusqu'à ${q.max} ms)`]);
+  if (port && port.level === 'bad') issues.push(['bad', 'son port (' + port.name + ') : ' + port.verdict]);
+  let lvl = issues.some((x) => x[0] === 'bad') ? 'bad' : issues.length ? 'warn' : 'ok';
+  let why = '';
+  if (lvl !== 'ok' && !(port && port.level === 'bad'))
+    why = ' : lien saturé ou fragile entre le routeur et cet appareil (liaison radio mal alignée, répéteur en cascade, switch, ou câble abîmé). Si plusieurs appareils de la même ligne sont touchés, le problème est en amont, sur leur partie commune.';
+  return { ...out, level: lvl, verdict: lvl === 'ok' ? 'Bon : la ligne jusqu\'à cet appareil est saine (si les clients restent lents ici : couverture Wi-Fi, trop de clients, ou plafond de la branche)' : issues.map((x) => x[1]).join(' · ') + why };
+}
+app.post('/api/router/linediag', express.text({ type: () => true, limit: '100kb' }), async (req, res) => {
+  const z = await checkRouter(req, res); if (!z) return;
+  try {
+    const probes = [], ports = []; let wan = null;
+    for (const line of String(req.body || '').split(/\r?\n/)) {
+      const i = line.indexOf('='); if (i < 1) continue;
+      const k = line.slice(0, i), f = line.slice(i + 1).split(';');
+      if (k === 'q' || k === 'w') {
+        const q = { ip: (k === 'w' ? /^\d{1,3}(\.\d{1,3}){3}$/ : IPV4).test(f[0] || '') ? f[0] : null, sent: numOr(f[1]) || 0, recv: numOr(f[2]) || 0, min: rosMs(f[3]), avg: rosMs(f[4]), max: rosMs(f[5]), port: txt(f[6], 30) || null };
+        if (!q.ip) continue;
+        if (k === 'w') wan = q; else if (probes.length < 40) probes.push(q);
+      } else if (k === 'i' && ports.length < 30) {
+        const rb = numOr(f[8]), tb = numOr(f[9]);
+        ports.push({ name: txt(f[0], 30), status: txt(f[1], 20), rate: rosRate(f[2]), duplex: txt(f[3], 6), fcs: numOr(f[4]), rx_err: numOr(f[5]), tx_err: numOr(f[6]), rx_packets: numOr(f[7]),
+          load_mbps: rb != null || tb != null ? Math.round(Math.max(rb || 0, tb || 0) / 1e5) / 10 : null });
+      }
+    }
+    const P = ports.map(diagPort), byName = Object.fromEntries(P.map((p) => [p.name, p]));
+    const { rows: eqs } = await db.query('select id, name, kind, model, ip, branch from equipments where zone_id=$1', [z.id]);
+    const E = probes.map((q) => { const e = eqs.find((x) => x.ip === q.ip) || {}; return { ...diagProbe(q, byName[q.port], false), name: e.name || q.ip, branch: e.branch || null, kind: e.kind || null, model: e.model || null }; });
+    const W = wan ? diagProbe(wan, null, true) : null;
+    const bad = E.filter((x) => x.level === 'bad').length + P.filter((x) => x.level === 'bad').length, warn = E.filter((x) => x.level === 'warn').length + P.filter((x) => x.level === 'warn').length;
+    const summary = W && W.level !== 'ok' ? W.verdict
+      : bad ? `${bad} problème(s) trouvé(s) : regarde les lignes en rouge.` : warn ? `${warn} point(s) à surveiller (en orange).`
+      : 'Aucun problème de câble ni de lien trouvé. Si une ligne reste lente : couverture Wi-Fi, trop de clients sur un point d\'accès, ou plafond de débit de la branche.';
+    const result = { wan: W, equipments: E, ports: P, summary, level: (W && W.level === 'bad') || bad ? 'bad' : (W && W.level === 'warn') || warn ? 'warn' : 'ok' };
+    await db.query('insert into line_diags(zone_id, cmd_id, result) values($1,$2,$3)', [z.id, Number(req.query.id) || null, JSON.stringify(result)]);
+    await db.query("update router_commands set status='done', done_at=now() where id=$1 and zone_id=$2", [Number(req.query.id) || 0, z.id]).catch(() => {});
+    res.type('text/plain').send('# ok\n');
+  } catch (e) { console.error('linediag', e.message); res.status(400).type('text/plain').send('# erreur\n'); }
+});
+app.post('/api/admin/linediag', async (req, res) => {
+  const zone = String(req.body?.zone || '');
+  if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+  const { rows: [dup] } = await db.query("select id from router_commands where zone_id=$1 and kind='linediag' and status in ('pending','sent')", [zone]);
+  const id = dup ? dup.id : (await db.query("insert into router_commands(zone_id,kind,label) values($1,'linediag','Diagnostic de ligne') returning id", [zone])).rows[0].id;
+  wake(zone);
+  res.json({ id });
+});
+app.get('/api/admin/linediag', async (req, res) => {
+  const zone = String(req.query.zone || '');
+  if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+  const [{ rows: [last] }, { rows: [cmd] }] = await Promise.all([
+    db.query('select id, at, cmd_id, result from line_diags where zone_id=$1 order by id desc limit 1', [zone]),
+    db.query("select id, status, created_at, sent_at from router_commands where zone_id=$1 and kind='linediag' order by id desc limit 1", [zone]),
+  ]);
+  res.set('Cache-Control', 'no-store').json({ last: last || null, cmd: cmd || null });
 });
 app.post('/api/admin/commands', async (req, res) => {
   try {

@@ -867,6 +867,9 @@ th:first-child,th:last-child{border-radius:0}
     <!-- ===================== ÉQUIPEMENTS ===================== -->
     <section class="page" id="p-network">
       <div class="pagehead"><h2>Points d'accès, antennes &amp; débit par branche</h2></div>
+      <div class="card" style="margin-bottom:16px"><h3>Diagnostic de ligne à distance</h3>
+        <p class="note" style="margin-top:0">Une ligne est lente et tu n'es pas sur place ? Le routeur envoie des paquets de taille réelle à chaque point d'accès et à Internet, et vérifie la vitesse et les erreurs de chaque câble branché sur lui. Résultat en moins d'une minute.</p>
+        <button type="button" id="ldBtn" style="margin-top:10px">Lancer le diagnostic</button><div id="ldOut"></div></div>
       <div class="card"><h3>Points d'accès et antennes de la zone</h3>
         <form id="eqForm" class="form">
           <label>Nom<input id="eqName" maxlength="40" required placeholder="Ex : AP 2 — Mosquée"></label>
@@ -2903,7 +2906,31 @@ $('p-sites').addEventListener('click', async (e) => {
 const BR = [['ether2','Port ether2'],['ether3','Port ether3'],['ether4','Port ether4'],['ether5','Port ether5'],['wifi','Wi-Fi du routeur principal']];
 const KINDS = { ap:'Point d\'accès', antenna:'Antenne', other:'Autre' };
 let EQ = [];
+// ---------- diagnostic de ligne à distance
+let LD_T = 0;
+const LDC = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', off: 'var(--muted)' }, LDT = { ok: 'Bon', warn: 'À surveiller', bad: 'Problème', off: 'Vide' };
+const ldMs = (x) => (x == null ? '—' : String(x).replace('.', ',') + ' ms');
+const ldTag = (l) => `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${LDC[l] || 'var(--muted)'}">${LDT[l] || ''}</span>`;
+async function loadLineDiag() {
+  clearTimeout(LD_T);
+  const zid = ZID, d = await api('/linediag?zone=' + encodeURIComponent(zid)); if (zid !== ZID) return;
+  const waiting = d.cmd && ['pending', 'sent'].includes(d.cmd.status), R = d.last?.result;
+  $('ldBtn').disabled = !!waiting; $('ldBtn').textContent = waiting ? 'Mesure en cours sur le routeur…' : 'Lancer le diagnostic';
+  $('ldOut').innerHTML = (waiting ? '<p class="note">Le routeur reçoit la demande à sa prochaine synchro, puis mesure (environ 30 s). Cette page se met à jour toute seule.</p>' : '') + (R ? `
+    <div class="alert ${R.level === 'ok' ? '' : 'bad'}" style="margin-top:12px;${R.level === 'ok' ? 'background:var(--okbg);color:var(--ok)' : R.level === 'warn' ? 'background:var(--warnbg);color:var(--warn)' : ''}"><b>${esc(R.summary)}</b> <span class="muted">· mesuré ${dt(d.last.at)}</span></div>
+    <div class="scroll"><table style="margin-top:10px"><tr><th>Appareil</th><th>Branche</th><th>Port</th><th class="n">Pertes</th><th class="n">Moyenne</th><th class="n">Max</th><th>État</th><th>Diagnostic</th></tr>
+      ${R.wan ? `<tr><td><b>Internet</b> <span class="muted">8.8.8.8</span></td><td>—</td><td>—</td><td class="n">${R.wan.loss} %</td><td class="n">${ldMs(R.wan.avg)}</td><td class="n">${ldMs(R.wan.max)}</td><td>${ldTag(R.wan.level)}</td><td style="white-space:normal;min-width:280px">${esc(R.wan.verdict)}</td></tr>` : ''}
+      ${R.equipments.map((e) => `<tr><td><b>${esc(e.name)}</b> <span class="muted">${esc(e.ip)}</span></td><td>${esc(e.branch || '—')}</td><td>${esc(e.port || '—')}</td><td class="n">${e.loss == null ? '—' : e.loss + ' %'}</td>
+        <td class="n">${ldMs(e.avg)}</td><td class="n">${ldMs(e.max)}</td><td>${ldTag(e.level)}</td><td style="white-space:normal;min-width:280px">${esc(e.verdict)}</td></tr>`).join('')}</table></div>
+    <h4 style="margin:16px 0 4px">Ports du routeur</h4>
+    <div class="scroll"><table><tr><th>Port</th><th class="n">Vitesse</th><th>Duplex</th><th class="n">Erreurs de câble</th><th class="n">Débit en cours</th><th>État</th><th>Diagnostic</th></tr>
+      ${R.ports.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td class="n">${p.level === 'off' ? '—' : p.rate ? p.rate + ' Mbit/s' : '?'}</td><td>${p.level === 'off' ? '—' : p.duplex === 'false' ? 'demi' : 'complet'}</td>
+        <td class="n">${p.fcs ?? '—'}</td><td class="n">${p.load_mbps == null || p.level === 'off' ? '—' : String(p.load_mbps).replace('.', ',') + ' Mbit/s'}</td><td>${ldTag(p.level)}</td><td style="white-space:normal;min-width:280px">${esc(p.verdict)}</td></tr>`).join('')}</table></div>` : '<p class="note">Aucun diagnostic encore fait.</p>');
+  if (waiting) LD_T = setTimeout(() => { if (PAGE === 'network') loadLineDiag().catch(() => {}); }, 4000);
+}
+$('ldBtn').onclick = async () => { try { await api('/linediag', { method: 'POST', body: JSON.stringify({ zone: ZID }) }); await loadLineDiag(); } catch (e) { oops(e); } };
 async function loadNetwork(auto) {
+  if (!auto) loadLineDiag().catch(() => {});
   const zid = ZID;
   const [eqr, br] = await Promise.all([api('/equipments?zone=' + encodeURIComponent(zid)), api(`/zones/${zid}/branches`)]);
   if (zid !== ZID) return;

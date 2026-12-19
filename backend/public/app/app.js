@@ -708,6 +708,7 @@
           itk('qr', 'store', 'QR codes', 'De la zone, du Wi-Fi, du site : afficher ou imprimer', 'scanner imprimer')])}
         ${sec('Réseau', [
           itk('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance', 'mikrotik redemarrer'),
+          itk('linediag', 'gauge', 'Diagnostic de ligne', 'Ligne lente ? Le routeur mesure câbles et liens à distance', 'lent lenteur cable vitesse perte ping antenne video'),
           itk('netdev', 'users', 'Tous les appareils', 'Avec et sans internet · conflits d’adresses', 'ip conflit telephone tv'),
           itk('devices', 'shield', 'Accès libres', 'Appareils autorisés sans code, ou bloqués', 'bloquer autoriser mac'),
           itk('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité', 'parametres')])}
@@ -1981,6 +1982,34 @@
   const vol = (b) => { b = Number(b) || 0; return b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' Go' : b >= 1048576 ? Math.round(b / 1048576) + ' Mo' : Math.round(b / 1024) + ' Ko'; };
   // Tous les appareils du réseau des clients : avec internet (code, essai, accès libre) / sans internet (sur le portail)
   let ndTab = 'on';
+  // ---------- diagnostic de ligne à distance : le routeur mesure lui-même câbles, ports et liens
+  let ldTimer = 0;
+  const LD_COL = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', off: 'var(--muted)', info: 'inherit' };
+  const LD_TXT = { ok: 'Bon', warn: 'À surveiller', bad: 'Problème', off: 'Vide' };
+  const ldMs = (x) => (x == null ? '—' : String(x).replace('.', ',') + ' ms');
+  VIEWS.linediag = async (v) => {
+    clearTimeout(ldTimer);
+    setTitle('Diagnostic de ligne', zoneObj().name);
+    const d = await api('/linediag?' + zq());
+    const waiting = d.cmd && ['pending', 'sent'].includes(d.cmd.status), R = d.last?.result;
+    const fresh = d.last && d.cmd && d.last.cmd_id === d.cmd.id;
+    const card = (lvl, title, sub, verdict) => `<div class="item" style="cursor:default;border-left:4px solid ${LD_COL[lvl] || 'var(--line)'}"><div class="tx"><b>${title} <span class="badge ${lvl === 'bad' ? 'b-bad' : lvl === 'warn' ? 'b-warn' : 'b-mu'}">${LD_TXT[lvl] || ''}</span></b>
+      <span>${sub}</span><span style="color:${LD_COL[lvl]};font-weight:600;white-space:normal">${esc(verdict)}</span></div></div>`;
+    v.innerHTML = `${back()}<p class="note">Une ligne est lente ? Sans aller sur place : le routeur envoie des paquets de taille réelle à chaque point d'accès et à Internet, et vérifie la vitesse et les erreurs de chaque câble branché sur lui. Résultat en moins d'une minute.</p>
+      <button class="btn mb-12" id="ldGo" ${waiting ? 'disabled' : ''}>${waiting ? 'Mesure en cours sur le routeur…' : 'Lancer le diagnostic'}</button>
+      ${waiting ? '<div class="card mb-12 tc"><div class="note">Le routeur reçoit la demande à sa prochaine synchro, puis mesure (environ 30 s). Cette page se met à jour toute seule.</div></div>' : ''}
+      ${R ? `<div class="card mb-12" style="border-left:4px solid ${LD_COL[R.level]}"><b>${R.level === 'ok' ? '✓ ' : '⚠️ '}${esc(R.summary)}</b><div class="note">Mesuré ${dt(d.last.at)}${fresh || !d.cmd ? '' : ' (ancien résultat)'}</div></div>
+        ${R.wan ? `<div class="sec-title">Connexion Internet</div><div class="list">${card(R.wan.level, 'Internet (8.8.8.8)', `${R.wan.loss} % de pertes · moyenne ${ldMs(R.wan.avg)} · max ${ldMs(R.wan.max)}`, R.wan.verdict)}</div>` : ''}
+        <div class="sec-title mt-14">Points d'accès et antennes</div><div class="list">${R.equipments.map((e) => card(e.level, esc(e.name),
+          `${e.branch ? esc(e.branch) + ' · ' : ''}${esc(e.ip)}${e.port ? ' · port ' + esc(e.port) : ''} · ${e.loss == null ? '' : e.loss + ' % de pertes · '}moyenne ${ldMs(e.avg)} · max ${ldMs(e.max)}`, e.verdict)).join('')
+          || '<p class="note">Aucun point d\'accès enregistré : ajoute-les dans Plus › Routeur (ou le tableau de bord, Équipements) pour qu\'ils soient mesurés.</p>'}</div>
+        <div class="sec-title mt-14">Ports du routeur</div><div class="list">${R.ports.map((p) => card(p.level, esc(p.name),
+          p.level === 'off' ? 'rien de branché' : `${p.rate ? p.rate + ' Mbit/s' : 'vitesse ?'}${p.duplex === 'false' ? ' · demi-duplex' : ''}${p.fcs ? ' · ' + p.fcs + ' erreurs' : ''}${p.load_mbps != null ? ' · en cours ' + String(p.load_mbps).replace('.', ',') + ' Mbit/s' : ''}`, p.verdict)).join('')}</div>`
+        : '<p class="note">Aucun diagnostic encore fait.</p>'}`;
+    bindBack(v);
+    $('#ldGo', v).onclick = async () => { try { await api('/linediag', { body: { zone: S.zone } }); toast('Demande envoyée au routeur ✓'); VIEWS.linediag(v); } catch (x) { oops(x); } };
+    if (waiting) ldTimer = setTimeout(() => { if (S.view === 'linediag' || S.sub === 'linediag') VIEWS.linediag(v).catch(() => {}); }, 4000);
+  };
   VIEWS.netdev = async (v) => {
     setTitle('Tous les appareils', zoneObj().name);
     const d = await api('/netdevices?' + zq());
