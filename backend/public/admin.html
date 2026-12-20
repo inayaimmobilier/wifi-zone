@@ -1806,8 +1806,8 @@ function renderLive() {
   const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 }), bw = BWL && BWL.zid === ZID ? BWL : null;
   morph($('liveKpis'), [
     ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
-    ['Données aujourd’hui', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`],
-    ['Actifs maintenant', bw ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw ? `sur ${bw.list.length} appareils` : 'appareils qui consomment'],
+    ['Données sur 24 h', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`],
+    ['Actifs maintenant', bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw && bw.age != null ? `qui consomment, sur ${bw.list.length} appareils` : 'en attente du relevé du routeur'],
     ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
     ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
     ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? 'très chargé' : 'charge actuelle'],

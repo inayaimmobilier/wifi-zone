@@ -549,11 +549,11 @@
     };
     const drawKpis = () => {
       const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 });
-      const active = bw ? bw.list.filter((x) => x.down + x.up > 20000).length : null;
+      const active = bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : null;
       LV.lvK = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
         <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
-        <div class="kpi"><small>Données aujourd’hui</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
-        <div class="kpi"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${bw ? 'sur ' + N(bw.list.length) + ' appareils' : 'appareils qui consomment'}</span></div>`;
+        <div class="kpi"><small>Données sur 24 h</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
+        <div class="kpi"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'qui consomment, sur ' + N(bw.list.length) : 'en attente du routeur'}</span></div>`;
       $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
       $$('[data-go]', $('#lvK', v)).forEach((x) => { x.onclick = () => { codeFilter = x.dataset.filter || 'all'; go(x.dataset.go); }; });
     };
