@@ -821,6 +821,7 @@
           itk('qr', 'store', 'QR codes', 'De la zone, du Wi-Fi, du site : afficher ou imprimer', 'scanner imprimer')])}
         ${sec('Réseau', [
           itk('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance', 'mikrotik redemarrer'),
+          itk('aploc', 'wifi', 'Localiser un point d’accès', 'Sur quelle antenne suis-je ? Emplacement et photo de chaque antenne', 'antenne bssid mac emplacement photo trouver ou'),
           itk('linediag', 'gauge', 'Diagnostic de ligne', 'Ligne lente ? Le routeur mesure câbles et liens à distance', 'lent lenteur cable vitesse perte ping antenne video'),
           itk('netdev', 'users', 'Tous les appareils', 'Avec et sans internet · conflits d’adresses', 'ip conflit telephone tv'),
           itk('devices', 'shield', 'Accès libres', 'Appareils autorisés sans code, ou bloqués', 'bloquer autoriser mac'),
@@ -2122,6 +2123,91 @@
     bindBack(v);
     $('#ldGo', v).onclick = async () => { try { await api('/linediag', { body: { zone: S.zone } }); toast('Demande envoyée au routeur ✓'); VIEWS.linediag(v); } catch (x) { oops(x); } };
     if (waiting) ldTimer = setTimeout(() => { if (S.view === 'linediag' || S.sub === 'linediag') VIEWS.linediag(v).catch(() => {}); }, 4000);
+  };
+  // ---------- Localiser un point d'accès : toutes les antennes s'appellent « Smart Connection » ; leur adresse MAC les distingue.
+  // Le téléphone voit le BSSID (adresse de l'antenne côté Wi-Fi), presque identique à la MAC écrite sur l'étiquette.
+  let apQ = '';
+  const hex = (x) => String(x || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+  function apMatch(q, list) {
+    const h = hex(q); if (h.length < 4) return [];
+    const out = [];
+    for (const e of list) {
+      const m = hex(e.mac); if (m.length !== 12) continue;
+      let score = 0, why = '';
+      if (h.length === 12) {
+        const dLast = Math.abs(parseInt(h.slice(10), 16) - parseInt(m.slice(10), 16));
+        if (h === m) { score = 100; why = 'adresse identique'; }
+        else if (h.slice(0, 10) === m.slice(0, 10) && dLast <= 16) { score = 90 - dLast; why = 'même antenne (adresse Wi-Fi voisine de son adresse câble)'; }
+        else if (h.slice(2, 10) === m.slice(2, 10) && dLast <= 16) { score = 75 - dLast; why = 'même antenne (adresse Wi-Fi dérivée)'; }
+        else if (h.slice(2, 8) === m.slice(2, 8) && Math.abs(parseInt(h.slice(8), 16) - parseInt(m.slice(8), 16)) <= 32) { score = 50; why = 'probablement la même antenne'; }
+      } else if (m.endsWith(h)) { score = 85; why = 'fin d\'adresse identique'; }
+      else if (m.includes(h)) { score = 60; why = 'adresse qui contient ces caractères'; }
+      else if (h.length >= 4) {   // fin d'adresse tapée depuis le téléphone : le dernier octet peut différer de quelques unités
+        const t = h.slice(-4), mt = m.slice(-4);
+        if (t.slice(0, 2) === mt.slice(0, 2) && Math.abs(parseInt(t.slice(2), 16) - parseInt(mt.slice(2), 16)) <= 16) { score = 55; why = 'fin d\'adresse voisine'; }
+      }
+      if (score) out.push({ e, score, why });
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, 3);
+  }
+  const macFmt = (m) => (hex(m).match(/../g) || []).join(':');
+  VIEWS.aploc = async (v) => {
+    setTitle('Localiser un point d’accès', zoneObj().name);
+    const d = await api('/equipments?' + zq());
+    const list = d.list || [], withMac = list.filter((e) => e.mac), placed = list.filter((e) => e.location || e.photo_v).length;
+    const st = (e) => (e.up === true ? '<i class="dot ok"></i>en ligne' : e.up === false ? '<i class="dot bad"></i>hors ligne' : 'pas encore vérifié');
+    const row = (e, extra = '') => `<div class="item" data-eq="${e.id}"><div class="av">${e.photo_v ? `<img data-ph="${e.id}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">` : I('wifi')}</div>
+      <div class="tx"><b>${esc(e.name)}</b><span>${st(e)} · ${esc(String(e.ip || '').startsWith('adresse') ? 'adresse fixe' : e.ip)}${e.mac ? ' · ' + esc(e.mac.slice(-8)) : ''}</span>
+      <span style="${e.location ? '' : 'color:var(--warn)'}">${e.location ? '📍 ' + esc(e.location) : 'Emplacement pas encore noté'}</span>${extra}</div><span class="chev">${I('chev')}</span></div>`;
+    v.innerHTML = `${back()}
+      <div class="card mb-12"><h3>Sur quelle antenne suis-je ?</h3>
+        <p class="note" style="margin-top:0">Toutes les antennes s'appellent « Smart Connection », mais chacune a une adresse unique. Avec l'application gratuite <b>WiFiman</b> (ou <b>WiFi Analyzer</b>), regarde le « Smart Connection » au signal le plus fort : son <b>BSSID</b> (ex. 50:C7:BF:12:19:67) désigne l'antenne la plus proche de toi. Tape-le ici, en entier ou ses 4 derniers caractères.</p>
+        <input class="in" id="apq" placeholder="BSSID ou fin d’adresse, ex. 19:67" value="${esc(apQ)}" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <div id="apr" class="mt-8"></div>
+        <a class="btn soft sm tdn mt-8" href="https://play.google.com/store/apps/details?id=com.ubnt.usurvey" target="_blank" rel="noopener" style="width:auto;display:inline-flex">Installer WiFiman</a></div>
+      <div class="sec-title">Antennes de la zone <span class="note">· ${placed}/${list.length} avec emplacement</span></div>
+      ${list.length ? `<div class="list" id="apl">${list.map((e) => row(e)).join('')}</div>` : '<p class="note">Aucune antenne enregistrée : elles apparaissent toutes seules après la synchro du routeur (Plus › Réseau).</p>'}
+      ${list.length > withMac.length ? `<p class="note mt-10">${list.length - withMac.length} antenne(s) sans adresse MAC : elles ne peuvent pas être reconnues par leur BSSID. Ajoute leur MAC (écrite sur l'étiquette) dans le tableau de bord, Équipements.</p>` : ''}
+      <p class="note mt-10">Fais la tournée une fois : devant chaque antenne, lis la MAC sur l'étiquette (ou tape son BSSID ci-dessus), ouvre-la ici, note où elle se trouve et prends-la en photo. Le jour d'une panne, le diagnostic te dira laquelle, et tu sauras où aller.</p>`;
+    bindBack(v);
+    // vignettes : chargées avec la clé de session (l'image n'est pas publique)
+    $$('[data-ph]', v).forEach(async (img) => {
+      try { const e = list.find((x) => String(x.id) === img.dataset.ph);
+        const r = await fetch(`/api/admin/equipments/${e.id}/photo?zone=${encodeURIComponent(S.zone)}&v=${e.photo_v}`, { headers: { Authorization: 'Bearer ' + S.token } });
+        if (r.ok) img.src = URL.createObjectURL(await r.blob()); } catch (x) { /* sans photo */ }
+    });
+    const find = () => {
+      const res = apMatch(apQ, list);
+      $('#apr', v).innerHTML = hex(apQ).length < 4 ? '' : res.length ? `<div class="list">${res.map((m) => row(m.e, `<span class="note" style="font-size:12px">${m.score >= 85 ? '✓ ' : ''}${esc(m.why)}</span>`)).join('')}</div>`
+        : `<p class="note">Aucune antenne enregistrée ne correspond à ${esc(macFmt(apQ) || apQ)}. Si c'est bien un « Smart Connection », cette antenne n'a pas encore son adresse MAC dans la liste : lis l'étiquette et ajoute-la dans le tableau de bord, Équipements.</p>`;
+    };
+    find();
+    $('#apq', v).oninput = (e) => { apQ = e.target.value; find(); };
+    v.onclick = (ev) => {
+      const it = ev.target.closest('[data-eq]'); if (!it) return;
+      const e = list.find((x) => String(x.id) === it.dataset.eq); if (!e) return;
+      const img = it.querySelector('img[src]')?.src || '';
+      sheet(`<h2>${esc(e.name)}</h2><div class="sub">${st(e)}</div>
+        ${img ? `<img src="${img}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:10px">` : ''}
+        <div class="kv"><span>Adresse IP</span><b>${esc(e.ip)}</b><span>Adresse MAC</span><b>${esc(e.mac || '—')}</b><span>Modèle</span><b>${esc(e.model || '—')}</b>
+          <span>Branche</span><b>${esc(e.branch || '—')}</b>${e.located_at ? `<span>Emplacement noté</span><b>${dt(e.located_at)}</b>` : ''}</div>
+        <label class="f mt-10" for="apn">Nom</label><input class="in" id="apn" maxlength="40" value="${esc(e.name)}">
+        <label class="f mt-8" for="apw">Où se trouve-t-elle ?</label><input class="in" id="apw" maxlength="120" value="${esc(e.location || '')}" placeholder="Ex : poteau devant la mosquée, côté marché">
+        <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 ${e.photo_v ? 'Changer la photo' : 'Prendre une photo'}<input type="file" id="app" accept="image/*" capture="environment" hidden></label>
+        <div id="apm" class="note tc"></div>
+        <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => {
+        let photo = null;
+        $('#app', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#apm', el).textContent = 'Préparation de la photo…';
+          try { photo = await shrinkImg(f, 900, 0.7); $('#apm', el).textContent = 'Photo prête ✓ (appuie sur Enregistrer)'; } catch (y) { $('#apm', el).textContent = 'Photo illisible'; } };
+        $('#aps', el).onclick = async () => {
+          try {
+            await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value } });
+            if (photo) await api(`/equipments/${e.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
+            close(); toast('Antenne enregistrée ✓'); VIEWS.aploc(v);
+          } catch (y) { oops(y); }
+        };
+      });
+    };
   };
   VIEWS.netdev = async (v) => {
     setTitle('Tous les appareils', zoneObj().name);

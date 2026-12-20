@@ -318,6 +318,10 @@ const migrated = (async () => {
     'alter table equipments add column if not exists mac text',
     // Points d'accès trouvés tout seuls sur le réseau ; ceux que le gérant a retirés ne reviennent pas
     'alter table equipments add column if not exists auto boolean not null default false',
+    // où se trouve physiquement l'antenne (« sur le poteau devant la mosquée ») et sa photo : pour la retrouver le jour d'une panne
+    'alter table equipments add column if not exists location text',
+    'alter table equipments add column if not exists photo text',
+    'alter table equipments add column if not exists located_at timestamptz',
     // Adresses internet publiques du routeur (Starlink / 4G) : les clients du Wi-Fi sortent par elles
     "alter table zones add column if not exists router_ips jsonb not null default '[]'::jsonb",
     "alter table zones add column if not exists equip_ignore jsonb not null default '[]'::jsonb",
@@ -854,6 +858,7 @@ app.use(/^\/api\/admin\/zones\/[^/]+\/portal/, express.json({ limit: '200kb' }))
 app.use(/^\/api\/admin\/ads/, express.json({ limit: '300kb' }));   // image de la publicité (150 Ko après réduction)
 app.use(/^\/api\/pay\/wave\/[^/]+\/proof$/, express.json({ limit: '900kb' }));   // capture du paiement Wave (réduite par l'application)
 app.use(/^\/api\/(support\/upload|admin\/support\/\d+\/upload|reseller\/support\/\d+\/upload)$/, express.json({ limit: '7mb' }));   // photo, PDF, vocal
+app.use(/^\/api\/admin\/equipments\/\d+\/photo$/, express.json({ limit: '1mb' }));   // photo d'une antenne (réduite par l'application)
 app.use(express.json({ limit: '20kb' }));
 app.use('/app', (req, res, next) => {
   res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -4758,6 +4763,7 @@ function eqFields(b, z) {
     if (!IPV4.test(out.ip) || out.ip.split('.').some((x) => Number(x) > 255)) throw new Error('Adresse IP invalide (ex. 10.10.0.11)');
     if (out.ip === '10.10.0.1') throw new Error('10.10.0.1 est le routeur principal lui-même');
   }
+  if (b.location !== undefined) out.location = String(b.location || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) || null;
   if (b.branch !== undefined) { out.branch = b.branch || null; if (out.branch && !BRANCHES.includes(out.branch)) throw new Error('Branche inconnue'); }
   if (b.mac !== undefined) {
     out.mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':') || null;
@@ -4768,7 +4774,8 @@ function eqFields(b, z) {
 }
 app.get('/api/admin/equipments', async (req, res) => {
   const [{ rows }, { rows: [st] }, { rows: [z] }] = await Promise.all([
-    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since, auto
+    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since, auto, location, located_at,
+        left(md5(photo), 10) as photo_v
       from equipments where zone_id=$1 order by branch nulls last, ip`, [req.query.zone]).catch(() => ({ rows: [] })),
     db.query('select leases from router_status where zone_id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
     db.query('select leases_hash from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
@@ -4807,11 +4814,25 @@ app.post('/api/admin/equipments', async (req, res) => {
     res.json({ id: e.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+// photo de l'antenne (prise sur place depuis WiFi Pro) : JPEG réduit par le téléphone
+app.put('/api/admin/equipments/:id/photo', async (req, res) => {
+  const p = String(req.body?.photo || '');
+  if (p && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p)) return res.status(400).json({ error: 'Photo illisible' });
+  if (p.length > 700_000) return res.status(400).json({ error: 'Photo trop lourde' });
+  const { rowCount } = await db.query('update equipments set photo=$3, located_at=now() where id=$1 and zone_id=$2', [req.params.id, req.body?.zone, p || null]).catch(() => ({ rowCount: 0 }));
+  rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
+});
+app.get('/api/admin/equipments/:id/photo', async (req, res) => {
+  const { rows: [e] } = await db.query('select photo from equipments where id=$1 and zone_id=$2', [req.params.id, req.query.zone]).catch(() => ({ rows: [] }));
+  const m = /^data:(image\/\w+);base64,(.*)$/.exec(e?.photo || '');
+  if (!m) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=86400').type(m[1]).send(Buffer.from(m[2], 'base64'));
+});
 app.patch('/api/admin/equipments/:id', async (req, res) => {
   try {
     const f = eqFields(req.body || {});
     const keys = Object.keys(f); if (!keys.length) return res.json({ ok: true });
-    const { rowCount } = await db.query(`update equipments set ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')} where id=$1 and zone_id=$2`,
+    const { rowCount } = await db.query(`update equipments set ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')}${f.location !== undefined ? ', located_at=now()' : ''} where id=$1 and zone_id=$2`,
       [req.params.id, req.body.zone, ...keys.map((k) => f[k])]);
     rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
   } catch (e) { res.status(400).json({ error: /unique/.test(e.message) ? 'Adresse IP déjà utilisée' : e.message }); }
@@ -4844,17 +4865,21 @@ app.get('/api/admin/commands', async (req, res) => {
 function lineDiagScript(z, cmdId, eqIps) {
   const url = `${PUBLIC_URL}/api/router/linediag?zone=${z.id}&token=${z.router_token}&id=${cmdId}`;
   const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${cmdId}" mode=https check-certificate=yes output=none`;
+  // mesure : chaque réponse est relevée avec son temps (ping « as-value »). Si l'appareil ignore les gros paquets, on refait la mesure
+  // avec des petits (beaucoup d'antennes limitent les pings) ; en dernier recours, simple compte des réponses (anciennes versions).
+  const pingLoop = (ipExpr, opt) => ` :do { :foreach p in=[/ping ${ipExpr} ${opt} as-value] do={ :if ([:typeof ($p->"seq")] != "nothing") do={ :set s ($s + 1);` +
+    ` :local tm ($p->"time"); :if ([:typeof $tm] != "nothing") do={ :set r ($r + 1); :set ts ($ts . [:tostr $tm] . ",") } } } } on-error={};`;
   const probe = (key, ipExpr, size, count) =>
-    ` :local s 0; :local r 0; :local mn ""; :local av ""; :local mx "";` +
-    ` :do { :local f [/tool flood-ping address=${ipExpr} count=${count} size=${size} as-value]; :set s ($f->"sent"); :set r ($f->"received");` +
-    ` :set mn [:tostr ($f->"min-rtt")]; :set av [:tostr ($f->"avg-rtt")]; :set mx [:tostr ($f->"max-rtt")] }` +
-    ` on-error={ :do { :set s 20; :set r [/ping ${ipExpr} count=20 size=${size} interval=100ms] } on-error={} };` +
+    ` :local s 0; :local r 0; :local ts ""; :local sz ${size};` +
+    pingLoop(ipExpr, `count=${count} size=${size} interval=50ms`) +
+    ` :if ($r = 0) do={ :set s 0; :set ts ""; :set sz 64;` + pingLoop(ipExpr, 'count=10 interval=100ms') + ' };' +
+    ` :if ($s = 0) do={ :set sz 64; :do { :set s 10; :set r [/ping ${ipExpr} count=10 interval=100ms] } on-error={ :set s 0 } };` +
     ` :local pt ""; :do { :local m [/ip arp get [:pick [/ip arp find where address=${ipExpr}] 0] mac-address];` +
     ` :set pt [:tostr [/interface bridge host get [:pick [/interface bridge host find where mac-address=$m] 0] on-interface]] } on-error={};` +
-    ` :set d ($d . "\\n${key}=" . ${ipExpr} . ";" . $s . ";" . $r . ";" . $mn . ";" . $av . ";" . $mx . ";" . $pt);`;
+    ` :set d ($d . "\\n${key}=" . ${ipExpr} . ";" . $s . ";" . $r . ";;;;" . $pt . ";" . $ts . ";" . $sz);`;
   return ':do { :local d "v=1";' +
-    (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={${probe('q', '$ip', 1400, 50)} };` : '') +
-    ` :do {${probe('w', '"8.8.8.8"', 1000, 30)} } on-error={};` +
+    (eqIps.length ? ` :foreach ip in={${eqIps.map((x) => `"${x}"`).join(';')}} do={${probe('q', '$ip', 1400, 20)} };` : '') +
+    ` :do {${probe('w', '"8.8.8.8"', 1000, 20)} } on-error={};` +
     ' :foreach i in=[/interface ethernet find] do={ :local n [/interface ethernet get $i name]; :local st ""; :local rt ""; :local fd "";' +
     ' :do { :local m [/interface ethernet monitor $i once as-value]; :set st [:tostr ($m->"status")]; :set rt [:tostr ($m->"rate")]; :set fd [:tostr ($m->"full-duplex")] } on-error={};' +
     ' :local fc ""; :local re ""; :local te ""; :local rp ""; :local rb ""; :local tb "";' +
@@ -4906,11 +4931,13 @@ function diagProbe(q, port, wan) {
   if (q.avg != null && q.avg > 20) issues.push(['warn', `réponse lente (${q.avg} ms en moyenne)`]);
   else if (q.max != null && q.max > 150) issues.push(['warn', `pics de lenteur (jusqu'à ${q.max} ms)`]);
   if (port && port.level === 'bad') issues.push(['bad', 'son port (' + port.name + ') : ' + port.verdict]);
-  let lvl = issues.some((x) => x[0] === 'bad') ? 'bad' : issues.length ? 'warn' : 'ok';
+  if (q.size && q.size < 1000 && !wan) issues.push(['info', 'mesuré avec de petits paquets : cet appareil ignore les gros pings (réglage de l\'antenne, sans gravité)']);
+  let lvl = issues.some((x) => x[0] === 'bad') ? 'bad' : issues.some((x) => x[0] === 'warn') ? 'warn' : 'ok';
   let why = '';
   if (lvl !== 'ok' && !(port && port.level === 'bad'))
     why = ' : lien saturé ou fragile entre le routeur et cet appareil (liaison radio mal alignée, répéteur en cascade, switch, ou câble abîmé). Si plusieurs appareils de la même ligne sont touchés, le problème est en amont, sur leur partie commune.';
-  return { ...out, level: lvl, verdict: lvl === 'ok' ? 'Bon : la ligne jusqu\'à cet appareil est saine (si les clients restent lents ici : couverture Wi-Fi, trop de clients, ou plafond de la branche)' : issues.map((x) => x[1]).join(' · ') + why };
+  const note = issues.filter((x) => x[0] === 'info').map((x) => ' (' + x[1] + ')').join('');
+  return { ...out, level: lvl, verdict: lvl === 'ok' ? 'Bon' + note + ' : la ligne jusqu\'à cet appareil est saine (si les clients restent lents ici : couverture Wi-Fi, trop de clients, ou plafond de la branche)' : issues.map((x) => x[1]).join(' · ') + why };
 }
 app.post('/api/router/linediag', express.text({ type: () => true, limit: '100kb' }), async (req, res) => {
   const z = await checkRouter(req, res); if (!z) return;
@@ -4920,7 +4947,10 @@ app.post('/api/router/linediag', express.text({ type: () => true, limit: '100kb'
       const i = line.indexOf('='); if (i < 1) continue;
       const k = line.slice(0, i), f = line.slice(i + 1).split(';');
       if (k === 'q' || k === 'w') {
-        const q = { ip: (k === 'w' ? /^\d{1,3}(\.\d{1,3}){3}$/ : IPV4).test(f[0] || '') ? f[0] : null, sent: numOr(f[1]) || 0, recv: numOr(f[2]) || 0, min: rosMs(f[3]), avg: rosMs(f[4]), max: rosMs(f[5]), port: txt(f[6], 30) || null };
+        const q = { ip: (k === 'w' ? /^\d{1,3}(\.\d{1,3}){3}$/ : IPV4).test(f[0] || '') ? f[0] : null, sent: numOr(f[1]) || 0, recv: numOr(f[2]) || 0, min: rosMs(f[3]), avg: rosMs(f[4]), max: rosMs(f[5]), port: txt(f[6], 30) || null, size: numOr(f[8]) };
+        const T = String(f[7] || '').split(',').map(rosMs).filter((x) => x != null).slice(0, 60);
+        if (T.length && q.avg == null) { q.min = Math.min(...T); q.max = Math.max(...T); q.avg = Math.round(T.reduce((a, x) => a + x, 0) / T.length * 10) / 10; }
+        if (q.recv > q.sent) q.recv = q.sent;
         if (!q.ip) continue;
         if (k === 'w') wan = q; else if (probes.length < 40) probes.push(q);
       } else if (k === 'i' && ports.length < 30) {
