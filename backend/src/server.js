@@ -4629,10 +4629,11 @@ app.get('/api/admin/bw-live', async (req, res) => {
     BW_WATCH.set(zone, Date.now() + 45_000);
     LIVE.set(zone, Date.now() + 60_000);
     const b = BW.get(zone);
-    const [{ rows: [st] }, { rows: free }] = await Promise.all([
+    const [{ rows: [st] }, { rows: free }, { rows: [zc] }] = await Promise.all([
       db.query('select sessions from router_status where zone_id=$1', [zone]),
+      db.query('select total_down_k, total_up_k from zones where id=$1', [zone]),
       db.query('select mac, name, kind from device_access where zone_id=$1', [zone]),
-    ]);
+    ]).then(([a, b2, c]) => [a, c, b2]);
     const sess = new Map((st?.sessions || []).map((x) => [String(x.mac || '').toUpperCase(), x]));
     const fa = new Map(free.map((x) => [x.mac.toUpperCase(), x]));
     const list = b ? [...b.hosts].map(([mac, h]) => {
@@ -4656,14 +4657,15 @@ app.get('/api/admin/bw-live', async (req, res) => {
     }
     list.sort((a, b2) => (b2.down + b2.up) - (a.down + a.up) || (b2.today_dl - a.today_dl));
     const sum = list.reduce((a, x) => ({ up: a.up + x.up, down: a.down + x.down }), { up: 0, down: 0 });
-    res.set('Cache-Control', 'no-store').json({ age: b ? Math.round((Date.now() - b.at) / 1000) : null, total: b?.total || null, sum, list });
+    const cap = zc && (zc.total_down_k > 0 || zc.total_up_k > 0) ? { down: (zc.total_down_k || 0) * 1000, up: (zc.total_up_k || 0) * 1000 } : null;   // plafond Internet de la zone (bit/s)
+    res.set('Cache-Control', 'no-store').json({ age: b ? Math.round((Date.now() - b.at) / 1000) : null, total: b?.total || null, sum, cap, list });
   } catch (e) { console.error('admin/bw-live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 app.get('/api/admin/live', async (req, res) => {
   try {
     const zone = req.query.zone;
     if (UUID_IN.test(zone || '')) LIVE.set(String(zone), Date.now() + 60_000);   // page « En direct » ouverte
-    const [{ rows: [st] }, { rows: hours }, { rows: [peak] }, { rows: alerts }] = await Promise.all([
+    const [{ rows: [st] }, { rows: hours }, { rows: [peak] }, { rows: alerts }, { rows: volh }] = await Promise.all([
       db.query(`select *, extract(epoch from now()-reported_at)::int as age from router_status where zone_id=$1`, [zone]),
       db.query(`select to_char(h,'HH24') as h, coalesce(max(s.active),0)::int as max
                   from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
@@ -4672,6 +4674,10 @@ app.get('/api/admin/live', async (req, res) => {
       db.query(`select coalesce(max(active),0)::int as today from router_samples where zone_id=$1 and at::date = now()::date`, [zone]),
       db.query(`select id, kind, level, message, created_at, resolved_at, sent from alerts
                  where zone_id=$1 order by resolved_at is null desc, created_at desc limit 30`, [zone]),
+      // données consommées heure par heure (24 h) : réception / envoi de tous les appareils
+      db.query(`select to_char(h,'HH24') as h, coalesce(sum(u.dl),0)::float8 as dl, coalesce(sum(u.ul),0)::float8 as ul
+                  from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
+                  left join usage_hourly u on u.zone_id=$1 and u.hour=h group by h order by h`, [zone]),
     ]);
     // Forfait de chaque client connecté (retrouvé grâce à son code de ticket)
     const sessions = st?.sessions || [];
@@ -4709,7 +4715,7 @@ app.get('/api/admin/live', async (req, res) => {
         return { ...s, label: label[s.user] || null, left_conn: s.left, left: byClock != null && (s.left == null || byClock < s.left) ? byClock : s.left,
           ends, started: c?.first_used_at || null, trail: c?.stacked || undefined, acct: acct[s.user] || undefined };
       }),
-      hours, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK,
+      hours, vol_hours: volh, peak_today: peak.today, alerts, channels: await channels(zone), offline_min: OFFLINE_MIN, low_stock: LOW_STOCK,
       login_fails: LOGIN_FAILS.get(String(zone)) || [], promo_router: PROMO_SEEN.get(String(zone)) || null });
   } catch (e) { console.error('admin/live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });

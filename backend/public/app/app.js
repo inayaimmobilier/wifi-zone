@@ -461,23 +461,41 @@
 
   // ====================================================================== GÉRANT : EN DIRECT
   let liveQ = '';   // recherche dans les clients connectés (gardée pendant les actualisations)
+  // En direct : débit de la zone en ce moment (courbe des 5 dernières minutes), qui consomme, données du jour, clients connectés
+  const LIVE_HIST = {};   // zone -> [{ t, down, up }] : relevés de la session, gardés quand on change d'écran
+  let liveTok = 0, live24 = 'clients';
+  const pctOf = (x, cap) => (cap > 0 ? Math.min(100, Math.round(x * 100 / cap)) : null);
+  function liveSpark(h) {
+    if (h.length < 2) return '<div class="note tc" style="padding:22px 0">La courbe se dessine au fil des relevés (toutes les 10 s)…</div>';
+    const W = 300, H = 80, mx = Math.max(1, ...h.map((p) => Math.max(p.down, p.up))) * 1.12;
+    const t0 = h[0].t, t1 = h[h.length - 1].t || t0 + 1, X = (t) => ((t - t0) / Math.max(1, t1 - t0)) * W, Y = (b) => H - (b / mx) * H;
+    const line = (k) => h.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p[k]).toFixed(1)}`).join(' ');
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:90px;display:block">
+      <path d="${line('down')} L${W},${H} L0,${H} Z" fill="var(--accent)" opacity=".18"/><path d="${line('down')}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <path d="${line('up')}" fill="none" stroke="var(--brand2)" stroke-width="1.6" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/></svg>
+      <div class="bars-l"><span>il y a ${Math.max(1, Math.round((Date.now() - t0) / 60000))} min</span><span>maintenant</span></div>`;
+  }
   VIEWS.live = async (v) => {
     if (!S.zones.length) await loadZones();
     setTitle('En direct', zoneObj().name);
-    const d = await api(`/live?${zq()}`);
-    const list = (d.sessions || []).slice().sort((a, b) => (b.dl || 0) - (a.dl || 0));
-    const mx = Math.max(1, ...(d.hours || []).map((h) => h.max));
-    v.innerHTML = `<div class="kpis"><div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b></div><div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div></div>
-      <div class="card"><h3>Clients sur 24 h</h3><div class="bars">${(d.hours || []).map((h) => `<div title="${h.h} h : ${h.max}" style="height:${Math.round(h.max / mx * 100)}%"></div>`).join('')}</div>
-        <div class="bars-l"><span>${esc(d.hours?.[0]?.h || '')} h</span><span>maintenant</span></div></div>
+    const tok = ++liveTok, zone = S.zone, here = S.view;
+    let d = await api(`/live?${zq()}`), bw = null, lastLive = Date.now();
+    const H = (LIVE_HIST[zone] = LIVE_HIST[zone] || []);
+    v.innerHTML = `<div class="card mb-12" id="lvHero"></div>
+      <div class="kpis" id="lvK"></div>
+      <div class="card mb-12"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Qui consomme en ce moment</h3><button class="btn ghost sm" id="lvAll" style="width:auto">Tout voir</button></div><div id="lvTop" class="mt-8"></div></div>
+      <div class="card mb-12"><h3>Répartition du débit</h3><div id="lvMix"></div></div>
+      <div class="card mb-12"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Sur 24 h</h3>
+        <div class="chips" style="margin:0"><button class="chip ${live24 === 'clients' ? 'on' : ''}" data-l24="clients">Clients</button><button class="chip ${live24 === 'data' ? 'on' : ''}" data-l24="data">Données</button></div></div><div id="lv24"></div></div>
       <div class="sec-title">Clients connectés</div>
-      ${list.length > 3 ? `<div class="searchbar"><input class="in" id="lq" type="search" placeholder="Code, appareil, marque, MAC ou IP" value="${esc(liveQ)}" autocomplete="off"></div>` : ''}
-      <div class="list" id="llist"></div>`;
+      <div class="searchbar"><input class="in" id="lq" type="search" placeholder="Code, appareil, marque, MAC ou IP" value="${esc(liveQ)}" autocomplete="off"></div>
+      <div class="list" id="llist"></div>
+      <p class="note mt-10">↓ Réception : ce que les clients téléchargent (vidéos, pages, applications). ↑ Envoi : ce qu'ils envoient (photos, messages vocaux, appels vidéo). Mis à jour toutes les 10 s pendant que cet écran est ouvert.</p>`;
+    $('#lvAll', v).onclick = () => go('more', 'livebw');
     // Appareil : type + marque d'après le nom qu'il donne au réseau ; adresse MAC aléatoire = téléphone récent
     const priv = (c) => c.priv ?? /^.[26AE]/i.test(c.mac || '');
     const devName = (c) => [c.db, c.host].filter(Boolean).join(' · ') || (priv(c) ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
     const devIco = (c) => I(({ phone: 'mobile', tablet: 'tablet', pc: 'laptop', tv: 'tv' })[c.dt || (priv(c) ? 'phone' : '')] || 'help');
-    // compte rattaché au code : client Mon Wi-Fi ou compte du routeur (identifiant)
     const acctName = (a) => (a ? (a.type === 'client' ? cliName(a) : a.name || a.login) : '');
     const acctBox = (a) => {
       if (!a) return '';
@@ -492,24 +510,82 @@
     };
     const hay = (c) => [c.user, c.label, acctName(c.acct), c.acct?.phone, c.db, c.host, c.mac, String(c.mac || '').replace(/[:-]/g, ''), c.ip, devName(c),
       ({ phone: 'téléphone', pc: 'ordinateur pc', tablet: 'tablette', tv: 'télé tv' })[c.dt || (priv(c) ? 'phone' : '')] || ''].join(' ').toLowerCase();
-    let shown = list;
-    const draw = () => {
+    const rateOf = (mac) => bw?.list.find((x) => x.mac === String(mac || '').toUpperCase());
+    let list = [], shown = [];
+    const drawHero = () => {
+      const tot = bw ? (bw.total || bw.sum) : null, cap = bw?.cap, pd = tot && cap ? pctOf(tot.down, cap.down) : null, pu = tot && cap ? pctOf(tot.up, cap.up) : null;
+      const st = !bw ? 'connexion au routeur…' : bw.age == null ? 'en attente du premier relevé du routeur (jusqu’à 1 min)…' : bw.age > 40 ? `dernier relevé il y a ${bw.age} s` : `<span style="color:var(--ok)">●</span> en direct · relevé il y a ${bw.age} s`;
+      const gauge = (p, lbl) => (p == null ? '' : `<div class="mt-8"><div style="display:flex;justify-content:space-between;font-size:12px"><span>${lbl}</span><b>${p} %</b></div>
+        <div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><div style="height:100%;width:${p}%;background:${p >= 85 ? 'var(--bad)' : p >= 60 ? 'var(--warn)' : 'var(--ok)'};transition:width .6s"></div></div></div>`);
+      $('#lvHero', v).innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Débit en ce moment</h3><span class="note" style="font-size:12px">${st}</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 4px">
+          <div><div class="fine">↓ Réception</div><b style="font-size:28px;color:var(--accent)">${tot ? rate(tot.down) : '—'}</b></div>
+          <div><div class="fine">↑ Envoi</div><b style="font-size:28px;color:var(--brand2)">${tot ? rate(tot.up) : '—'}</b></div></div>
+        ${liveSpark(H)}
+        ${gauge(pd, `Internet utilisé en réception (plafond ${cap ? rate(cap.down) : ''})`)}${gauge(pu, `Internet utilisé en envoi (plafond ${cap ? rate(cap.up) : ''})`)}
+        ${pd != null && pd >= 85 ? '<div class="note mt-8" style="color:var(--bad);font-weight:600">La connexion est presque pleine : tout le monde ralentit. Regarde qui consomme le plus ci-dessous.</div>' : ''}`;
+    };
+    const drawKpis = () => {
+      const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 });
+      const active = bw ? bw.list.filter((x) => x.down + x.up > 20000).length : null;
+      $('#lvK', v).innerHTML = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
+        <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
+        <div class="kpi"><small>Données aujourd’hui</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
+        <div class="kpi"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${bw ? 'sur ' + N(bw.list.length) + ' appareils' : 'appareils qui consomment'}</span></div>`;
+      $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
+      $$('[data-go]', $('#lvK', v)).forEach((x) => { x.onclick = () => { codeFilter = x.dataset.filter || 'all'; go(x.dataset.go); }; });
+    };
+    const drawTop = () => {
+      if (!bw) { $('#lvTop', v).innerHTML = loading(); return; }
+      const tot = Math.max(1, (bw.total || bw.sum).down, bw.sum.down), top = bw.list.filter((x) => x.down + x.up > 0).slice(0, 5);
+      $('#lvTop', v).innerHTML = top.length ? top.map((x) => {
+        const nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5)), p = Math.round(x.down * 100 / tot);
+        return `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span class="mw0" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(nm)}</b>${x.code ? ` <span class="code" style="font-size:12px">${esc(x.code)}</span>` : ''}</span>
+          <span style="white-space:nowrap"><b>↓ ${rate(x.down)}</b> <span class="note">↑ ${rate(x.up)}</span></span></div>
+          <div style="height:6px;border-radius:3px;background:var(--line);margin-top:4px;overflow:hidden"><div style="height:100%;width:${Math.min(100, p)}%;background:var(--accent);transition:width .6s"></div></div>
+          <div class="note" style="font-size:12px">${p} % de la réception totale${x.plan ? ' · ' + esc(x.plan) : ''}</div></div>`;
+      }).join('') : '<p class="note">Personne ne consomme en ce moment.</p>';
+    };
+    const drawMix = () => {
+      if (!bw) { $('#lvMix', v).innerHTML = loading(); return; }
+      const sum = (f) => bw.list.filter(f).reduce((a, x) => a + x.down, 0), all = Math.max(1, bw.sum.down);
+      const row = (lbl, b, n, col) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${lbl} <span class="note">· ${N(n)}</span></span><b>${rate(b)}</b></div>
+        <div style="height:6px;border-radius:3px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.round(b * 100 / all)}%;background:${col}"></div></div></div>`;
+      const by = (k) => bw.list.filter((x) => x.kind === k), dt2 = (t) => bw.list.filter((x) => (x.dt || 'phone') === t);
+      $('#lvMix', v).innerHTML = `<div class="fine">Par type d’accès</div>
+        ${row('Avec code', sum((x) => x.kind === 'code'), by('code').length, 'var(--accent)')}${row('Accès libres', sum((x) => x.kind === 'free'), by('free').length, 'var(--brand2)')}${row('Sans code (sur le portail)', sum((x) => x.kind === 'none'), by('none').length, 'var(--muted)')}
+        <div class="fine mt-10">Par appareil</div>
+        ${row('Téléphones et tablettes', sum((x) => !x.dt || x.dt === 'phone' || x.dt === 'tablet'), dt2('phone').length + bw.list.filter((x) => x.dt === 'tablet').length, 'var(--accent)')}${row('Ordinateurs', sum((x) => x.dt === 'pc'), dt2('pc').length, 'var(--brand2)')}${row('Télévisions', sum((x) => x.dt === 'tv'), dt2('tv').length, 'var(--warn)')}`;
+    };
+    const draw24 = () => {
+      const data = live24 === 'data', rows = data ? (d.vol_hours || []) : (d.hours || []), val = (h) => (data ? h.dl + h.ul : h.max), mx = Math.max(1, ...rows.map(val));
+      const best = rows.reduce((a, h) => (val(h) > val(a || h) ? h : a || h), null);
+      $('#lv24', v).innerHTML = `<div class="bars">${rows.map((h) => `<div title="${h.h} h : ${data ? vol(val(h)) : val(h)}" style="height:${Math.round(val(h) / mx * 100)}%"></div>`).join('')}</div>
+        <div class="bars-l"><span>${esc(rows[0]?.h || '')} h</span><span>maintenant</span></div>
+        <p class="note" style="font-size:12px">${data ? `Données consommées par heure (réception + envoi). Heure la plus chargée : <b>${esc(best?.h || '—')} h</b> (${vol(best ? val(best) : 0)}).`
+          : `Nombre de clients connectés par heure. Heure la plus fréquentée : <b>${esc(best?.h || '—')} h</b> (${best ? val(best) : 0} clients).`}</p>`;
+    };
+    $$('[data-l24]', v).forEach((b) => { b.onclick = () => { live24 = b.dataset.l24; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x === b)); draw24(); }; });
+    const drawList = () => {
       const q = liveQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
       shown = q.length ? list.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : list;
-      $('#llist', v).innerHTML = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || '');
+      $('#llist', v).innerHTML = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || ''), r = rateOf(c.mac);
         return `<div class="item" data-i="${i}"><div class="av">${trial ? I('gift') : devIco(c)}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`} <span style="font-weight:500">${esc(devName(c))}</span></b>
-          <span>${c.acct?.type === 'client' ? '👤 ' + esc(acctName(c.acct)) + ' · ' : ''}${esc(c.label || '')} · ${esc(c.mac)} · depuis ${dur(c.up)}</span></div><div class="rt"><b>${bytes(c.dl)}</b><span class="note">${c.left ? 'reste ' + dur(c.left) : ''}</span></div></div>`; }).join('')
-        : emptyBox('live', list.length ? 'Aucun client ne correspond à la recherche.' : 'Personne n\'est connecté pour l\'instant.');
+          <span>${c.acct?.type === 'client' ? '👤 ' + esc(acctName(c.acct)) + ' · ' : ''}${esc(c.label || '')} · depuis ${dur(c.up)}${c.left ? ' · reste ' + dur(c.left) : ''}</span></div>
+          <div class="rt" style="text-align:right;white-space:nowrap"><b>${r && r.down + r.up > 0 ? '↓ ' + rate(r.down) : bytes(c.dl)}</b><span class="note">${r && r.down + r.up > 0 ? '↑ ' + rate(r.up) : 'au total'}</span></div></div>`;
+      }).join('') : emptyBox('live', list.length ? 'Aucun client ne correspond à la recherche.' : 'Personne n\'est connecté pour l\'instant.');
     };
-    draw();
-    if ($('#lq', v)) $('#lq', v).oninput = (e) => { liveQ = e.target.value; draw(); };
-    $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
+    const setData = () => { list = (d.sessions || []).slice().sort((a, b) => ((rateOf(b.mac)?.down || 0) - (rateOf(a.mac)?.down || 0)) || ((b.dl || 0) - (a.dl || 0))); };
+    const drawAll = () => { setData(); drawHero(); drawKpis(); drawTop(); drawMix(); drawList(); };
+    drawAll(); draw24();
+    $('#lq', v).oninput = (e) => { liveQ = e.target.value; drawList(); };
     $('#llist', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
-      const c = shown[+it.dataset.i];
+      const c = shown[+it.dataset.i], r = rateOf(c.mac);
       sheet(`<h2>${/^T-/.test(c.user) ? 'Essai gratuit' : esc(c.user)}</h2><div class="sub">${esc(c.label || '')}</div>
-        <div class="kv"><span>Appareil</span><b>${devIco(c)} ${esc(devName(c))}</b><span>Adresse MAC</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
-          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left != null ? dur(c.left) : '—'}</b>${c.started ? '<span>Activé le</span><b>' + dt(c.started) + '</b>' : ''}${c.ends ? '<span>Fin du délai</span><b>' + dt(c.ends) + '</b>' : ''}${recharges(c.trail)}</div>${acctBox(c.acct)}
+        <div class="kv"><span>Appareil</span><b>${devIco(c)} ${esc(devName(c))}</b><span>Débit en ce moment</span><b>${r ? '↓ ' + rate(r.down) + ' · ↑ ' + rate(r.up) : '—'}</b><span>Adresse MAC</span><b>${esc(c.mac)}</b><span>Adresse</span><b>${esc(c.ip)}</b><span>Connecté depuis</span><b>${dur(c.up)}</b>
+          <span>Téléchargé</span><b>${bytes(c.dl)}</b><span>Envoyé</span><b>${bytes(c.ul)}</b><span>Temps restant</span><b>${c.left != null ? dur(c.left) : '—'}</b>${c.started ? '<span>Activé le</span><b>' + dt(c.started) + '</b>' : ''}${c.ends ? '<span>Fin du délai</span><b>' + dt(c.ends) + '</b>' : ''}${recharges(c.trail)}</div>
+        ${acctBox(c.acct)}
         <div class="stack">${/^T-/.test(c.user) ? '' : `<button class="btn soft" data-lim>${I('gauge')} Limiter son débit</button>`}<button class="btn soft" data-k>${I('plug')} Déconnecter (il garde son temps)</button><button class="btn danger" data-b>${I('ban')} Bloquer cet appareil</button></div>`, (el, close) => {
         if ($('[data-lim]', el)) $('[data-lim]', el).onclick = () => { close(); limitSheet(c.user); };
         if ($('[data-acct]', el)) $('[data-acct]', el).onclick = () => { close(); clientSheet(c.acct); };
@@ -523,6 +599,21 @@
         };
       });
     };
+    // relevés en direct : débit toutes les 4 s, clients et données toutes les 30 s
+    const alive = () => tok === liveTok && S.view === here && !S.sub && S.zone === zone && S.token && document.body.contains(v);
+    while (alive()) {
+      if (document.visibilityState === 'visible') {
+        try {
+          const prevAt = bw && bw.age != null ? Date.now() - bw.age * 1000 : 0;
+          bw = await api('/bw-live?' + zq()); if (!alive()) break;
+          const at = bw.age != null ? Date.now() - bw.age * 1000 : 0, tot = bw.total || bw.sum;
+          if (at && Math.abs(at - prevAt) > 2000 && (!H.length || at - H[H.length - 1].t > 2000)) { H.push({ t: at, down: tot.down, up: tot.up }); while (H.length && Date.now() - H[0].t > 5 * 60000) H.shift(); }
+          if (Date.now() - lastLive > 30000) { lastLive = Date.now(); d = await api(`/live?${zq()}`); if (!alive()) break; draw24(); }
+          drawAll();
+        } catch (e) { /* réseau : on réessaie au tour suivant */ }
+      }
+      await new Promise((r) => setTimeout(r, 4000));
+    }
   };
 
   // ====================================================================== GÉRANT : CODES
