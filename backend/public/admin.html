@@ -2253,7 +2253,7 @@ $('rsPrev').onclick = async () => {
       <p style="margin:12px 0 6px">Pour confirmer, recopie exactement : <span class="rsphrase">${esc(d.phrase)}</span></p>
       <div class="rsrow" style="margin-top:6px"><input id="rsPhrase" autocomplete="off" placeholder="Phrase de confirmation" style="max-width:220px">
         <input id="rsPw" type="password" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" name="rs-confirm-${d.id.slice(0, 6)}" placeholder="Tape ton mot de passe" style="max-width:220px"></div>
-      <div class="rsrow"><button type="button" class="rsgo" id="rsGo" disabled>Effacer définitivement</button><button type="button" class="ghost" id="rsNo">Annuler</button>
+      <div class="rsrow"><button type="button" class="rsgo" id="rzGo" disabled>Effacer définitivement</button><button type="button" class="ghost" id="rsNo">Annuler</button>
         <span class="muted" id="rsWait"></span></div><div id="rsErr" style="color:var(--bad);font-weight:700;margin-top:8px"></div></div>`;
     $('rsStep').hidden = false; $('rsDone').hidden = true;
     let left = d.wait_s;
@@ -2261,29 +2261,29 @@ $('rsPrev').onclick = async () => {
       const okP = $('rsPhrase').value.trim().toUpperCase().replace(/\s+/g, ' ') === d.phrase, okW = $('rsPw').value.length > 0;
       if (busy) return;
       $('rsWait').textContent = left > 0 ? `Relis bien la liste : bouton disponible dans ${left} s` : !okP ? `Recopie la phrase : ${d.phrase}` : !okW ? 'Tape ton mot de passe' : armed ? '' : '✓ Prêt : appuie sur « Effacer définitivement »';
-      $('rsGo').disabled = left > 0 || !okP || !okW;
+      $('rzGo').disabled = left > 0 || !okP || !okW;
     };
     let busy = false, armed = 0;
-    upd(); RZ_T = setInterval(() => { if (!document.body.contains($('rsGo'))) return clearInterval(RZ_T); if (left > 0) left--; upd(); }, 1000);
+    upd(); RZ_T = setInterval(() => { if (!document.body.contains($('rzGo'))) return clearInterval(RZ_T); if (left > 0) left--; upd(); }, 1000);
     ['input', 'change', 'keyup', 'blur'].forEach((ev) => { $('rsPhrase').addEventListener(ev, upd); $('rsPw').addEventListener(ev, upd); });
     $('rsPhrase').onpaste = (e) => e.preventDefault();   // à taper soi-même
     $('rsNo').onclick = rsCancel;
-    $('rsGo').onclick = async () => {
+    $('rzGo').onclick = async () => {
       $('rsErr').textContent = '';
       if (!armed || Date.now() - armed > 8000) {
-        armed = Date.now(); $('rsGo').textContent = 'Appuie encore pour confirmer';
+        armed = Date.now(); $('rzGo').textContent = 'Appuie encore pour confirmer';
         $('rsWait').textContent = 'Dernière vérification : une copie de secours est gardée 30 jours.';
-        setTimeout(() => { if (armed && Date.now() - armed >= 8000 && $('rsGo')) { armed = 0; $('rsGo').textContent = 'Effacer définitivement'; upd(); } }, 8100);
+        setTimeout(() => { if (armed && Date.now() - armed >= 8000 && $('rzGo')) { armed = 0; $('rzGo').textContent = 'Effacer définitivement'; upd(); } }, 8100);
         return;
       }
-      armed = 0; busy = true; $('rsGo').disabled = true; $('rsGo').textContent = 'Effacement en cours…'; $('rsWait').textContent = '';
+      armed = 0; busy = true; $('rzGo').disabled = true; $('rzGo').textContent = 'Effacement en cours…'; $('rsWait').textContent = '';
       try {
         const x = await api('/reset', { method: 'POST', body: JSON.stringify({ id: d.id, phrase: $('rsPhrase').value, password: $('rsPw').value }) });
         rsCancel(); document.querySelectorAll('[data-rs]').forEach((c) => { c.checked = false; }); $('rsAll').checked = false;
         $('rsDone').innerHTML = `✓ Réinitialisation faite : <b>${x.deleted}</b> élément(s) effacé(s). Copie de secours n° ${x.backup} gardée 30 jours.`; $('rsDone').hidden = false;
         STATS = null; await loadReset();
       } catch (e) {
-        busy = false; $('rsGo').textContent = 'Effacer définitivement';
+        busy = false; $('rzGo').textContent = 'Effacer définitivement';
         if (e.message === '401') return;
         if (/expiré|annulé/.test(e.message)) { rsCancel(); $('rsDone').hidden = false; $('rsDone').innerHTML = '<span style="color:var(--bad)">' + esc(e.message) + '</span>'; return; }
         $('rsErr').textContent = e.message; if (/Mot de passe/.test(e.message)) { $('rsPw').value = ''; $('rsPw').focus(); } upd();
