@@ -2948,9 +2948,10 @@ function callText(z, message) {
   return t.length <= 250 ? t : t.slice(0, 250).replace(/\s\S*$/, '') + '.';
 }
 async function telegramCall(to, text) {
-  const url = `${process.env.CALLMEBOT_CALL_URL || 'https://api.callmebot.com/start.php'}?user=${encodeURIComponent(to)}&text=${encodeURIComponent(text)}&lang=fr-FR-Standard-A&rpt=2&cc=missed`;
+  const url = `${process.env.CALLMEBOT_CALL_URL || 'https://api.callmebot.com/start.php'}?user=${CALL_TO.test(to) ? to : encodeURIComponent(to)}&text=${encodeURIComponent(text)}&lang=fr-FR-Standard-A&rpt=2&cc=missed`;
   const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
-  const body = (await res.text().catch(() => '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const raw = await res.text().catch(() => ''), m = /ERROR:?\s*([^<]{3,240})/i.exec(raw);
+  const body = (m ? 'ERROR: ' + m[1] : raw.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!res.ok || /error|not authori[sz]ed|blocked|invalid|refus/i.test(body)) throw new Error(body || 'HTTP ' + res.status);
   return body;
 }
