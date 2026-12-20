@@ -426,6 +426,23 @@ th:first-child,th:last-child{border-radius:0}
       <div class="card"><h3>Derniers paiements <a href="#sales" data-go="sales|recent" class="muted" style="font-size:12px;font-weight:600;text-transform:none;letter-spacing:0">tout voir ›</a></h3><div class="scroll"><table id="homeRecent"></table></div></div>
     </section>
 
+    <!-- ===================== FRÉQUENTATION ===================== -->
+    <section class="page" id="p-visits">
+      <div class="pagehead"><h2>Fréquentation</h2></div>
+      <p class="muted" style="margin:-6px 0 14px">Les vrais clients de chaque période : chaque appareil est compté <b>une seule fois</b>, même s'il s'est connecté et déconnecté 20 fois.</p>
+      <div class="card"><div class="grid minis" id="vsTiles"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px"><span class="muted">Autre période :</span>
+          du <input type="date" id="vsFrom" style="width:auto"> au <input type="date" id="vsTo" style="width:auto"> <button type="button" class="small" id="vsGo">Voir</button></div></div>
+      <div class="card" id="vsDetail"></div>
+      <div class="card" id="vsDays"></div>
+      <div class="card"><h3>Comment lire ces chiffres</h3><div class="muted" style="line-height:1.6">
+        • <b>Clients différents</b> : nombre d'appareils différents (téléphones, ordinateurs, télévisions) venus sur le Wi-Fi. C'est le chiffre le plus proche du nombre de personnes.<br>
+        • <b>Codes ou comptes différents</b> : clients qui ont payé ou utilisé un code. Une personne avec un téléphone et un ordinateur sur le même code compte 1 code mais 2 appareils.<br>
+        • <b>Visites</b> : un appareil venu 3 jours compte 3 visites, mais 1 seul client. Les reconnexions dans la même journée ne comptent pas.<br>
+        • <b>Pic simultané</b> : le plus grand nombre de clients connectés en même temps (gardé 30 jours).<br>
+        • Les téléphones récents utilisent une adresse « privée », la même tant que le nom du Wi-Fi ne change pas. Certains iPhone la changent toutes les 2 semaines environ : sur un mois, le nombre de clients peut être un peu surestimé.</div></div>
+    </section>
+
     <!-- ===================== EN DIRECT ===================== -->
     <section class="page" id="p-live">
       <div class="pagehead"><h2>En direct <span id="liveAge" class="muted" style="font-size:14px;font-weight:400"></span></h2></div>
@@ -1247,7 +1264,7 @@ const CATS = { smartphone:'Smartphone seulement', ordinateur:'Ordinateur (+ smar
 const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stock:'Payé sans ticket', router_changed:'Autre routeur' };
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [
-  ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'], ['mwclients','users','Clients Mon Wi-Fi'],
+  ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['visits','users','Fréquentation'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'], ['mwclients','users','Clients Mon Wi-Fi'],
   ['#','Ventes'], ['sales','wallet','Ventes'], ['purchases','wallet','Achats & validations'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['netdev','users','Tous les appareils'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
@@ -1433,6 +1450,7 @@ async function loadPage(auto) {
     if (need.includes('live')) { const d = await api('/live?zone=' + encodeURIComponent(zid)); if (zid !== ZID) return; LIVE = d; }
     if (PAGE === 'home') renderHome();
     if (PAGE === 'live') renderLive();
+    if (PAGE === 'visits') await loadVisits();
     if (PAGE === 'sales') renderSales();
     if (PAGE === 'resellers') await loadResellers();
     if (PAGE === 'portal') await loadPortal(auto);
@@ -1519,6 +1537,54 @@ function usRange() {
     default: { const a = $('usFrom').value || ymd(daysAgo(6)), b = $('usTo').value || ymd(t); return a <= b ? [a, b] : [b, a]; }
   }
 }
+// ---------------------------------------------------------------- fréquentation
+let VS = null, VS_SEL = 'yesterday';
+async function loadVisits() {
+  const f = $('vsFrom').value, t = $('vsTo').value, zid = ZID;
+  const d = await api(`/attendance?zone=${encodeURIComponent(zid)}` + (f && t ? `&from=${f}&to=${t}` : ''));
+  if (zid !== ZID) return;
+  VS = d; if (!d.periods.some((p) => p.key === VS_SEL)) VS_SEL = 'yesterday';
+  renderVisits();
+}
+function renderVisits() {
+  const d = VS; if (!d) return;
+  const nf = (n) => Number(n || 0).toLocaleString('fr-FR');
+  const fd = (s) => new Date(s + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+  $('vsTiles').innerHTML = d.periods.map((p) => `<div class="mini" data-vs="${p.key}" tabindex="0" style="cursor:pointer;${p.key === VS_SEL ? 'outline:2px solid var(--c1);background:rgba(14,90,73,.06)' : ''}">
+    <div class="s">${esc(p.label)}</div><div class="v">${nf(p.devices)}</div><div class="s">clients différents · ${nf(p.codes)} codes</div></div>`).join('');
+  const p = d.periods.find((x) => x.key === VS_SEL) || d.periods[0];
+  const multi = p.days > 1, per = p.devices ? (p.visits / p.devices) : 0, lo = p.loyalty, lt = Math.max(1, lo.once + lo.some + lo.often);
+  const box = (t, v, x) => `<div class="mini"><div class="s">${t}</div><div class="v">${v}</div><div class="s">${x}</div></div>`;
+  $('vsDetail').innerHTML = `<h3 style="margin:0 0 4px">${esc(p.label)}</h3><div class="muted" style="margin-bottom:12px">${p.from === p.to ? fd(p.from) : 'du ' + fd(p.from) + ' au ' + fd(p.to) + ' · ' + p.days + ' jours'}</div>
+    <div class="grid minis">
+      ${box('Clients différents', nf(p.devices), 'appareils, chacun compté une fois')}
+      ${box('Codes ou comptes différents', nf(p.codes), nf(p.paid) + ' appareils avec un code')}
+      ${box('Nouveaux clients', nf(p.new), 'jamais venus avant · ' + nf(p.back) + ' déjà venus')}
+      ${box('Pic simultané', p.peak == null ? '—' : nf(p.peak), 'connectés en même temps au maximum')}
+      ${multi ? box('Visites', nf(p.visits), 'un client venu 3 jours = 3 visites') : ''}
+      ${multi ? box('Moyenne par jour', (p.visits / p.days).toLocaleString('fr-FR', { maximumFractionDigits: p.visits / p.days < 10 ? 1 : 0 }), 'clients différents chaque jour') : ''}
+      ${multi ? box('Fidélité', per ? per.toFixed(1).replace('.', ',') + ' j' : '—', 'jours de venue par client, en moyenne') : ''}
+    </div>
+    ${multi && p.devices ? `<div style="margin-top:14px"><div class="s muted" style="margin-bottom:6px">Combien de jours chaque client est venu</div>
+      ${[['1 seul jour', lo.once, '#b9c7c2'], ['2 à 4 jours', lo.some, '#5fa58f'], ['5 jours ou plus (habitués)', lo.often, 'var(--c1)']].map(([l, n, c]) => `
+        <div style="display:flex;align-items:center;gap:10px;margin:5px 0"><span style="width:190px">${l}</span>
+          <div style="flex:1;background:#eef2f0;border-radius:6px;height:14px"><div style="width:${Math.round(n / lt * 100)}%;background:${c};height:14px;border-radius:6px"></div></div>
+          <b style="width:110px;text-align:right">${nf(n)} <span class="muted" style="font-weight:400">(${Math.round(n / lt * 100)} %)</span></b></div>`).join('')}</div>` : ''}`;
+  const days = d.days, mx = Math.max(1, ...days.map((x) => x.devices));
+  $('vsDays').innerHTML = `<h3 style="margin:0 0 4px">Clients différents, jour par jour (60 jours)</h3>
+    <div class="muted" style="margin-bottom:10px">Barre = clients différents du jour · trait = codes différents. Passez la souris sur un jour pour le détail.${d.since ? ' Historique depuis le ' + fd(d.since) + '.' : ''}</div>
+    <div style="display:flex;align-items:flex-end;gap:2px;height:160px">${days.map((x) => `<div title="${fd(x.d)} : ${x.devices} clients différents, ${x.codes} codes, ${x.new} nouveaux${x.peak != null ? ', pic ' + x.peak + ' en même temps' : ''}"
+      style="flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;position:relative">
+      <div style="position:absolute;left:0;right:0;bottom:${x.codes / mx * 100}%;border-top:2px solid #e8a33d"></div>
+      <div style="height:${Math.max(x.devices ? 2 : 0, x.devices / mx * 100)}%;background:${x.d === d.today ? '#5fa58f' : 'var(--c1)'};border-radius:3px 3px 0 0"></div></div>`).join('')}</div>
+    <div style="display:flex;justify-content:space-between" class="muted">${[0, 15, 30, 45, 59].map((i) => `<span style="font-size:11px">${fd(days[i].d)}</span>`).join('')}</div>
+    <div style="overflow:auto;margin-top:14px"><table><tr><th>Jour</th><th>Clients différents</th><th>Codes différents</th><th>Nouveaux</th><th>Pic simultané</th></tr>
+      ${days.slice().reverse().filter((x) => x.devices || x.peak).slice(0, 31).map((x) => `<tr><td>${fd(x.d)}</td><td><b>${x.devices}</b></td><td>${x.codes}</td><td>${x.new}</td><td>${x.peak ?? '—'}</td></tr>`).join('')}</table></div>`;
+}
+document.addEventListener('click', (e) => { const t = e.target.closest('[data-vs]'); if (t) { VS_SEL = t.dataset.vs; renderVisits(); $('vsDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } });
+document.addEventListener('keydown', (e) => { const t = e.target.closest?.('[data-vs]'); if (t && e.key === 'Enter') { VS_SEL = t.dataset.vs; renderVisits(); } });
+$('vsGo').onclick = async () => { if (!$('vsFrom').value || !$('vsTo').value) return; VS_SEL = 'custom'; await loadVisits(); };
+
 async function loadUsage() {
   const zid = ZID, [from, to] = usRange();
   $('usPer').innerHTML = US_PER.map(([k, l]) => `<button type="button" class="${US.per === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('');
@@ -1812,6 +1878,8 @@ function renderLive() {
     ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
     ['Données sur 24 h', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`, 'live|liveChart'],
     ['Actifs maintenant', bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw && bw.age != null ? `qui consomment, sur ${bw.list.length} appareils` : 'en attente du relevé du routeur', 'live|bwTop'],
+    ['Routeurs sur le réseau', d.net ? 1 + d.net.equip : '—', d.net ? `1 MikroTik (le cerveau) + ${d.net.equip} point${d.net.equip > 1 ? 's' : ''} d’accès${d.net.down ? ` · <b style="color:#c0392b">${d.net.down} hors service</b>` : d.net.equip ? ' · tous en marche' : ''}` : '', 'network'],
+    ['Clients différents aujourd’hui', d.visits_today?.n ?? '—', d.visits_today ? `${d.visits_today.codes} codes · voir hier, semaine, mois` : 'hier, semaine, mois', 'visits'],
     ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
     ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
     ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? 'très chargé' : 'charge actuelle'],

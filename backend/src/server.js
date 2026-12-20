@@ -211,6 +211,14 @@ const migrated = (async () => {
        dl bigint not null, ul bigint not null, up_s integer, seen_at timestamptz not null default now(), primary key (zone_id, login, mac))`,
     'create index if not exists usage_daily_login on usage_daily(zone_id, login, day)',
     'create index if not exists usage_hourly_login on usage_hourly(zone_id, login)',
+    // Fréquentation : chaque appareil (MAC) vu un jour donné, avec le code ou compte utilisé (« dev:MAC » = sans code)
+    `create table if not exists client_seen (
+       zone_id uuid not null references zones(id) on delete cascade, day date not null, mac text not null, login text not null,
+       primary key (zone_id, day, mac, login))`,
+    'create index if not exists client_seen_mac on client_seen(zone_id, mac, day)',
+    // première fois : on reprend l'historique déjà gardé (consommation par jour)
+    `insert into client_seen(zone_id, day, mac, login) select zone_id, day, upper(mac), login from usage_daily
+       where mac is not null and not exists (select 1 from client_seen limit 1) on conflict do nothing`,
     // Débit limité pour UN client (code ou compte) : profil « wzl-<id> » sur le routeur, retiré à l'échéance
     `create table if not exists bw_limits (
        id serial primary key, zone_id uuid not null references zones(id) on delete cascade, login text not null,
@@ -2597,6 +2605,8 @@ async function recordUsage(z, sessions) {
       select $1, l, m, d, u, s, now() from unnest($2::text[],$3::text[],$4::bigint[],$5::bigint[],$6::int[]) x(l,m,d,u,s)
       on conflict (zone_id, login, mac) do update set dl=excluded.dl, ul=excluded.ul, up_s=excluded.up_s, seen_at=now()`,
     [z.id, ok.map((x) => x.user), ok.map((x) => x.mac.toUpperCase()), ok.map((x) => x.dl), ok.map((x) => x.ul), ok.map((x) => x.up ?? null)]);
+  await db.query(`insert into client_seen(zone_id, day, mac, login) select $1, (now() at time zone '${tz}')::date, m, l
+      from unnest($2::text[], $3::text[]) x(l, m) on conflict do nothing`, [z.id, ok.map((x) => x.user), ok.map((x) => x.mac.toUpperCase())]).catch(() => {});
   const rows = [...per].filter(([, o]) => o.dl + o.ul > 0);
   if (rows.length) {
     const args = [z.id, rows.map((r) => r[0]), rows.map((r) => r[1].mac), rows.map((r) => r[1].dl), rows.map((r) => r[1].ul)];
@@ -2609,6 +2619,7 @@ async function recordUsage(z, sessions) {
   if (Math.random() < 0.02) {   // ménage de temps en temps
     await db.query("delete from usage_hourly where hour < now() - interval '62 days'");
     await db.query("delete from usage_last where seen_at < now() - interval '2 days'");
+    await db.query("delete from client_seen where day < now() - interval '400 days'");
   }
 }
 
@@ -2717,6 +2728,8 @@ app.post('/api/router/live', express.text({ type: () => true, limit: '200kb' }),
     BW.set(z.id, { at: now, total, hosts });
     if (add.size) {
       const tz = TIMEZONES[z.country] || 'Africa/Abidjan', rows = [...add];
+      db.query(`insert into client_seen(zone_id, day, mac, login) select $1, (now() at time zone '${tz}')::date, m, l
+          from unnest($2::text[], $3::text[]) x(l, m) on conflict do nothing`, [z.id, rows.map((x) => x[0]), rows.map((x) => x[1].mac)]).catch(() => {});
       const args = [z.id, rows.map((r) => r[0]), rows.map((r) => r[1].mac), rows.map((r) => r[1].dl), rows.map((r) => r[1].ul)];
       const un = 'from unnest($2::text[],$3::text[],$4::bigint[],$5::bigint[]) x(l,m,d,u)';
       await db.query(`insert into usage_hourly(zone_id,hour,login,mac,dl,ul) select $1, date_trunc('hour', now()), l, m, d, u ${un}
@@ -4666,11 +4679,56 @@ app.get('/api/admin/bw-live', async (req, res) => {
     res.set('Cache-Control', 'no-store').json({ age: b ? Math.round((Date.now() - b.at) / 1000) : null, total: b?.total || null, sum, cap, list });
   } catch (e) { console.error('admin/bw-live', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
+// Fréquentation : vrais clients par période (appareils différents, codes différents), et non le nombre de connexions
+app.get('/api/admin/attendance', async (req, res) => {
+  try {
+    const zone = String(req.query.zone || ''); if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+    const { rows: [z] } = await db.query('select country from zones where id=$1', [zone]);
+    if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+    const tz = TIMEZONES[z.country] || 'Africa/Abidjan';
+    const { rows: [{ d: today }] } = await db.query(`select to_char((now() at time zone '${tz}')::date, 'YYYY-MM-DD') d`);
+    const D = (x) => new Date(x + 'T00:00:00Z'), S = (d) => d.toISOString().slice(0, 10), add = (x, n) => { const d = D(x); d.setUTCDate(d.getUTCDate() + n); return S(d); };
+    const dow = (D(today).getUTCDay() + 6) % 7, monday = add(today, -dow), m1 = today.slice(0, 8) + '01';
+    const pm = D(m1); pm.setUTCMonth(pm.getUTCMonth() - 1);
+    const P = [['today', 'Aujourd’hui', today, today], ['yesterday', 'Hier', add(today, -1), add(today, -1)], ['before', 'Avant-hier', add(today, -2), add(today, -2)],
+      ['week', '7 derniers jours', add(today, -6), today], ['lastweek', 'Semaine passée', add(monday, -7), add(monday, -1)],
+      ['month', 'Ce mois-ci', m1, today], ['lastmonth', 'Mois passé', S(pm), add(m1, -1)], ['d30', '30 derniers jours', add(today, -29), today]];
+    const cf = req.query.from, ct = req.query.to;   // période au choix
+    if (/^\d{4}-\d{2}-\d{2}$/.test(cf || '') && /^\d{4}-\d{2}-\d{2}$/.test(ct || '') && cf <= ct) P.push(['custom', `Du ${cf} au ${ct}`, cf, ct]);
+    const args = [zone, P.map((p) => p[0]), P.map((p) => p[2]), P.map((p) => p[3])];
+    const PER = 'unnest($2::text[], $3::date[], $4::date[]) p(k, f, e)';
+    const [{ rows: agg }, { rows: loy }, { rows: pk }, { rows: days }, { rows: [first] }] = await Promise.all([
+      db.query(`with fs as (select mac, min(day) f from client_seen where zone_id=$1 group by mac)
+        select p.k, count(distinct s.mac)::int devices, count(distinct s.login) filter (where s.login not like 'dev:%')::int codes,
+               count(distinct (s.day, s.mac))::int visits, count(distinct s.mac) filter (where fs.f >= p.f)::int as new,
+               count(distinct s.mac) filter (where s.login not like 'dev:%')::int paid
+          from ${PER} left join client_seen s on s.zone_id=$1 and s.day between p.f and p.e left join fs on fs.mac=s.mac group by p.k`, args),
+      db.query(`select k, count(*) filter (where n=1)::int once, count(*) filter (where n between 2 and 4)::int some, count(*) filter (where n>=5)::int often
+          from (select p.k, s.mac, count(distinct s.day) n from ${PER} join client_seen s on s.zone_id=$1 and s.day between p.f and p.e group by p.k, s.mac) x group by k`, args),
+      db.query(`select p.k, max(r.active)::int peak from ${PER} left join router_samples r on r.zone_id=$1 and (r.at at time zone '${tz}')::date between p.f and p.e group by p.k`, args),
+      db.query(`with fs as (select mac, min(day) f from client_seen where zone_id=$1 group by mac)
+        select to_char(g, 'YYYY-MM-DD') d, count(distinct s.mac)::int devices, count(distinct s.login) filter (where s.login not like 'dev:%')::int codes,
+               count(distinct s.mac) filter (where fs.f = g::date)::int as new,
+               (select max(r.active)::int from router_samples r where r.zone_id=$1 and (r.at at time zone '${tz}')::date = g::date) peak
+          from generate_series($2::date - 59, $2::date, interval '1 day') g
+          left join client_seen s on s.zone_id=$1 and s.day = g::date left join fs on fs.mac=s.mac group by g order by g`, [zone, today]),
+      db.query("select to_char(min(day), 'YYYY-MM-DD') d from client_seen where zone_id=$1", [zone]),
+    ]);
+    const by = (rows) => Object.fromEntries(rows.map((x) => [x.k, x]));
+    const A = by(agg), L = by(loy), K = by(pk);
+    res.json({ today, since: first?.d || null, periods: P.map(([k, label, from, to]) => {
+      const a = A[k] || {}, n = Math.round((D(to) - D(from)) / 864e5) + 1;
+      return { key: k, label, from, to, days: n, devices: a.devices || 0, codes: a.codes || 0, paid: a.paid || 0, visits: a.visits || 0, new: a.new || 0,
+        back: Math.max(0, (a.devices || 0) - (a.new || 0)), peak: K[k]?.peak ?? null,
+        loyalty: L[k] ? { once: L[k].once, some: L[k].some, often: L[k].often } : { once: 0, some: 0, often: 0 } };
+    }), days });
+  } catch (e) { console.error('attendance', e.message); res.status(500).json({ error: 'Fréquentation indisponible' }); }
+});
 app.get('/api/admin/live', async (req, res) => {
   try {
     const zone = req.query.zone;
     if (UUID_IN.test(zone || '')) LIVE.set(String(zone), Date.now() + 60_000);   // page « En direct » ouverte
-    const [{ rows: [st] }, { rows: hours }, { rows: [peak] }, { rows: alerts }, { rows: volh }] = await Promise.all([
+    const [{ rows: [st] }, { rows: hours }, { rows: [peak] }, { rows: alerts }, { rows: volh }, { rows: eqs }, { rows: [vt] }] = await Promise.all([
       db.query(`select *, extract(epoch from now()-reported_at)::int as age from router_status where zone_id=$1`, [zone]),
       db.query(`select to_char(h,'HH24') as h, coalesce(max(s.active),0)::int as max
                   from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
@@ -4683,7 +4741,11 @@ app.get('/api/admin/live', async (req, res) => {
       db.query(`select to_char(h,'HH24') as h, coalesce(sum(u.dl),0)::float8 as dl, coalesce(sum(u.ul),0)::float8 as ul
                   from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
                   left join usage_hourly u on u.zone_id=$1 and u.hour=h group by h order by h`, [zone]),
+      db.query('select kind, up from equipments where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
+      db.query("select count(distinct c.mac)::int n, count(distinct c.login) filter (where c.login not like 'dev:%')::int codes from client_seen c join zones z on z.id=c.zone_id where c.zone_id=$1 and c.day = (now() at time zone coalesce((select tz from (values " + Object.entries(TIMEZONES).map(([k, v]) => "('" + k + "','" + v + "')").join(',') + ") t(c, tz) where t.c = z.country), 'Africa/Abidjan'))::date", [zone]).catch(() => ({ rows: [{}] })),
     ]);
+    const net = { main: 1, equip: eqs.length, ap: eqs.filter((e) => e.kind === 'ap').length, antenna: eqs.filter((e) => e.kind === 'antenna').length,
+      other: eqs.filter((e) => e.kind === 'other').length, up: eqs.filter((e) => e.up === true).length, down: eqs.filter((e) => e.up === false).length };
     // Forfait de chaque client connecté (retrouvé grâce à son code de ticket)
     const sessions = st?.sessions || [];
     const { rows: codes } = sessions.length ? await db.query(
@@ -4710,7 +4772,7 @@ app.get('/api/admin/live', async (req, res) => {
         acct[a.login] = { type: 'account', id: a.id, login: a.login, name: a.name, phone: a.phone, created_at: a.created_at, last_seen_at: a.last_seen_at }; });
     }
     const num = (v) => (v == null ? null : Number(v));   // bigint arrive en texte depuis Postgres
-    res.json({ status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
+    res.json({ net, visits_today: vt || null, status: st ? { ...st, sessions: undefined, uptime_s: num(st.uptime_s), free_mem: num(st.free_mem), total_mem: num(st.total_mem) } : null,
       // Temps restant réel : le plus court entre le temps de connexion restant (routeur) et la fin du délai
       // compté depuis la 1re connexion (le délai a la priorité : 1 h activée à 10 h = coupé à 11 h)
       sessions: sessions.map((s) => {
@@ -5286,7 +5348,7 @@ const RESET_SECTIONS = {
   clients: { label: 'Comptes clients Mon Wi-Fi', desc: 'Comptes clients créés avec un numéro de téléphone (ils devront recréer leur compte). Leurs codes restent valables.',
     tables: [{ t: 'clients', w: 'zone_id = any($1)' }, RS_CHILD('client_ids', 'client_id', 'clients')] },
   stats: { label: 'Statistiques et alertes', desc: 'Consommation des clients, courbes du routeur, alertes, vues et clics des publicités.',
-    tables: [{ t: 'alerts', w: 'zone_id = any($1)' }, { t: 'usage_hourly', w: 'zone_id = any($1)' }, { t: 'usage_daily', w: 'zone_id = any($1)' },
+    tables: [{ t: 'alerts', w: 'zone_id = any($1)' }, { t: 'usage_hourly', w: 'zone_id = any($1)' }, { t: 'usage_daily', w: 'zone_id = any($1)' }, { t: 'client_seen', w: 'zone_id = any($1)' },
       { t: 'router_samples', w: 'zone_id = any($1)' }, RS_CHILD('ad_stats', 'ad_id', 'ads')] },
 };
 const RESET_PREV = new Map();   // aperçus en attente : id -> { zones, sections, phrase, at, tries }

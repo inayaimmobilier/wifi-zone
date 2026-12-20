@@ -553,9 +553,13 @@
       LV.lvK = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
         <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
         <div class="kpi tap" id="kd"><small>Données sur 24 h</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
+        <div class="kpi tap" id="kv"><small>Clients différents aujourd’hui</small><b>${d.visits_today ? N(d.visits_today.n) : '—'}</b><span>voir hier, semaine, mois</span></div>
+        <div class="kpi tap" id="kr"><small>Routeurs sur le réseau</small><b>${d.net ? N(1 + d.net.equip) : '—'}</b><span>${d.net ? '1 MikroTik + ' + N(d.net.equip) + ' point(s) d’accès' + (d.net.down ? ' · ' + N(d.net.down) + ' hors service' : '') : ''}</span></div>
         <div class="kpi tap" id="ka"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'qui consomment, sur ' + N(bw.list.length) : 'en attente du routeur'}</span></div>`;
       $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
-      $('#ka', v).onclick = () => go('more', 'livebw');   // tous les appareils actifs, avec leur débit
+      $('#ka', v).onclick = () => go('more', 'livebw');
+      $('#kv', v).onclick = () => go('more', 'visits');
+      $('#kr', v).onclick = () => go('more', 'aploc');   // tous les appareils actifs, avec leur débit
       $('#kd', v).onclick = () => { live24 = 'data'; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x.dataset.l24 === 'data')); draw24(); $('#lv24', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       $$('[data-go]', $('#lvK', v)).forEach((x) => { x.onclick = () => { codeFilter = x.dataset.filter || 'all'; go(x.dataset.go); }; });
     };
@@ -830,6 +834,7 @@
           itk('zset', 'wifi', 'Réglages de la zone', 'Essai gratuit, secours 4G, réactivité', 'parametres')])}
         ${sec('Suivi', [
           itk('livebw', 'gauge', 'Débit en direct', 'Qui utilise internet maintenant', 'bande passante'),
+          itk('visits', 'users', 'Fréquentation', 'Vrais clients : hier, semaine, mois', 'clients personnes appareils frequentation visites hier semaine mois'),
           itk('bw', 'gauge', 'Bande passante', 'Débit total, par forfait, clients bridés', 'limite'),
           itk('usage', 'chart', 'Consommation', 'Par heure, jour, mois · classement', 'donnees go'),
           itk('alerts', 'bell', 'Alertes', 'Pannes, stock, réseau : historique', 'probleme'),
@@ -2153,6 +2158,35 @@
     return out.sort((a, b) => b.score - a.score).slice(0, 3);
   }
   const macFmt = (m) => (hex(m).match(/../g) || []).join(':');
+  // Fréquentation : vrais clients par période (chaque appareil compté une fois)
+  let vsSel = 'yesterday';
+  VIEWS.visits = async (v) => {
+    setTitle('Fréquentation', zoneObj().name);
+    const d = await api('/attendance?' + zq());
+    const fd = (s) => new Date(s + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+    const draw = () => {
+      const q = d.periods.find((x) => x.key === vsSel) || d.periods[0], multi = q.days > 1, lo = q.loyalty, lt = Math.max(1, lo.once + lo.some + lo.often);
+      const mx = Math.max(1, ...d.days.map((x) => x.devices));
+      v.innerHTML = `<p class="note mb-12">Chaque appareil est compté <b>une seule fois</b> par période, même s’il s’est reconnecté plusieurs fois.</p>
+        <div class="chips">${d.periods.map((x) => `<button class="chip ${x.key === q.key ? 'on' : ''}" data-vs="${x.key}">${esc(x.label)}</button>`).join('')}</div>
+        <div class="kpi hero mb-12" style="text-align:center"><div class="fine">${esc(q.label)} · ${q.from === q.to ? fd(q.from) : fd(q.from) + ' → ' + fd(q.to)}</div>
+          <b class="fs-26">${N(q.devices)}</b><div class="fine">clients différents</div></div>
+        <div class="kpis">
+          <div class="kpi"><small>Codes ou comptes</small><b>${N(q.codes)}</b><span>différents</span></div>
+          <div class="kpi"><small>Nouveaux</small><b>${N(q.new)}</b><span>${N(q.back)} déjà venus</span></div>
+          <div class="kpi"><small>Pic simultané</small><b>${q.peak == null ? '—' : N(q.peak)}</b><span>en même temps</span></div>
+          ${multi ? `<div class="kpi"><small>Visites</small><b>${N(q.visits)}</b><span>moyenne ${(q.visits / q.days).toLocaleString('fr-FR', { maximumFractionDigits: q.visits / q.days < 10 ? 1 : 0 })} / jour</span></div>` : ''}
+        </div>
+        ${multi && q.devices ? `<div class="sec-title">Combien de jours chaque client est venu</div><div class="list">${[['1 seul jour', lo.once], ['2 à 4 jours', lo.some], ['5 jours ou plus (habitués)', lo.often]].map(([l, n]) =>
+          `<div class="item"><div class="tx"><b>${l}</b><span>${Math.round(n / lt * 100)} % des clients</span></div><b>${N(n)}</b></div>`).join('')}</div>` : ''}
+        <div class="sec-title">Jour par jour (60 jours)</div>
+        <div style="display:flex;align-items:flex-end;gap:1px;height:110px">${d.days.map((x) => `<div style="flex:1;background:var(--c1, #0e5a49);opacity:${x.d === d.today ? .55 : 1};height:${Math.max(x.devices ? 2 : 0, x.devices / mx * 100)}%;border-radius:2px 2px 0 0"></div>`).join('')}</div>
+        <div class="list mt-10">${d.days.slice().reverse().filter((x) => x.devices).slice(0, 31).map((x) => `<div class="item"><div class="tx"><b>${fd(x.d)}</b><span>${N(x.codes)} codes · ${N(x.new)} nouveaux${x.peak != null ? ' · pic ' + N(x.peak) : ''}</span></div><b>${N(x.devices)}</b></div>`).join('') || '<p class="note">Pas encore de données.</p>'}</div>
+        <p class="note mt-10">Clients différents = appareils différents (téléphones, ordinateurs, télévisions). Une personne avec 2 appareils compte 2. Visites : un client venu 3 jours = 3 visites.${d.since ? ' Historique depuis le ' + fd(d.since) + '.' : ''}</p>`;
+      $$('[data-vs]', v).forEach((b) => { b.onclick = () => { vsSel = b.dataset.vs; draw(); }; });
+    };
+    draw();
+  };
   VIEWS.aploc = async (v) => {
     setTitle('Localiser un point d’accès', zoneObj().name);
     const d = await api('/equipments?' + zq());
