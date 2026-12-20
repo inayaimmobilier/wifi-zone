@@ -429,7 +429,11 @@ th:first-child,th:last-child{border-radius:0}
     <!-- ===================== EN DIRECT ===================== -->
     <section class="page" id="p-live">
       <div class="pagehead"><h2>En direct <span id="liveAge" class="muted" style="font-size:14px;font-weight:400"></span></h2></div>
-      <div class="card"><div class="grid minis" id="liveKpis"></div><div id="liveChart" style="margin-top:14px"></div></div>
+      <div class="card"><div class="grid minis" id="liveKpis"></div></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-bottom:16px">
+        <div class="card" id="bwHero" style="margin:0"></div><div class="card" id="bwTop" style="margin:0"></div></div>
+      <div class="card" id="bwMix"></div>
+      <div class="card"><div id="liveChart"></div></div>
       <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
           <h3 style="margin:0;flex:1">Clients connectés <span id="lqn" class="muted" style="font-weight:600;text-transform:none;letter-spacing:0"></span></h3>
           <input id="lq" type="search" placeholder="Chercher : code, appareil, marque, MAC, adresse IP…" autocomplete="off" style="flex:1 1 320px;max-width:460px">
@@ -1698,9 +1702,9 @@ $('bwForm').onsubmit = async (e) => {
 $('bwLim').onclick = (e) => { const b = e.target.closest('[data-unlim]'); if (b) unlimit(b.dataset.unlim, loadBandwidth); };
 $('bwLive').onclick = (e) => { const b = e.target.closest('[data-lim]'); if (b) { $('bwLogin').value = b.dataset.lim; $('bwDown').focus(); $('bwForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); } };
 
-function hours(h) {
+function hours(h, unit) {
   const max = Math.max(1, ...h.map((x) => x.max));
-  return `<div class="hbars">${h.map((x) => `<div style="height:${x.max / max * 100}%" title="${x.h} h : ${x.max} connecté(s)"></div>`).join('')}</div>
+  return `<div class="hbars">${h.map((x) => `<div style="height:${x.max / max * 100}%" title="${x.h} h : ${unit ? unit(x.max) : x.max + ' connecté(s)'}"></div>`).join('')}</div>
     <div class="hlab">${h.map((x, i) => `<span>${i % 3 === 0 ? x.h + 'h' : ''}</span>`).join('')}</div>`;
 }
 function payRows(rows) {
@@ -1714,6 +1718,82 @@ function payRows(rows) {
 }
 
 // ---------------------------------------------------------------- en direct
+// ---------------------------------------------------------------- débit en direct (page En direct)
+// Mise à jour en place : seuls les textes, largeurs et lignes qui changent sont modifiés (rien ne clignote, rien ne se vide).
+function morph(el, html) {
+  if (!el) return; const t = document.createElement(el.tagName === 'TABLE' ? 'table' : 'div'); t.innerHTML = html;
+  const sync = (a, b) => {
+    if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b.cloneNode(true)); return; }
+    if (a.nodeType === 3 || a.nodeType === 8) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    if (a.nodeType !== 1) return;
+    for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
+    for (const at of [...b.attributes]) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
+    kids(a, b);
+  };
+  const kids = (a, b) => { const A = [...a.childNodes], Bn = [...b.childNodes]; Bn.forEach((n, i) => (A[i] ? sync(A[i], n) : a.appendChild(n.cloneNode(true)))); for (let i = Bn.length; i < A.length; i++) A[i].remove(); };
+  kids(el, t);
+}
+let BWL = null, BWL_LOOP = 0, LIVE24 = 'clients';
+const BWL_HIST = {};   // zone -> relevés des 5 dernières minutes
+const rateS = (b) => { b = Number(b) || 0; return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1).replace('.', ',') + ' Mb/s' : b >= 1e3 ? Math.round(b / 1e3) + ' kb/s' : (b ? b + ' b/s' : '0'); };
+const BAR = (p, col) => `<div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.max(0, Math.min(100, p))}%;background:${col};transition:width .6s"></div></div>`;
+function bwSpark(h) {
+  if (h.length < 2) return '<div class="muted" style="padding:26px 0;text-align:center;font-size:13px">La courbe se dessine au fil des relevés (toutes les 10 s)…</div>';
+  const W = 600, H = 110, mx = Math.max(1, ...h.map((p) => Math.max(p.down, p.up))) * 1.12, t0 = h[0].t, t1 = h[h.length - 1].t;
+  const X = (t) => ((t - t0) / Math.max(1, t1 - t0)) * W, Y = (b) => H - (b / mx) * H;
+  const line = (k) => h.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p[k]).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:120px;display:block">
+    <path d="${line('down')} L${W},${H} L0,${H} Z" fill="var(--c2, #E9A23B)" opacity=".18"/><path d="${line('down')}" fill="none" stroke="var(--c2, #E9A23B)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <path d="${line('up')}" fill="none" stroke="var(--c1, #137A5B)" stroke-width="1.6" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/></svg>
+    <div class="muted" style="display:flex;justify-content:space-between;font-size:12px"><span>il y a ${Math.max(1, Math.round((Date.now() - t0) / 60000))} min</span><span>— ↓ réception · - - ↑ envoi</span><span>maintenant</span></div>`;
+}
+function renderBw() {
+  const b = BWL, H = BWL_HIST[ZID] || [];
+  const tot = b ? (b.total || b.sum) : null, cap = b?.cap;
+  const pct = (x, c) => (c > 0 ? Math.min(100, Math.round(x * 100 / c)) : null), pd = tot && cap ? pct(tot.down, cap.down) : null, pu = tot && cap ? pct(tot.up, cap.up) : null;
+  const col = (p) => (p >= 85 ? 'var(--bad)' : p >= 60 ? 'var(--warn)' : 'var(--ok)');
+  const st = !b ? 'connexion au routeur…' : b.age == null ? 'en attente du premier relevé du routeur (jusqu’à 1 min)…' : b.age > 40 ? `dernier relevé il y a ${b.age} s` : `<span style="color:var(--ok)">●</span> en direct · relevé il y a ${b.age} s`;
+  morph($('bwHero'), `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h3 style="margin:0">Débit en ce moment</h3><span class="muted" style="font-size:12px">${st}</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0 6px">
+      <div><div class="muted" style="font-size:12px">↓ Réception (ce que les clients téléchargent)</div><div style="font:700 34px var(--fd, inherit);color:var(--c2, #E9A23B)">${tot ? rateS(tot.down) : '—'}</div></div>
+      <div><div class="muted" style="font-size:12px">↑ Envoi (photos, vocaux, appels vidéo)</div><div style="font:700 34px var(--fd, inherit);color:var(--c1, #137A5B)">${tot ? rateS(tot.up) : '—'}</div></div></div>
+    ${bwSpark(H)}
+    ${pd != null ? `<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Internet utilisé en réception (plafond ${rateS(cap.down)})</span><b>${pd} %</b></div>${BAR(pd, col(pd))}</div>` : ''}
+    ${pu != null ? `<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Internet utilisé en envoi (plafond ${rateS(cap.up)})</span><b>${pu} %</b></div>${BAR(pu, col(pu))}</div>` : ''}
+    ${pd != null && pd >= 85 ? '<div style="color:var(--bad);font-weight:700;margin-top:8px">La connexion est presque pleine : tout le monde ralentit. Regarde qui consomme le plus.</div>' : ''}`);
+  if (!b) return;
+  const all = Math.max(1, tot.down, b.sum.down), top = b.list.filter((x) => x.down + x.up > 0).slice(0, 8);
+  morph($('bwTop'), `<h3 style="margin:0 0 6px">Qui consomme en ce moment</h3>` + (top.length ? top.map((x) => {
+    const nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5)), p = Math.round(x.down * 100 / all);
+    return `<div style="margin:9px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(nm)}</b>${x.code ? ` <span class="code" style="font-size:12px">${esc(x.code)}</span>` : ''}${x.plan ? ` <span class="muted" style="font-size:12px">${esc(x.plan)}</span>` : ''}</span>
+      <span style="white-space:nowrap"><b>↓ ${rateS(x.down)}</b> <span class="muted">↑ ${rateS(x.up)}</span></span></div>${BAR(p, 'var(--c2, #E9A23B)')}<div class="muted" style="font-size:12px">${p} % de la réception totale</div></div>`;
+  }).join('') : '<p class="muted">Personne ne consomme en ce moment.</p>'));
+  const sum = (f) => b.list.filter(f).reduce((a, x) => a + x.down, 0), n = (f) => b.list.filter(f).length, sd = Math.max(1, b.sum.down);
+  const row = (l, f, c) => { const v = sum(f); return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${l} <span class="muted">· ${n(f)}</span></span><b>${rateS(v)}</b></div>${BAR(Math.round(v * 100 / sd), c)}</div>`; };
+  const ph = (x) => !x.dt || x.dt === 'phone' || x.dt === 'tablet';
+  morph($('bwMix'), `<h3 style="margin:0 0 6px">Répartition du débit</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 28px">
+    <div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.08em">Par type d’accès</div>${row('Avec code', (x) => x.kind === 'code', 'var(--c2, #E9A23B)')}${row('Accès libres', (x) => x.kind === 'free', 'var(--c1, #137A5B)')}${row('Sans code (sur le portail)', (x) => x.kind === 'none', 'var(--muted)')}</div>
+    <div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.08em">Par appareil</div>${row('Téléphones et tablettes', ph, 'var(--c2, #E9A23B)')}${row('Ordinateurs', (x) => x.dt === 'pc', 'var(--c1, #137A5B)')}${row('Télévisions', (x) => x.dt === 'tv', 'var(--warn)')}</div></div>`);
+}
+async function bwLoop() {
+  const me = ++BWL_LOOP; bwLoop.running = me;
+  while (me === BWL_LOOP && PAGE === 'live' && PW) {
+    if (!document.hidden) {
+      const zid = ZID;
+      try {
+        const prev = BWL && BWL.zid === zid && BWL.age != null ? Date.now() - BWL.age * 1000 : 0;
+        const b = await api('/bw-live?zone=' + encodeURIComponent(zid)); if (zid !== ZID || me !== BWL_LOOP) continue;
+        b.zid = zid; BWL = b;
+        const H = (BWL_HIST[zid] = BWL_HIST[zid] || []), at = b.age != null ? Date.now() - b.age * 1000 : 0, tot = b.total || b.sum;
+        if (at && Math.abs(at - prev) > 2000 && (!H.length || at - H[H.length - 1].t > 2000)) { H.push({ t: at, down: tot.down, up: tot.up }); while (H.length && Date.now() - H[0].t > 5 * 60000) H.shift(); }
+        renderBw(); if (LIVE) renderLive();
+      } catch (e) { /* on réessaie au tour suivant */ }
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  if (bwLoop.running === me) bwLoop.running = 0;
+}
+$('liveChart').addEventListener('click', (e) => { const b = e.target.closest('[data-l24]'); if (!b) return; LIVE24 = b.dataset.l24; renderLive(); });
 function renderLive() {
   const d = LIVE; if (!d) return;
   const s = d.status, fresh = s && s.age <= d.offline_min * 60;
@@ -1723,18 +1803,29 @@ function renderLive() {
     $('liveChart').innerHTML = ''; $('sessions').innerHTML = ''; return;
   }
   const memPct = s.total_mem ? Math.round((1 - s.free_mem / s.total_mem) * 100) : null;
-  $('liveKpis').innerHTML = [
+  const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 }), bw = BWL && BWL.zid === ZID ? BWL : null;
+  morph($('liveKpis'), [
     ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
+    ['Données aujourd’hui', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`],
+    ['Actifs maintenant', bw ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw ? `sur ${bw.list.length} appareils` : 'appareils qui consomment'],
     ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
     ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
     ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? 'très chargé' : 'charge actuelle'],
     ['Mémoire utilisée', memPct != null ? memPct + ' %' : '—', s.free_mem ? bytes(s.free_mem) + ' libres' : ''],
-  ].map(([t, v, x, g]) => `<div class="mini"${g ? ` data-go="${g}" tabindex="0" title="Voir le détail"` : ''}><div class="s">${t}${g ? ' ›' : ''}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
-  $('liveChart').innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:4px">Connectés au maximum, heure par heure (24 h)</div>' + hours(d.hours);
-  LIVE_ROWS = fresh ? d.sessions.slice().sort((a, b) => (b.dl || 0) - (a.dl || 0)) : [];
+  ].map(([t, v, x, g]) => `<div class="mini"${g ? ` data-go="${g}" tabindex="0" title="Voir le détail"` : ''}><div class="s">${t}${g ? ' ›' : ''}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join(''));
+  const dataMode = LIVE24 === 'data', vh = d.vol_hours || [];
+  const best = (dataMode ? vh.map((h) => [h.h, h.dl + h.ul]) : (d.hours || []).map((h) => [h.h, h.max])).reduce((a, x) => (x[1] > a[1] ? x : a), ['—', 0]);
+  morph($('liveChart'), `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px"><h3 style="margin:0">Sur 24 h</h3>
+      <div><button type="button" class="small ${dataMode ? 'ghost' : ''}" data-l24="clients">Clients</button> <button type="button" class="small ${dataMode ? '' : 'ghost'}" data-l24="data">Données</button></div></div>
+    <div class="muted" style="font-size:12px;margin-bottom:4px">${dataMode ? `Données consommées par heure (réception + envoi) · heure la plus chargée : <b>${esc(best[0])} h</b> (${bytes(best[1])})` : `Connectés au maximum, heure par heure · heure la plus fréquentée : <b>${esc(best[0])} h</b> (${best[1]} clients)`}</div>`
+    + (dataMode ? hours(vh.map((h) => ({ h: h.h, max: h.dl + h.ul })), bytes) : hours(d.hours)));
+  const rt = (c) => (bw ? bw.list.find((x) => x.mac === String(c.mac || '').toUpperCase()) : null);
+  LIVE_ROWS = fresh ? d.sessions.map((c) => ({ ...c, rt: rt(c) })).sort((a, b) => ((b.rt?.down || 0) - (a.rt?.down || 0)) || ((b.dl || 0) - (a.dl || 0))) : [];
   LIVE_FRESH = fresh;
   renderSessions();
+  if (PAGE === 'live' && !BWL_ON()) bwLoop();
 }
+const BWL_ON = () => bwLoop.running && bwLoop.running === BWL_LOOP;
 // Appareil : type + marque d'après le nom qu'il donne au réseau (« Galaxy-A14 », « DESKTOP-… »)
 const DEV_ICO = { phone: IC('mobile'), tablet: IC('tablet'), pc: IC('laptop'), tv: IC('tv') };
 function devCell(c) {
@@ -1750,14 +1841,14 @@ function renderSessions() {
   const list = q.length ? LIVE_ROWS.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : LIVE_ROWS;
   $('lqn').textContent = LIVE_ROWS.length ? (q.length ? `· ${list.length} sur ${LIVE_ROWS.length}` : `· ${LIVE_ROWS.length}`) : '';
   const fresh = LIVE_FRESH;
-  $('sessions').innerHTML = list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil</th><th>Adresse IP</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
+  morph($('sessions'), list.length ? `<tr><th>Code</th><th>Forfait</th><th>Appareil</th><th>Adresse IP</th><th class="n">Débit en direct</th><th class="n">Connecté depuis</th><th class="n">Téléchargé</th><th class="n">Envoyé</th><th class="n">Temps restant</th><th></th></tr>` +
     list.map((c) => `<tr><td>${/^T-/.test(c.user || '') ? '<span style="background:#fff4dc;color:#7a4b00;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px" title="Essai gratuit (sans code)">Essai</span>' : `<span class="code">${esc(c.user)}</span>`}</td><td>${esc(c.label || (/^T-/.test(c.user || '') ? 'Essai gratuit' : '—'))}${c.trail?.length ? '<div class="sub">' + c.trail.map((x) => '+ ' + esc(x.code) + ' (' + esc(x.label) + ') ajouté ' + dt(x.at)).join('<br>') + '</div>' : ''}</td>
-      <td>${devCell(c)}</td><td class="muted">${esc(c.ip)}</td><td class="n">${dhm(c.up)}</td>
+      <td>${devCell(c)}</td><td class="muted">${esc(c.ip)}</td><td class="n" style="white-space:nowrap">${c.rt && c.rt.down + c.rt.up > 0 ? `<b>↓ ${rateS(c.rt.down)}</b><div class="muted" style="font-size:12px">↑ ${rateS(c.rt.up)}</div>` : '<span class="muted">—</span>'}</td><td class="n">${dhm(c.up)}</td>
       <td class="n">${bytes(c.dl)}</td><td class="n">${bytes(c.ul)}</td><td class="n">${c.left != null ? dhm(c.left) : '—'}${c.ends ? `<div class="sub" title="Délai compté depuis la 1re connexion${c.started ? ' (' + dt(c.started) + ')' : ''}">fin ${dt(c.ends)}</div>` : ''}</td>
       <td style="white-space:nowrap"><button class="small ghost" type="button" data-kick="${esc(c.mac)}" data-n="${esc(c.user)}" title="Déconnecter ce client" aria-label="Déconnecter ce client">${IC('eject')}</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="bypass" data-n="${esc(c.user)}" title="Internet sans code pour cet appareil" aria-label="Internet sans code pour cet appareil">${IC('check')}</button>
         <button class="small ghost" type="button" data-livedev="${esc(c.mac)}" data-k="block" data-n="${esc(c.user)}" title="Bloquer cet appareil" aria-label="Bloquer cet appareil">${IC('ban')}</button></td></tr>`).join('')
-    : `<tr><td class="empty">${LIVE_ROWS.length ? 'Aucun client ne correspond à la recherche.' : fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`;
+    : `<tr><td class="empty">${LIVE_ROWS.length ? 'Aucun client ne correspond à la recherche.' : fresh ? 'Personne n\'est connecté en ce moment.' : 'Routeur hors ligne : liste indisponible.'}</td></tr>`);
 }
 $('lq').addEventListener('input', renderSessions);
 // Trace des codes cumulés : quels codes ont été ajoutés, quand, et le temps total qui en résulte
