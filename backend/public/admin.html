@@ -1733,7 +1733,7 @@ function morph(el, html) {
   const kids = (a, b) => { const A = [...a.childNodes], Bn = [...b.childNodes]; Bn.forEach((n, i) => (A[i] ? sync(A[i], n) : a.appendChild(n.cloneNode(true)))); for (let i = Bn.length; i < A.length; i++) A[i].remove(); };
   kids(el, t);
 }
-let BWL = null, BWL_LOOP = 0, LIVE24 = 'clients';
+let BWL = null, BWL_LOOP = 0, LIVE24 = 'clients', BW_ALL = false;
 const BWL_HIST = {};   // zone -> relevés des 5 dernières minutes
 const rateS = (b) => { b = Number(b) || 0; return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1).replace('.', ',') + ' Mb/s' : b >= 1e3 ? Math.round(b / 1e3) + ' kb/s' : (b ? b + ' b/s' : '0'); };
 const BAR = (p, col) => `<div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.max(0, Math.min(100, p))}%;background:${col};transition:width .6s"></div></div>`;
@@ -1762,8 +1762,8 @@ function renderBw() {
     ${pu != null ? `<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Internet utilisé en envoi (plafond ${rateS(cap.up)})</span><b>${pu} %</b></div>${BAR(pu, col(pu))}</div>` : ''}
     ${pd != null && pd >= 85 ? '<div style="color:var(--bad);font-weight:700;margin-top:8px">La connexion est presque pleine : tout le monde ralentit. Regarde qui consomme le plus.</div>' : ''}`);
   if (!b) return;
-  const all = Math.max(1, tot.down, b.sum.down), top = b.list.filter((x) => x.down + x.up > 0).slice(0, 8);
-  morph($('bwTop'), `<h3 style="margin:0 0 6px">Qui consomme en ce moment</h3>` + (top.length ? top.map((x) => {
+  const all = Math.max(1, tot.down, b.sum.down), act = b.list.filter((x) => x.down + x.up > 0), top = BW_ALL ? act : act.slice(0, 8);
+  morph($('bwTop'), `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><h3 style="margin:0">${BW_ALL ? `Appareils actifs (${act.length})` : 'Qui consomme en ce moment'}</h3>${act.length > 8 ? `<button type="button" class="small ghost" data-bwall>${BW_ALL ? 'Les 8 premiers' : `Tout voir (${act.length})`}</button>` : ''}</div>` + (top.length ? top.map((x) => {
     const nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5)), p = Math.round(x.down * 100 / all);
     return `<div style="margin:9px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(nm)}</b>${x.code ? ` <span class="code" style="font-size:12px">${esc(x.code)}</span>` : ''}${x.plan ? ` <span class="muted" style="font-size:12px">${esc(x.plan)}</span>` : ''}</span>
       <span style="white-space:nowrap"><b>↓ ${rateS(x.down)}</b> <span class="muted">↑ ${rateS(x.up)}</span></span></div>${BAR(p, 'var(--c2, #E9A23B)')}<div class="muted" style="font-size:12px">${p} % de la réception totale</div></div>`;
@@ -1793,6 +1793,10 @@ async function bwLoop() {
   }
   if (bwLoop.running === me) bwLoop.running = 0;
 }
+$('bwTop').addEventListener('click', (e) => { if (e.target.closest('[data-bwall]')) { BW_ALL = !BW_ALL; renderBw(); } });
+// cartes cliquables : « Actifs » ouvre la liste de tous les appareils qui consomment, « Données » le graphique des données
+$('liveKpis').addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (!g) return;
+  if (g.dataset.go === 'live|bwTop') { BW_ALL = true; renderBw(); } if (g.dataset.go === 'live|liveChart') { LIVE24 = 'data'; renderLive(); } });
 $('liveChart').addEventListener('click', (e) => { const b = e.target.closest('[data-l24]'); if (!b) return; LIVE24 = b.dataset.l24; renderLive(); });
 function renderLive() {
   const d = LIVE; if (!d) return;
@@ -1806,8 +1810,8 @@ function renderLive() {
   const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 }), bw = BWL && BWL.zid === ZID ? BWL : null;
   morph($('liveKpis'), [
     ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
-    ['Données sur 24 h', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`],
-    ['Actifs maintenant', bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw && bw.age != null ? `qui consomment, sur ${bw.list.length} appareils` : 'en attente du relevé du routeur'],
+    ['Données sur 24 h', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`, 'live|liveChart'],
+    ['Actifs maintenant', bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw && bw.age != null ? `qui consomment, sur ${bw.list.length} appareils` : 'en attente du relevé du routeur', 'live|bwTop'],
     ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
     ['En marche depuis', dhm(s.uptime_s), esc(s.board || '') + (s.version ? ' · v' + esc(s.version.split(' ')[0]) : '')],
     ['Processeur', s.cpu != null ? s.cpu + ' %' : '—', s.cpu > 85 ? 'très chargé' : 'charge actuelle'],

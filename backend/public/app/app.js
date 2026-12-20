@@ -552,9 +552,11 @@
       const active = bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : null;
       LV.lvK = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
         <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
-        <div class="kpi"><small>Données sur 24 h</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
-        <div class="kpi"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'qui consomment, sur ' + N(bw.list.length) : 'en attente du routeur'}</span></div>`;
+        <div class="kpi tap" id="kd"><small>Données sur 24 h</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
+        <div class="kpi tap" id="ka"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'qui consomment, sur ' + N(bw.list.length) : 'en attente du routeur'}</span></div>`;
       $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
+      $('#ka', v).onclick = () => go('more', 'livebw');   // tous les appareils actifs, avec leur débit
+      $('#kd', v).onclick = () => { live24 = 'data'; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x.dataset.l24 === 'data')); draw24(); $('#lv24', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       $$('[data-go]', $('#lvK', v)).forEach((x) => { x.onclick = () => { codeFilter = x.dataset.filter || 'all'; go(x.dataset.go); }; });
     };
     const drawTop = () => {
