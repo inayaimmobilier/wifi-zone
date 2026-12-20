@@ -549,13 +549,13 @@
     };
     const drawKpis = () => {
       const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 });
-      const active = bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : null;
+      const active = bw && bw.age != null ? bw.list.filter((x) => x.kind !== 'none' && x.down + x.up > 20000).length : null, nPortal = bw ? bw.list.filter((x) => x.kind === 'none').length : 0;
       LV.lvK = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
         <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
         <div class="kpi tap" id="kd"><small>Données sur 24 h</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
         <div class="kpi tap" id="kv"><small>Clients différents aujourd’hui</small><b>${d.visits_today ? N(d.visits_today.n) : '—'}</b><span>voir hier, semaine, mois</span></div>
         <div class="kpi tap" id="kr"><small>Routeurs sur le réseau</small><b>${d.net ? N(1 + d.net.equip) : '—'}</b><span>${d.net ? '1 MikroTik + ' + N(d.net.equip) + ' point(s) d’accès' + (d.net.down ? ' · ' + N(d.net.down) + ' hors service' : '') : ''}</span></div>
-        <div class="kpi tap" id="ka"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'qui consomment, sur ' + N(bw.list.length) : 'en attente du routeur'}</span></div>`;
+        <div class="kpi tap" id="ka"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'ont internet' + (nPortal ? ' · ' + N(nPortal) + ' sans code sur le portail' : '') : 'en attente du routeur'}</span></div>`;
       $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
       $('#ka', v).onclick = () => go('more', 'livebw');
       $('#kv', v).onclick = () => go('more', 'visits');
@@ -565,7 +565,7 @@
     };
     const drawTop = () => {
       if (!bw) { LV.lvTop = loading(); return; }
-      const tot = Math.max(1, (bw.total || bw.sum).down, bw.sum.down), top = bw.list.filter((x) => x.down + x.up > 0).slice(0, 5);
+      const tot = Math.max(1, (bw.total || bw.sum).down, bw.sum.down), top = bw.list.filter((x) => x.kind !== 'none' && x.down + x.up > 0).slice(0, 5);
       LV.lvTop = top.length ? top.map((x) => {
         const nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5)), p = Math.round(x.down * 100 / tot);
         return `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span class="mw0" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(nm)}</b>${x.code ? ` <span class="code" style="font-size:12px">${esc(x.code)}</span>` : ''}</span>
@@ -2066,7 +2066,7 @@
     v.innerHTML = `${back()}<div id="bwTop"></div>
       <div class="chips">${[['all', 'Tous'], ['code', 'Avec code'], ['free', 'Accès libres'], ['none', 'Sans code']].map(([k, l]) => `<button class="chip ${bwF === k ? 'on' : ''}" data-bf="${k}">${l}<span class="n" data-bn="${k}"></span></button>`).join('')}</div>
       <div class="list" id="bwList">${loading()}</div>
-      <p class="note mt-10">Mis à jour toutes les 10 s pendant que cet écran est ouvert. Le volume « aujourd’hui » compte aussi les appareils sans code et les accès libres.</p>`;
+      <p class="note mt-10">« Sans code » : appareils bloqués sur le portail, sans internet. Leur petit débit vient de leurs applications qui réessaient : ce n'est pas une fuite. Mis à jour toutes les 10 s pendant que cet écran est ouvert. Le volume « aujourd’hui » compte aussi les appareils sans code et les accès libres.</p>`;
     bindBack(v);
     $$('[data-bf]', v).forEach((b) => { b.onclick = () => { bwF = b.dataset.bf; $$('[data-bf]', v).forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
     let d = null;

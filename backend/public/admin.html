@@ -1849,12 +1849,15 @@ function renderBw() {
     ${pu != null ? `<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Internet utilisé en envoi (plafond ${rateS(cap.up)})</span><b>${pu} %</b></div>${BAR(pu, col(pu))}</div>` : ''}
     ${pd != null && pd >= 85 ? '<div style="color:var(--bad);font-weight:700;margin-top:8px">La connexion est presque pleine : tout le monde ralentit. Regarde qui consomme le plus.</div>' : ''}`);
   if (!b) return;
-  const all = Math.max(1, tot.down, b.sum.down), act = b.list.filter((x) => x.down + x.up > 0), top = BW_ALL ? act : act.slice(0, 8);
-  morph($('bwTop'), `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><h3 style="margin:0">${BW_ALL ? `Appareils actifs (${act.length})` : 'Qui consomme en ce moment'}</h3>${act.length > 8 ? `<button type="button" class="small ghost" data-bwall>${BW_ALL ? 'Les 8 premiers' : `Tout voir (${act.length})`}</button>` : ''}</div>` + (top.length ? top.map((x) => {
+  const all = Math.max(1, tot.down, b.sum.down), act = b.list.filter((x) => x.kind !== 'none' && x.down + x.up > 0), top = BW_ALL ? act : act.slice(0, 8);
+  const portal = b.list.filter((x) => x.kind === 'none');   // sans code : bloqués sur le portail, leurs applications réessaient sans internet
+  morph($('bwTop'), `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><h3 style="margin:0">${BW_ALL ? `Appareils qui ont internet (${act.length})` : 'Qui consomme en ce moment'}</h3>${act.length > 8 || (BW_ALL && portal.length) ? `<button type="button" class="small ghost" data-bwall>${BW_ALL ? 'Les 8 premiers' : `Tout voir (${act.length})`}</button>` : ''}</div>` + (top.length ? top.map((x) => {
     const nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5)), p = Math.round(x.down * 100 / all);
     return `<div style="margin:9px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(nm)}</b>${x.code ? ` <span class="code" style="font-size:12px">${esc(x.code)}</span>` : ''}${x.plan ? ` <span class="muted" style="font-size:12px">${esc(x.plan)}</span>` : ''}</span>
       <span style="white-space:nowrap"><b>↓ ${rateS(x.down)}</b> <span class="muted">↑ ${rateS(x.up)}</span></span></div>${BAR(p, 'var(--c2, #E9A23B)')}<div class="muted" style="font-size:12px">${p} % de la réception totale</div></div>`;
-  }).join('') : '<p class="muted">Personne ne consomme en ce moment.</p>'));
+  }).join('') : '<p class="muted">Personne ne consomme en ce moment.</p>') + (BW_ALL && portal.length ? `<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Sans code, bloqués sur le portail (${portal.length})</summary>
+    <p class="muted" style="font-size:12px;margin:6px 0">Ces appareils n'ont pas internet. Le débit affiché vient de leurs applications qui réessaient sans arrêt (le routeur refuse) : ce n'est pas une fuite.</p>
+    ${portal.map((x) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line, #e5e5e5)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name || x.brand || 'Appareil ' + x.mac.slice(-5))} <span class="muted" style="font-size:12px">sans code</span></span><span class="muted" style="white-space:nowrap">↓ ${rateS(x.down)} ↑ ${rateS(x.up)}</span></div>`).join('')}</details>` : ''));
   const sum = (f) => b.list.filter(f).reduce((a, x) => a + x.down, 0), n = (f) => b.list.filter(f).length, sd = Math.max(1, b.sum.down);
   const row = (l, f, c) => { const v = sum(f); return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${l} <span class="muted">· ${n(f)}</span></span><b>${rateS(v)}</b></div>${BAR(Math.round(v * 100 / sd), c)}</div>`; };
   const ph = (x) => !x.dt || x.dt === 'phone' || x.dt === 'tablet';
@@ -1898,7 +1901,7 @@ function renderLive() {
   morph($('liveKpis'), [
     ['Connectés maintenant', fresh ? s.active : '—', `pic aujourd'hui : ${d.peak_today}`, 'live|sessions'],
     ['Données sur 24 h', bytes(today.dl + today.ul), `↓ ${bytes(today.dl)} · ↑ ${bytes(today.ul)}`, 'live|liveChart'],
-    ['Actifs maintenant', bw && bw.age != null ? bw.list.filter((x) => x.down + x.up > 20000).length : '—', bw && bw.age != null ? `qui consomment, sur ${bw.list.length} appareils` : 'en attente du relevé du routeur', 'live|bwTop'],
+    ['Actifs maintenant', bw && bw.age != null ? bw.list.filter((x) => x.kind !== 'none' && x.down + x.up > 20000).length : '—', bw && bw.age != null ? (() => { const np = bw.list.filter((x) => x.kind === 'none').length; return `ont internet et consomment${np ? ` · ${np} sans code bloqué${np > 1 ? 's' : ''} sur le portail` : ''}`; })() : 'en attente du relevé du routeur', 'live|bwTop'],
     ['Routeurs sur le réseau', d.net ? 1 + d.net.equip : '—', d.net ? `1 MikroTik (le cerveau) + ${d.net.equip} point${d.net.equip > 1 ? 's' : ''} d’accès${d.net.down ? ` · <b style="color:#c0392b">${d.net.down} hors service</b>` : d.net.equip ? ' · tous en marche' : ''}` : '', 'network'],
     ['Clients différents aujourd’hui', d.visits_today?.n ?? '—', d.visits_today ? `${d.visits_today.codes} codes · voir hier, semaine, mois` : 'hier, semaine, mois', 'visits'],
     ['Codes sur le routeur', s.users ?? '—', 'comptes hotspot', 'codes|codesCard|all'],
