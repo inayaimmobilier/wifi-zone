@@ -5270,7 +5270,14 @@ app.get('/api/admin/wave', async (req, res) => res.json(await WAVE.list(req.quer
 //   6. inscrit dans l'historique et signalé sur Telegram.
 // La configuration n'est jamais touchée : zones, forfaits, routeurs, vendeurs, codes, publicités, promos.
 const RS_CHILD = (t, col, parent) => ({ t, w: `${col} in (select id from ${parent} where zone_id = any($1))` });
+const RC_BASE = "zone_id = any($1) and not retire and not exists (select 1 from promos o where o.zone_id=tickets.zone_id and o.shared and o.code=tickets.code and o.active and (o.ends_at is null or o.ends_at > now()))";
 const RESET_SECTIONS = {
+  codes_done: { label: 'Codes terminés', desc: 'Codes expirés, épuisés, suspendus ou ajoutés à un autre code. Aucun client n\'est touché : ils sont retirés des listes et du routeur.',
+    tables: [], retire: RC_BASE + ' and (expired or disabled or merged_into is not null)' },
+  codes_live: { label: 'Codes vendus ou en cours', desc: 'Codes vendus pas encore utilisés et codes en cours d\'utilisation. ⚠️ Les clients concernés perdent leur accès (déconnectés à la synchro suivante) : pour effacer des essais seulement.',
+    tables: [], retire: RC_BASE + " and not expired and not disabled and merged_into is null and (status='sold' or first_used_at is not null)" },
+  codes_stock: { label: 'Codes en stock (vente en ligne)', desc: 'Codes pas encore vendus. Ils sont remplacés aussitôt par des codes neufs à la synchro suivante : la vente en ligne continue. Les tickets papier ne sont pas touchés.',
+    tables: [], retire: RC_BASE + " and not expired and not disabled and merged_into is null and status<>'sold' and first_used_at is null and channel='online'" },
   sales: { label: 'Ventes et achats', desc: 'Toutes les ventes, achats et tentatives d\'achat (chiffre d\'affaires remis à zéro), l\'historique des soldes des vendeurs et leurs soldes. Les codes déjà vendus continuent de fonctionner.',
     tables: [{ t: 'payments', w: 'zone_id = any($1)' }, RS_CHILD('reseller_moves', 'reseller_id', 'resellers')] },
   messages: { label: 'Messages', desc: 'Conversations avec les clients et messages de l\'équipe (vendeurs).',
@@ -5304,6 +5311,7 @@ async function resetCounts(c, zones, secs) {
   for (const k of secs) {
     const rows = [];
     for (const tb of RESET_SECTIONS[k].tables) rows.push([tb.t, (await c.query(`select count(*)::int as n from ${tb.t} where ${tb.w}`, [zones])).rows[0].n]);
+    if (RESET_SECTIONS[k].retire) rows.push(['tickets', (await c.query(`select count(*)::int as n from tickets where ${RESET_SECTIONS[k].retire}`, [zones])).rows[0].n]);
     const o = { key: k, label: RESET_SECTIONS[k].label, rows };
     if (k === 'sales') {
       const { rows: [s] } = await c.query("select count(*) filter (where status='success')::int as ok, coalesce(sum(amount) filter (where status='success'),0)::int as gross from payments where zone_id = any($1)", [zones]);
@@ -5351,18 +5359,28 @@ app.post('/api/admin/reset', async (req, res) => {
     for (const k of p.sections) for (const tb of RESET_SECTIONS[k].tables) {
       data[tb.t] = (await c.query(`select coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) as j from ${tb.t} x where ${tb.w}`, [p.zones])).rows[0].j;
     }
+    for (const k of p.sections) if (RESET_SECTIONS[k].retire)
+      data['codes:' + k] = (await c.query(`select id, disabled, status, first_used_at is not null as used, removed_at is not null as gone from tickets where ${RESET_SECTIONS[k].retire}`, [p.zones])).rows;
     if (p.sections.includes('sales')) data._balances = (await c.query('select id, balance from resellers where zone_id = any($1) and balance <> 0', [p.zones])).rows;
     const { rows: [b] } = await c.query('insert into reset_backups(zone_ids, all_zones, sections, summary, data) values($1,$2,$3,$4,$5) returning id',
       [p.zones, p.all, p.sections, JSON.stringify(summary), JSON.stringify(data)]);
     let total = 0;
     for (const k of p.sections) for (const tb of [...RESET_SECTIONS[k].tables].reverse()) total += (await c.query(`delete from ${tb.t} where ${tb.w}`, [p.zones])).rowCount;
     if (p.sections.includes('sales')) await c.query('update resellers set balance=0 where zone_id = any($1) and balance <> 0', [p.zones]);
+    for (const k of p.sections) if (RESET_SECTIONS[k].retire) {
+      const ids = (data['codes:' + k] || []).map((x) => x.id);
+      if (ids.length) total += (await c.query(`update tickets set retire=true, disabled=true, flag_pending=false, flag_batch=null, purge_batch=null,
+          removed_at = case when status='pending_router' then now() else removed_at end where id = any($1) and zone_id = any($2)`, [ids, p.zones])).rowCount;
+    }
+    // le direct reste juste : un relevé « maintenant » remplace la courbe effacée, et le routeur se synchronise tout de suite
+    if (p.sections.includes('stats')) await c.query('insert into router_samples(zone_id, active) select zone_id, active from router_status where zone_id = any($1) and active is not null', [p.zones]);
     const what = p.sections.map((k) => RESET_SECTIONS[k].label).join(', ');
     const { rows: zn } = await c.query('select name from zones where id = any($1)', [p.zones]);
     const where = p.all ? 'toutes les zones' : zn.map((z) => z.name).join(', ');
     await c.query('insert into journal(zone_id, cat, actor, action, detail) values($1,$2,$3,$4,$5)',
       [p.all ? null : p.zones[0], 'action', 'Gérant (tableau de bord)', 'Réinitialisation : données effacées', `${what} · ${where} · ${total} élément(s) · copie de secours n° ${b.id}`]);
     await c.query('commit');
+    for (const zz of p.zones) wake(zz);
     notify(`⚠️ Réinitialisation faite depuis le tableau de bord\n${what}\nZone : ${where}\n${total} élément(s) effacé(s). Copie de secours n° ${b.id} (30 jours).`, p.all ? null : p.zones[0]).catch(() => {});
     res.json({ ok: true, backup: b.id, deleted: total, summary });
   } catch (e) {
@@ -5397,7 +5415,14 @@ app.post('/api/admin/reset/backups/:id/restore', async (req, res) => {
       }
     }
     for (const r of b.data._balances || []) await c.query('update resellers set balance = balance + $2 where id=$1', [r.id, r.balance]);
+    for (const k of b.sections) for (const x of b.data['codes:' + k] || []) {
+      // jamais utilisé : recréé sur le routeur (même code, même état de vente) ; déjà utilisé : revient dans l'historique seulement
+      back += (await c.query(`update tickets set retire=false, disabled=$2, flag_pending=true, flag_batch=null, purge_batch=null,
+          reset_pending = not $3, removed_at = case when $3 then removed_at else null end
+        where id=$1 and retire`, [x.id, x.disabled, !!x.used])).rowCount;
+    }
     await c.query('update reset_backups set restored_at=now() where id=$1', [b.id]);
+    for (const zz of b.zone_ids) wake(zz);
     await c.query('insert into journal(zone_id, cat, actor, action, detail) values($1,$2,$3,$4,$5)',
       [b.all_zones ? null : b.zone_ids[0], 'action', 'Gérant (tableau de bord)', 'Réinitialisation : copie de secours remise en place', `Copie n° ${b.id} · ${back} élément(s) revenu(s)` + (skipped ? ` · ${skipped} impossible(s)` : '')]);
     await c.query('commit');

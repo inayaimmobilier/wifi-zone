@@ -2309,7 +2309,7 @@ $('mcList').addEventListener('click', (e) => { const t = e.target.closest('[data
 let MC_T = 0; $('mcQ').oninput = () => { clearTimeout(MC_T); MC_T = setTimeout(() => loadMwClients().catch(oops), 400); };
 // ---------- Réinitialisation (barrières : aperçu, phrase à recopier, mot de passe, 15 s d'attente, copie de secours)
 let RZ = null, RZ_T = null;
-const RZ_TBL = { payments: 'ventes, achats et tentatives', reseller_moves: 'mouvements de solde des vendeurs', support_threads: 'conversations clients', support_msgs: 'messages clients',
+const RZ_TBL = { tickets: 'codes, retirés des listes et du routeur', payments: 'ventes, achats et tentatives', reseller_moves: 'mouvements de solde des vendeurs', support_threads: 'conversations clients', support_msgs: 'messages clients',
   support_files: 'fichiers envoyés', team_threads: 'conversations d\'équipe', team_msgs: 'messages d\'équipe', clients: 'comptes clients', client_ids: 'connexions de comptes clients',
   alerts: 'alertes', usage_hourly: 'relevés de consommation (heures)', usage_daily: 'relevés de consommation (jours)', router_samples: 'points de courbe du routeur', ad_stats: 'statistiques des publicités' };
 async function loadReset() {
