@@ -1114,7 +1114,7 @@ th:first-child,th:last-child{border-radius:0}
         <p class="note" style="margin-top:0">Pour les pannes graves, ton téléphone <b>sonne comme un appel</b> dans Telegram et une voix lit l'alerte (service gratuit CallMeBot).
           Le message écrit arrive aussi si tu ne décroches pas. Un seul appel par panne, et jamais plus d'un toutes les 10 minutes.</p>
         <ol class="note" style="padding-left:18px">
-          <li>Avec le téléphone qui doit sonner, ouvre Telegram et envoie <code>/start</code> au bot <a href="https://t.me/CallMeBot_txtbot" target="_blank" rel="noopener"><b>@CallMeBot_txtbot</b></a> (une seule fois : il a le droit de t'appeler).</li>
+          <li>Avec le téléphone qui doit sonner, ouvre Telegram et envoie <code>/start</code> au bot <a href="https://t.me/CallMeBot_txtbot" target="_blank" rel="noopener"><b>@CallMeBot_txtbot</b></a> (une seule fois : il a le droit de t'appeler). Si le test dit encore « not authorized », ouvre aussi <a href="https://api2.callmebot.com/txt/login.php" target="_blank" rel="noopener"><b>cette page d'autorisation</b></a> et connecte-toi avec Telegram.</li>
           <li>Dans Telegram › Paramètres › Confidentialité › Appels, laisse les appels autorisés.</li>
           <li>Écris ci-dessous ton <b>nom d'utilisateur Telegram</b> (avec @) ou ton numéro avec l'indicatif, coche les alertes, enregistre, puis « Tester l'appel ».</li>
         </ol>
@@ -3843,7 +3843,7 @@ $('callSave').onclick = async () => {
 $('callTest').onclick = async () => {
   $('callMsg').textContent = 'Appel en cours… ton téléphone devrait sonner dans Telegram (jusqu\'à 1 min).';
   try { await api('/alert-call/test', { method: 'POST', body: JSON.stringify({ zone: ZID }) }); $('callMsg').textContent = '✓ Appel demandé. Si rien ne sonne : as-tu bien envoyé /start à @CallMeBot_txtbot avec ce compte ?'; }
-  catch (e) { $('callMsg').textContent = '⚠️ ' + e.message + (/format/i.test(e.message) ? ' → Essaie avec ton nom d\'utilisateur Telegram (@…) : Telegram › Paramètres › Nom d\'utilisateur.' : /authori|start/i.test(e.message) ? ' → Envoie /start à @CallMeBot_txtbot depuis ce compte Telegram.' : ''); }
+  catch (e) { $('callMsg').textContent = '⚠️ ' + e.message + (/format/i.test(e.message) ? ' → Essaie avec ton nom d\'utilisateur Telegram (@…) : Telegram › Paramètres › Nom d\'utilisateur.' : /authori|start/i.test(e.message) ? ' → Ouvre Telegram sur le téléphone de ce numéro, envoie /start à @CallMeBot_txtbot, attends sa réponse, puis reteste. Ou utilise ton @nom d\'utilisateur Telegram à la place du numéro.' : ''); }
 };
 function renderAlerts() {
   const d = LIVE; if (!d) return;
