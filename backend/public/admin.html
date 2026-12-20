@@ -2234,11 +2234,13 @@ async function loadReset() {
       <td>${b.restored_at ? '<span class="chip">Remise en place ' + dt(b.restored_at) + '</span>' : `<button type="button" class="small ghost" data-rsback="${b.id}">Remettre en place</button>`}</td></tr>`;
   }).join('') : '<tr><td class="muted">Aucune réinitialisation ces 30 derniers jours.</td></tr>';
 }
+function rsDoneBox() { if (!$('rsDone')) $('rsStep').insertAdjacentHTML('afterend', '<div id="rsDone" class="alert" hidden style="margin-top:12px"></div>'); }
 function rsCancel() { clearInterval(RZ_T); $('rsStep').hidden = true; $('rsStep').innerHTML = ''; $('rsPrev').disabled = false; }
 $('rsAll').onchange = () => { document.querySelectorAll('[data-rs]').forEach((c) => { c.checked = $('rsAll').checked; }); rsCancel(); };
 $('rsSecs').addEventListener('change', () => { $('rsAll').checked = [...document.querySelectorAll('[data-rs]')].every((c) => c.checked); rsCancel(); });
 $('rsZone').onchange = rsCancel;
 $('rsPrev').onclick = async () => {
+  rsDoneBox();
   try {
     const sections = [...document.querySelectorAll('[data-rs]:checked')].map((c) => c.dataset.rs), zone = $('rsZone').value;
     const d = await api('/reset/preview', { method: 'POST', body: JSON.stringify({ zone, sections }) });
@@ -2250,29 +2252,42 @@ $('rsPrev').onclick = async () => {
         x.key === 'sales' && x.sellers ? `<li>solde de ${x.sellers} vendeur(s) remis à 0 (total actuel ${F(x.balances)})</li>` : ''}</ul></div>`).join('')}
       <p style="margin:12px 0 6px">Pour confirmer, recopie exactement : <span class="rsphrase">${esc(d.phrase)}</span></p>
       <div class="rsrow" style="margin-top:6px"><input id="rsPhrase" autocomplete="off" placeholder="Phrase de confirmation" style="max-width:220px">
-        <input id="rsPw" type="password" autocomplete="current-password" placeholder="Mot de passe du gérant" style="max-width:220px"></div>
+        <input id="rsPw" type="password" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" name="rs-confirm-${d.id.slice(0, 6)}" placeholder="Tape ton mot de passe" style="max-width:220px"></div>
       <div class="rsrow"><button type="button" class="rsgo" id="rsGo" disabled>Effacer définitivement</button><button type="button" class="ghost" id="rsNo">Annuler</button>
-        <span class="muted" id="rsWait"></span></div></div>`;
-    $('rsStep').hidden = false;
+        <span class="muted" id="rsWait"></span></div><div id="rsErr" style="color:var(--bad);font-weight:700;margin-top:8px"></div></div>`;
+    $('rsStep').hidden = false; $('rsDone').hidden = true;
     let left = d.wait_s;
     const upd = () => {
       const okP = $('rsPhrase').value.trim().toUpperCase().replace(/\s+/g, ' ') === d.phrase, okW = $('rsPw').value.length > 0;
-      $('rsWait').textContent = left > 0 ? `Relis bien la liste : bouton disponible dans ${left} s` : !okP ? 'Recopie la phrase de confirmation' : !okW ? 'Tape ton mot de passe' : '';
+      if (busy) return;
+      $('rsWait').textContent = left > 0 ? `Relis bien la liste : bouton disponible dans ${left} s` : !okP ? `Recopie la phrase : ${d.phrase}` : !okW ? 'Tape ton mot de passe' : armed ? '' : '✓ Prêt : appuie sur « Effacer définitivement »';
       $('rsGo').disabled = left > 0 || !okP || !okW;
     };
-    upd(); RZ_T = setInterval(() => { left--; upd(); if (left <= 0) clearInterval(RZ_T); }, 1000);
-    $('rsPhrase').oninput = upd; $('rsPw').oninput = upd;
+    let busy = false, armed = 0;
+    upd(); RZ_T = setInterval(() => { if (!document.body.contains($('rsGo'))) return clearInterval(RZ_T); if (left > 0) left--; upd(); }, 1000);
+    ['input', 'change', 'keyup', 'blur'].forEach((ev) => { $('rsPhrase').addEventListener(ev, upd); $('rsPw').addEventListener(ev, upd); });
     $('rsPhrase').onpaste = (e) => e.preventDefault();   // à taper soi-même
     $('rsNo').onclick = rsCancel;
     $('rsGo').onclick = async () => {
-      if (!confirm('Dernière vérification : effacer ces données ? (une copie de secours est gardée 30 jours)')) return;
-      $('rsGo').disabled = true;
+      $('rsErr').textContent = '';
+      if (!armed || Date.now() - armed > 8000) {
+        armed = Date.now(); $('rsGo').textContent = 'Appuie encore pour confirmer';
+        $('rsWait').textContent = 'Dernière vérification : une copie de secours est gardée 30 jours.';
+        setTimeout(() => { if (armed && Date.now() - armed >= 8000 && $('rsGo')) { armed = 0; $('rsGo').textContent = 'Effacer définitivement'; upd(); } }, 8100);
+        return;
+      }
+      armed = 0; busy = true; $('rsGo').disabled = true; $('rsGo').textContent = 'Effacement en cours…'; $('rsWait').textContent = '';
       try {
         const x = await api('/reset', { method: 'POST', body: JSON.stringify({ id: d.id, phrase: $('rsPhrase').value, password: $('rsPw').value }) });
         rsCancel(); document.querySelectorAll('[data-rs]').forEach((c) => { c.checked = false; }); $('rsAll').checked = false;
-        alert(`Réinitialisation faite : ${x.deleted} élément(s) effacé(s). Copie de secours n° ${x.backup} gardée 30 jours.`);
+        $('rsDone').innerHTML = `✓ Réinitialisation faite : <b>${x.deleted}</b> élément(s) effacé(s). Copie de secours n° ${x.backup} gardée 30 jours.`; $('rsDone').hidden = false;
         STATS = null; await loadReset();
-      } catch (e) { oops(e); if (/expiré|annulé/.test(e.message)) rsCancel(); else upd(); }
+      } catch (e) {
+        busy = false; $('rsGo').textContent = 'Effacer définitivement';
+        if (e.message === '401') return;
+        if (/expiré|annulé/.test(e.message)) { rsCancel(); $('rsDone').hidden = false; $('rsDone').innerHTML = '<span style="color:var(--bad)">' + esc(e.message) + '</span>'; return; }
+        $('rsErr').textContent = e.message; if (/Mot de passe/.test(e.message)) { $('rsPw').value = ''; $('rsPw').focus(); } upd();
+      }
     };
   } catch (e) { oops(e); }
 };
