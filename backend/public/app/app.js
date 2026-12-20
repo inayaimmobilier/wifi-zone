@@ -253,7 +253,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hiddenAt = Date.now();
     else if (store.get(PIN_KEY) && S.token && hiddenAt && Date.now() - hiddenAt >= Math.max(3_000, lockDelay())) lockScreen();
-    else if (S.token && hiddenAt && Date.now() - hiddenAt > 10_000 && ['home', 'live'].includes(S.view) && !S.sub && !$('#sheet-layer').innerHTML) render(true);
+    else if (S.token && hiddenAt && Date.now() - hiddenAt > 10_000 && S.view === 'home' && !S.sub && !$('#sheet-layer').innerHTML) render(true);
   });
   function pinPad(title, sub, onDone) {
     const el = document.createElement('div'); el.className = 'lock';
@@ -462,6 +462,25 @@
   // ====================================================================== GÉRANT : EN DIRECT
   let liveQ = '';   // recherche dans les clients connectés (gardée pendant les actualisations)
   // En direct : débit de la zone en ce moment (courbe des 5 dernières minutes), qui consomme, données du jour, clients connectés
+  // remplace le contenu d'un bloc en gardant les éléments existants : seuls les textes et attributs modifiés changent
+  function morph(el, html) {
+    if (!el) return; const t = document.createElement(el.tagName); t.innerHTML = html;
+    const sync = (a, b) => {
+      if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b.cloneNode(true)); return; }
+      if (a.nodeType === 3 || a.nodeType === 8) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+      if (a.nodeType !== 1) return;
+      for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
+      for (const at of [...b.attributes]) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
+      kids(a, b);
+    };
+    const kids = (a, b) => {
+      const A = [...a.childNodes], Bn = [...b.childNodes];
+      Bn.forEach((n, i) => (A[i] ? sync(A[i], n) : a.appendChild(n.cloneNode(true))));
+      for (let i = Bn.length; i < A.length; i++) A[i].remove();
+    };
+    kids(el, t);
+  }
+  const LIVE_LAST = {};   // zone -> derniers relevés affichés : la page revient aussitôt avec eux, puis se met à jour
   const LIVE_HIST = {};   // zone -> [{ t, down, up }] : relevés de la session, gardés quand on change d'écran
   let liveTok = 0, live24 = 'clients';
   const pctOf = (x, cap) => (cap > 0 ? Math.min(100, Math.round(x * 100 / cap)) : null);
@@ -479,7 +498,9 @@
     if (!S.zones.length) await loadZones();
     setTitle('En direct', zoneObj().name);
     const tok = ++liveTok, zone = S.zone, here = S.view;
-    let d = await api(`/live?${zq()}`), bw = null, lastLive = Date.now();
+    const keep = LIVE_LAST[zone] || {};
+    let d = keep.d, bw = keep.bw || null, lastLive = 0;
+    if (!d) { d = await api(`/live?${zq()}`); lastLive = Date.now(); }
     const H = (LIVE_HIST[zone] = LIVE_HIST[zone] || []);
     v.innerHTML = `<div class="card mb-12" id="lvHero"></div>
       <div class="kpis" id="lvK"></div>
@@ -492,6 +513,7 @@
       <div class="list" id="llist"></div>
       <p class="note mt-10">↓ Réception : ce que les clients téléchargent (vidéos, pages, applications). ↑ Envoi : ce qu'ils envoient (photos, messages vocaux, appels vidéo). Mis à jour toutes les 10 s pendant que cet écran est ouvert.</p>`;
     $('#lvAll', v).onclick = () => go('more', 'livebw');
+    const LV = new Proxy({}, { set: (o, k, html) => (morph($('#' + k, v), html), true) });   // LV.bloc = html : mise à jour en place
     // Appareil : type + marque d'après le nom qu'il donne au réseau ; adresse MAC aléatoire = téléphone récent
     const priv = (c) => c.priv ?? /^.[26AE]/i.test(c.mac || '');
     const devName = (c) => [c.db, c.host].filter(Boolean).join(' · ') || (priv(c) ? 'Téléphone (adresse privée)' : 'Appareil sans nom');
@@ -517,7 +539,7 @@
       const st = !bw ? 'connexion au routeur…' : bw.age == null ? 'en attente du premier relevé du routeur (jusqu’à 1 min)…' : bw.age > 40 ? `dernier relevé il y a ${bw.age} s` : `<span style="color:var(--ok)">●</span> en direct · relevé il y a ${bw.age} s`;
       const gauge = (p, lbl) => (p == null ? '' : `<div class="mt-8"><div style="display:flex;justify-content:space-between;font-size:12px"><span>${lbl}</span><b>${p} %</b></div>
         <div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><div style="height:100%;width:${p}%;background:${p >= 85 ? 'var(--bad)' : p >= 60 ? 'var(--warn)' : 'var(--ok)'};transition:width .6s"></div></div></div>`);
-      $('#lvHero', v).innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Débit en ce moment</h3><span class="note" style="font-size:12px">${st}</span></div>
+      LV.lvHero = `<div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Débit en ce moment</h3><span class="note" style="font-size:12px">${st}</span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 4px">
           <div><div class="fine">↓ Réception</div><b style="font-size:28px;color:var(--accent)">${tot ? rate(tot.down) : '—'}</b></div>
           <div><div class="fine">↑ Envoi</div><b style="font-size:28px;color:var(--brand2)">${tot ? rate(tot.up) : '—'}</b></div></div>
@@ -528,7 +550,7 @@
     const drawKpis = () => {
       const today = (d.vol_hours || []).reduce((a, h) => ({ dl: a.dl + h.dl, ul: a.ul + h.ul }), { dl: 0, ul: 0 });
       const active = bw ? bw.list.filter((x) => x.down + x.up > 20000).length : null;
-      $('#lvK', v).innerHTML = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
+      LV.lvK = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
         <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
         <div class="kpi"><small>Données aujourd’hui</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
         <div class="kpi"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${bw ? 'sur ' + N(bw.list.length) + ' appareils' : 'appareils qui consomment'}</span></div>`;
@@ -536,9 +558,9 @@
       $$('[data-go]', $('#lvK', v)).forEach((x) => { x.onclick = () => { codeFilter = x.dataset.filter || 'all'; go(x.dataset.go); }; });
     };
     const drawTop = () => {
-      if (!bw) { $('#lvTop', v).innerHTML = loading(); return; }
+      if (!bw) { LV.lvTop = loading(); return; }
       const tot = Math.max(1, (bw.total || bw.sum).down, bw.sum.down), top = bw.list.filter((x) => x.down + x.up > 0).slice(0, 5);
-      $('#lvTop', v).innerHTML = top.length ? top.map((x) => {
+      LV.lvTop = top.length ? top.map((x) => {
         const nm = x.who || x.name || x.brand || (x.code ? 'Code ' + x.code : 'Appareil ' + x.mac.slice(-5)), p = Math.round(x.down * 100 / tot);
         return `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span class="mw0" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(nm)}</b>${x.code ? ` <span class="code" style="font-size:12px">${esc(x.code)}</span>` : ''}</span>
           <span style="white-space:nowrap"><b>↓ ${rate(x.down)}</b> <span class="note">↑ ${rate(x.up)}</span></span></div>
@@ -547,12 +569,12 @@
       }).join('') : '<p class="note">Personne ne consomme en ce moment.</p>';
     };
     const drawMix = () => {
-      if (!bw) { $('#lvMix', v).innerHTML = loading(); return; }
+      if (!bw) { LV.lvMix = loading(); return; }
       const sum = (f) => bw.list.filter(f).reduce((a, x) => a + x.down, 0), all = Math.max(1, bw.sum.down);
       const row = (lbl, b, n, col) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${lbl} <span class="note">· ${N(n)}</span></span><b>${rate(b)}</b></div>
         <div style="height:6px;border-radius:3px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.round(b * 100 / all)}%;background:${col}"></div></div></div>`;
       const by = (k) => bw.list.filter((x) => x.kind === k), dt2 = (t) => bw.list.filter((x) => (x.dt || 'phone') === t);
-      $('#lvMix', v).innerHTML = `<div class="fine">Par type d’accès</div>
+      LV.lvMix = `<div class="fine">Par type d’accès</div>
         ${row('Avec code', sum((x) => x.kind === 'code'), by('code').length, 'var(--accent)')}${row('Accès libres', sum((x) => x.kind === 'free'), by('free').length, 'var(--brand2)')}${row('Sans code (sur le portail)', sum((x) => x.kind === 'none'), by('none').length, 'var(--muted)')}
         <div class="fine mt-10">Par appareil</div>
         ${row('Téléphones et tablettes', sum((x) => !x.dt || x.dt === 'phone' || x.dt === 'tablet'), dt2('phone').length + bw.list.filter((x) => x.dt === 'tablet').length, 'var(--accent)')}${row('Ordinateurs', sum((x) => x.dt === 'pc'), dt2('pc').length, 'var(--brand2)')}${row('Télévisions', sum((x) => x.dt === 'tv'), dt2('tv').length, 'var(--warn)')}`;
@@ -560,7 +582,7 @@
     const draw24 = () => {
       const data = live24 === 'data', rows = data ? (d.vol_hours || []) : (d.hours || []), val = (h) => (data ? h.dl + h.ul : h.max), mx = Math.max(1, ...rows.map(val));
       const best = rows.reduce((a, h) => (val(h) > val(a || h) ? h : a || h), null);
-      $('#lv24', v).innerHTML = `<div class="bars">${rows.map((h) => `<div title="${h.h} h : ${data ? vol(val(h)) : val(h)}" style="height:${Math.round(val(h) / mx * 100)}%"></div>`).join('')}</div>
+      LV.lv24 = `<div class="bars">${rows.map((h) => `<div title="${h.h} h : ${data ? vol(val(h)) : val(h)}" style="height:${Math.round(val(h) / mx * 100)}%"></div>`).join('')}</div>
         <div class="bars-l"><span>${esc(rows[0]?.h || '')} h</span><span>maintenant</span></div>
         <p class="note" style="font-size:12px">${data ? `Données consommées par heure (réception + envoi). Heure la plus chargée : <b>${esc(best?.h || '—')} h</b> (${vol(best ? val(best) : 0)}).`
           : `Nombre de clients connectés par heure. Heure la plus fréquentée : <b>${esc(best?.h || '—')} h</b> (${best ? val(best) : 0} clients).`}</p>`;
@@ -569,7 +591,7 @@
     const drawList = () => {
       const q = liveQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
       shown = q.length ? list.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : list;
-      $('#llist', v).innerHTML = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || ''), r = rateOf(c.mac);
+      LV.llist = shown.length ? shown.map((c, i) => { const trial = /^T-/.test(c.user || ''), r = rateOf(c.mac);
         return `<div class="item" data-i="${i}"><div class="av">${trial ? I('gift') : devIco(c)}</div><div class="tx"><b>${trial ? 'Essai gratuit' : `<span class="code">${esc(c.user)}</span>`} <span style="font-weight:500">${esc(devName(c))}</span></b>
           <span>${c.acct?.type === 'client' ? '👤 ' + esc(acctName(c.acct)) + ' · ' : ''}${esc(c.label || '')} · depuis ${dur(c.up)}${c.left ? ' · reste ' + dur(c.left) : ''}</span></div>
           <div class="rt" style="text-align:right;white-space:nowrap"><b>${r && r.down + r.up > 0 ? '↓ ' + rate(r.down) : bytes(c.dl)}</b><span class="note">${r && r.down + r.up > 0 ? '↑ ' + rate(r.up) : 'au total'}</span></div></div>`;
@@ -609,7 +631,7 @@
           const at = bw.age != null ? Date.now() - bw.age * 1000 : 0, tot = bw.total || bw.sum;
           if (at && Math.abs(at - prevAt) > 2000 && (!H.length || at - H[H.length - 1].t > 2000)) { H.push({ t: at, down: tot.down, up: tot.up }); while (H.length && Date.now() - H[0].t > 5 * 60000) H.shift(); }
           if (Date.now() - lastLive > 30000) { lastLive = Date.now(); d = await api(`/live?${zq()}`); if (!alive()) break; draw24(); }
-          drawAll();
+          drawAll(); LIVE_LAST[zone] = { d, bw };
         } catch (e) { /* réseau : on réessaie au tour suivant */ }
       }
       await new Promise((r) => setTimeout(r, 4000));
@@ -2638,7 +2660,7 @@
     if (S.role === 'admin') await loadZones().catch(oops);
     render();
     clearInterval(S.timer);
-    S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && ['home', 'live'].includes(S.view) && !S.sub && document.activeElement?.id !== 'lq') render(true); }, 10_000);
+    S.timer = setInterval(() => { if (!document.hidden && !$('#sheet-layer').innerHTML && S.view === 'home' && !S.sub) render(true); }, 10_000);
     if (store.get(PIN_KEY)) lockScreen(); else setPin(true);
     setTimeout(wsResume, 800);
     if (S.role === 'admin') alertsAuto();
