@@ -1110,8 +1110,9 @@ th:first-child,th:last-child{border-radius:0}
           </div>
         </form>
       </div>
-      <div class="card"><h3>📞 Appel Telegram pour les alertes graves</h3>
-        <p class="note" style="margin-top:0">Pour les pannes graves, ton téléphone <b>sonne comme un appel</b> dans Telegram et une voix lit l'alerte (service gratuit CallMeBot).
+      <div class="card"><h3>🚨 Sirène et appel pour les alertes graves</h3>
+        <p class="note" style="margin-top:0"><b>Sirène WiFi Pro</b> : sur chaque téléphone Android où l'application WiFi Pro a les alertes activées, les alertes cochées ci-dessous font sonner une <b>sirène au volume maximum</b>, même téléphone en silencieux et application fermée, puis de nouveau toutes les 15 min tant que la panne dure (4 fois au plus ; Wave Business : jusqu'au retour). Rien d'autre à régler.</p>
+        <p class="note"><b>Appel Telegram</b> (en plus, facultatif) : ton téléphone <b>sonne comme un appel</b> dans Telegram et une voix lit l'alerte (service gratuit CallMeBot).
           Le message écrit arrive aussi si tu ne décroches pas. Un seul appel par panne, et jamais plus d'un toutes les 10 minutes.</p>
         <ol class="note" style="padding-left:18px">
           <li>Avec le téléphone qui doit sonner, ouvre Telegram et envoie <code>/start</code> au bot <a href="https://t.me/CallMeBot_txtbot" target="_blank" rel="noopener"><b>@CallMeBot_txtbot</b></a> (une seule fois : il a le droit de t'appeler). Si le test dit encore « not authorized », ouvre aussi <a href="https://api2.callmebot.com/txt/login.php" target="_blank" rel="noopener"><b>cette page d'autorisation</b></a> et connecte-toi avec Telegram.</li>
@@ -1119,7 +1120,7 @@ th:first-child,th:last-child{border-radius:0}
           <li>Écris ci-dessous ton <b>nom d'utilisateur Telegram</b> (avec @) ou ton numéro avec l'indicatif, coche les alertes, enregistre, puis « Tester l'appel ».</li>
         </ol>
         <div class="form" style="margin-top:10px">
-          <label>Qui appeler<input id="callTo" autocomplete="off" placeholder="@ton_pseudo ou +2250700000000"></label>
+          <label>Qui appeler sur Telegram (facultatif)<input id="callTo" autocomplete="off" placeholder="@ton_pseudo ou +2250700000000"></label>
           <div id="callKinds" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:6px;margin:6px 0 10px"></div>
           <div class="formact">
             <button type="button" id="callSave">Enregistrer</button>
@@ -3831,7 +3832,7 @@ async function loadAlertCall() {
   if (!d || zid !== ZID) return;
   $('callTo').value = d.to;
   $('callKinds').innerHTML = d.all.map((k) => `<label style="display:flex;flex-direction:row;gap:10px;align-items:center;font-weight:400;text-transform:none;letter-spacing:0;font-size:14px;color:inherit;margin:0;cursor:pointer"><input type="checkbox" value="${k.key}" ${d.kinds.includes(k.key) ? 'checked' : ''} style="width:18px;height:18px;margin:0;flex:none"> ${esc(k.label)}</label>`).join('');
-  $('callMsg').textContent = d.to ? '' : 'Pas encore réglé : aucun appel ne part.';
+  $('callMsg').textContent = d.to ? '' : 'Aucun appel Telegram réglé : seule la sirène WiFi Pro sonnera.';
 }
 $('callSave').onclick = async () => {
   $('callMsg').textContent = 'Enregistrement…';

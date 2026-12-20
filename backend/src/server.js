@@ -2939,6 +2939,8 @@ const CALL_KINDS = {
   security: 'Sécurité : routeur remplacé ou faux serveur DHCP',
   stock: 'Plus aucun code en stock pour un forfait',
 };
+const SIREN_TITLE = { offline: 'Routeur MikroTik hors ligne', wavebiz_down: 'Wave Business déconnecté', paid_no_stock: 'Client payé sans code',
+  eq: 'Point d’accès hors service', failover: 'Internet principal coupé', security: 'Sécurité du réseau', stock: 'Plus de codes en stock' };
 const CALL_DEFAULT = ['offline', 'wavebiz_down', 'paid_no_stock', 'security'];
 const callGroup = (kind) => (kind === 'rogue_dhcp' || kind === 'router_changed' ? 'security' : String(kind).split(':')[0]);
 const CALL_TO = /^(@[A-Za-z0-9_]{5,32}|\+\d{8,15})$/;
@@ -5656,13 +5658,21 @@ app.get('/api/alerts/feed', limiter(60_000, 30, 400), async (req, res) => {
       from payments p join zones z on z.id=p.zone_id
      where p.manual and p.status='pending' and p.created_at > $1 and p.created_at <= $2
      order by at limit 30`, [since, now]);
-  const { rows: urg } = await db.query(`select a.id, a.message, a.created_at, z.name as zone from alerts a join zones z on z.id=a.zone_id
-      where a.kind='wavebiz_down' and a.resolved_at is null`).catch(() => ({ rows: [] }));
-  const REP = 15 * 60e3, urgent = [];
+  // Sirène : Wave Business déconnecté (toujours), et les alertes graves cochées dans « Appel et sirène » de la zone.
+  // Elle sonne à l'ouverture de l'alerte puis toutes les 15 min tant qu'elle dure (Wave : sans limite ; les autres : 4 fois au plus).
+  const { rows: urg } = await db.query(`select a.id, a.kind, a.level, a.message, a.created_at, z.name as zone, z.call_kinds
+      from alerts a join zones z on z.id=a.zone_id where a.resolved_at is null and a.created_at > now() - interval '2 days'
+        and (a.kind='wavebiz_down' or a.level='bad' or a.kind='failover') order by a.created_at`).catch(() => ({ rows: [] }));
+  const REP = 15 * 60e3, urgent = [], perZone = new Map();
   for (const a of urg) {
+    const g = callGroup(a.kind), wave = a.kind === 'wavebiz_down';
+    if (!wave && !(a.call_kinds || CALL_DEFAULT).includes(g)) continue;
     const t0 = new Date(a.created_at).getTime(), slot = Math.floor((now - t0) / REP), at = t0 + slot * REP;
-    if (at > since.getTime() && at <= now.getTime()) urgent.push({ id: `${a.id}:u${slot}`, urgent: true, title: `🚨 URGENT · Wave Business déconnecté · ${a.zone}`,
-      body: (slot ? `Toujours déconnecté depuis ${Math.round((now - t0) / 60e3)} min. ` : '') + a.message });
+    if (!wave && slot > 3) continue;
+    if (!(at > since.getTime() && at <= now.getTime())) continue;
+    const n = perZone.get(a.zone) || 0; if (n >= 2) continue; perZone.set(a.zone, n + 1);   // plusieurs pannes d'un coup : 2 sirènes au plus par zone
+    urgent.push({ id: `${a.id}:u${slot}`, urgent: true, title: `🚨 URGENT · ${SIREN_TITLE[g] || 'Alerte grave'} · ${a.zone}`,
+      body: (slot ? `Toujours en cours depuis ${Math.round((now - t0) / 60e3)} min. ` : '') + a.message });
   }
   const F0 = (n) => Number(n || 0).toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ') + ' F';
   res.json({ now: now.toISOString(), events: [...urgent, ...rows.map((e) => e.kind === 'sale'
