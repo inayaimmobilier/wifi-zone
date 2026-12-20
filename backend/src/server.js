@@ -328,6 +328,9 @@ const migrated = (async () => {
     'alter table equipments add column if not exists auto boolean not null default false',
     // où se trouve physiquement l'antenne (« sur le poteau devant la mosquée ») et sa photo : pour la retrouver le jour d'une panne
     'alter table equipments add column if not exists location text',
+    // Appel Telegram (CallMeBot) pour les alertes critiques : à qui (@pseudo ou +225…) et pour quelles alertes
+    'alter table zones add column if not exists call_to text',
+    'alter table zones add column if not exists call_kinds jsonb',
     'alter table equipments add column if not exists photo text',
     'alter table equipments add column if not exists located_at timestamptz',
     // Adresses internet publiques du routeur (Starlink / 4G) : les clients du Wi-Fi sortent par elles
@@ -2926,13 +2929,49 @@ async function notify(text, zoneId) {
 }
 
 // Ouvre une alerte (une seule à la fois par sujet) et prévient le gérant
+// ---- Appel Telegram pour les alertes critiques (service gratuit CallMeBot : une voix lit l'alerte)
+const CALL_KINDS = {
+  offline: 'Routeur MikroTik hors ligne (toute la zone coupée)',
+  wavebiz_down: 'Wave Business déconnecté (paiements bloqués)',
+  paid_no_stock: 'Client qui a payé mais plus de code à lui donner',
+  eq: 'Point d’accès hors service',
+  failover: 'Internet principal coupé (passage sur le secours)',
+  security: 'Sécurité : routeur remplacé ou faux serveur DHCP',
+  stock: 'Plus aucun code en stock pour un forfait',
+};
+const CALL_DEFAULT = ['offline', 'wavebiz_down', 'paid_no_stock', 'security'];
+const callGroup = (kind) => (kind === 'rogue_dhcp' || kind === 'router_changed' ? 'security' : String(kind).split(':')[0]);
+const CALL_TO = /^(@[A-Za-z0-9_]{5,32}|\+\d{8,15})$/;
+const CALL_LAST = new Map();   // zone -> dernier appel : jamais plus d'un appel toutes les 10 min (plusieurs pannes d'un coup = 1 appel)
+function callText(z, message) {
+  const t = `Alerte ${z.name}. ${String(message).replace(/[^\p{L}\p{N}\s.,:;'’()«»%/+-]/gu, ' ').replace(/\s+/g, ' ')}`;
+  return t.length <= 250 ? t : t.slice(0, 250).replace(/\s\S*$/, '') + '.';
+}
+async function telegramCall(to, text) {
+  const url = `${process.env.CALLMEBOT_CALL_URL || 'https://api.callmebot.com/start.php'}?user=${encodeURIComponent(to)}&text=${encodeURIComponent(text)}&lang=fr-FR-Standard-A&rpt=2&cc=missed`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
+  const body = (await res.text().catch(() => '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!res.ok || /error|not authori[sz]ed|blocked|invalid|refus/i.test(body)) throw new Error(body || 'HTTP ' + res.status);
+  return body;
+}
+async function callAlert(z, kind, level, message) {
+  try {
+    const { rows: [c] } = await db.query('select call_to, call_kinds from zones where id=$1', [z.id]);
+    if (!c?.call_to || level !== 'bad' && !['failover'].includes(callGroup(kind))) return null;
+    if (!(c.call_kinds || CALL_DEFAULT).includes(callGroup(kind))) return null;
+    const last = CALL_LAST.get(z.id) || 0; if (Date.now() - last < 10 * 60_000) return null;
+    CALL_LAST.set(z.id, Date.now());
+    await telegramCall(c.call_to, callText(z, message));
+    return 'Appel Telegram';
+  } catch (e) { console.error('appel alerte', e.message); return null; }
+}
 async function raise(z, kind, level, message, oneShot = false) {
   const { rows: [a] } = await db.query(`
     insert into alerts(zone_id,kind,level,message,resolved_at) values($1,$2,$3,$4,${oneShot ? 'now()' : 'null'})
     on conflict (zone_id, kind) where resolved_at is null do nothing returning id`, [z.id, kind, level, message]);
   if (!a) return;
-  const r = await notify(`${level === 'bad' ? '🔴' : '🟠'} ${z.name} : ${message}`, z.id);
-  await db.query('update alerts set sent=$2 where id=$1', [a.id, r.sent.join(', ') || null]);
+  const [r, called] = await Promise.all([notify(`${level === 'bad' ? '🔴' : '🟠'} ${z.name} : ${message}`, z.id), callAlert(z, kind, level, message)]);
+  await db.query('update alerts set sent=$2 where id=$1', [a.id, [...r.sent, ...(called ? [called] : [])].join(', ') || null]);
 }
 // Ferme l'alerte ; message optionnel pour annoncer le retour à la normale
 async function clear(z, kind, message) {
@@ -4723,6 +4762,28 @@ app.get('/api/admin/attendance', async (req, res) => {
         loyalty: L[k] ? { once: L[k].once, some: L[k].some, often: L[k].often } : { once: 0, some: 0, often: 0 } };
     }), days });
   } catch (e) { console.error('attendance', e.message); res.status(500).json({ error: 'Fréquentation indisponible' }); }
+});
+app.get('/api/admin/alert-call', async (req, res) => {
+  const { rows: [z] } = await db.query('select call_to, call_kinds from zones where id=$1', [req.query.zone]).catch(() => ({ rows: [] }));
+  if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+  res.json({ to: z.call_to || '', kinds: z.call_kinds || CALL_DEFAULT, all: Object.entries(CALL_KINDS).map(([key, label]) => ({ key, label })) });
+});
+app.put('/api/admin/alert-call', async (req, res) => {
+  const b = req.body || {}, to = String(b.to || '').replace(/\s/g, '');
+  if (!UUID.test(String(b.zone || ''))) return res.status(400).json({ error: 'Zone inconnue' });
+  if (to && !CALL_TO.test(to)) return res.status(400).json({ error: 'Écris ton nom d’utilisateur Telegram avec @ (ex. @prince_wifi) ou ton numéro avec l’indicatif (ex. +2250700000000).' });
+  const kinds = (Array.isArray(b.kinds) ? b.kinds : []).filter((k) => CALL_KINDS[k]);
+  await db.query('update zones set call_to=$2, call_kinds=$3 where id=$1', [b.zone, to || null, JSON.stringify(kinds)]);
+  res.json({ ok: true });
+});
+app.post('/api/admin/alert-call/test', async (req, res) => {
+  const { rows: [z] } = await db.query('select id, name, call_to from zones where id=$1', [req.body?.zone]).catch(() => ({ rows: [] }));
+  if (!z) return res.status(404).json({ error: 'Zone inconnue' });
+  if (!z.call_to) return res.status(400).json({ error: 'Enregistre d’abord à qui téléphoner.' });
+  try {
+    const reply = await telegramCall(z.call_to, callText(z, 'Ceci est un essai. Les alertes graves vous appelleront de cette façon.'));
+    res.json({ ok: true, reply });
+  } catch (e) { res.status(502).json({ error: 'Appel refusé par CallMeBot : ' + e.message.slice(0, 200) }); }
 });
 app.get('/api/admin/live', async (req, res) => {
   try {
