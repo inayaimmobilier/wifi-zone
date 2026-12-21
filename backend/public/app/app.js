@@ -78,7 +78,9 @@
   const LOADED_V = ((document.currentScript && document.currentScript.src) || '').split('v=')[1] || '';
   async function checkUpdate() {
     if (!LOADED_V) return;
-    try { const r = await fetch('/api/app-version', { cache: 'no-store' }); const d = await r.json(); if (d.v && d.v !== LOADED_V) location.reload(); } catch (e) {}
+    try { const r = await fetch('/api/app-version', { cache: 'no-store' }); const d = await r.json();
+      if (d.v && d.v !== LOADED_V) { const busy = () => { const l = document.getElementById('sheet-layer'); return !!(l && l.innerHTML.trim()); };
+        if (!busy()) location.reload(); else { const t = setInterval(() => { if (!busy()) { clearInterval(t); location.reload(); } }, 5000); } } } catch (e) {}
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
   setInterval(checkUpdate, 10 * 60_000);
@@ -2119,15 +2121,24 @@
       <label class="f mt-8" for="apw">Où se trouve-t-elle ?</label><input class="in" id="apw" maxlength="120" value="${esc(e.location || '')}" placeholder="Ex : poteau devant la mosquée, côté marché">
       <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 ${e.photo_v ? 'Changer la photo' : 'Prendre une photo'}<input type="file" id="app" accept="image/*" capture="environment" hidden></label>
       <div id="apm" class="note tc"></div>
-      <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => {
-      let photo = null;
-      $('#app', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#apm', el).textContent = 'Préparation de la photo…';
-        try { photo = await shrinkImg(f, 900, 0.7); $('#apm', el).textContent = 'Photo prête ✓ (appuie sur Enregistrer)'; } catch (y) { $('#apm', el).textContent = 'Photo illisible'; } };
+      <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" id="apx">Fermer</button></div>`, (el, close) => {
+      let sent = false;
+      $('#apx', el).onclick = () => { close(); if (sent) after(); };
+      $('#app', el).onchange = async (x) => {
+        const f = x.target.files[0]; x.target.value = ''; if (!f) return;
+        const m = $('#apm', el); m.style.color = ''; m.textContent = 'Préparation de la photo…';
+        try {
+          const photo = await shrinkImg(f, 900, 0.7);
+          m.textContent = 'Envoi de la photo…';
+          await api(`/equipments/${e.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
+          sent = true; m.style.color = 'var(--ok)'; m.textContent = 'Photo enregistrée ✓';
+          const pv = el.querySelector('img'); if (pv) pv.src = photo; else m.insertAdjacentHTML('beforebegin', `<img src="${photo}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin-top:8px">`);
+        } catch (y) { m.style.color = 'var(--bad)'; m.textContent = y.message === 'IMG' ? 'Photo illisible : reprends-la avec l\'appareil photo (format JPEG).' : 'Photo non enregistrée : ' + (y.message || 'erreur réseau') + '. Réessaie.'; }
+      };
       $('#aps', el).onclick = async () => {
         try {
           await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value } });
-          if (photo) await api(`/equipments/${e.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
-          close(); toast('Antenne enregistrée ✓'); after();
+          close(); toast(sent ? 'Antenne et photo enregistrées ✓' : 'Antenne enregistrée ✓'); after();
         } catch (y) { oops(y); }
       };
     });
@@ -2324,13 +2335,15 @@
         <div class="stack mt-10"><button class="btn" id="ads">Enregistrer l'antenne</button><button class="btn ghost" data-x>Annuler</button></div>`, (el, close) => {
         let photo = null;
         $('#adp', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#adm2', el).textContent = 'Préparation de la photo…';
-          try { photo = await shrinkImg(f, 900, 0.7); $('#adm2', el).textContent = 'Photo prête ✓'; } catch (y) { $('#adm2', el).textContent = 'Photo illisible'; } };
+          try { photo = await shrinkImg(f, 900, 0.7); $('#adm2', el).textContent = 'Photo prête ✓ (envoyée avec l\'antenne)'; } catch (y) { $('#adm2', el).textContent = 'Photo illisible : reprends-la avec l\'appareil photo (format JPEG).'; } };
         $('#ads', el).onclick = async () => {
           const mac = macFmt($('#adm', el).value);
           if (hex(mac).length !== 12) { $('#adm2', el).textContent = 'Tape les 12 caractères de l\'adresse MAC écrite sur l\'étiquette.'; return; }
           try {
             const r = await api('/equipments/field', { method: 'POST', body: { zone: S.zone, mac, bssid: $('#adb', el).value, name: $('#adn', el).value || undefined, model: $('#ado', el).value, location: $('#adw', el).value } });
-            if (photo) await api(`/equipments/${r.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
+            let photoKo = '';
+            if (photo) await api(`/equipments/${r.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } }).catch((y) => { photoKo = y.message || 'erreur réseau'; });
+            if (photoKo) { close(); toast('Antenne enregistrée, mais la photo n\'est pas passée (' + photoKo + ') : ouvre l\'antenne dans la liste pour la reprendre.', true); apQ = ''; VIEWS.aploc(v); return; }
             close(); toast(r.found ? `Antenne enregistrée ✓ (${r.ip}, surveillée)` : 'Antenne enregistrée ✓ (adresse IP pas encore vue par le routeur)'); apQ = ''; VIEWS.aploc(v);
           } catch (y) { $('#adm2', el).textContent = y.message || 'Erreur'; }
         };
@@ -2528,9 +2541,18 @@
   // ---- conversation : pièces jointes (photo, PDF), messages vocaux
   const toData = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(blob); });
   async function shrinkImg(file, max = 1600, q = 0.82) {
+    // d'abord createImageBitmap (décode la photo réduite : peu de mémoire, même pour une photo de 50 Mpx)
+    if (window.createImageBitmap) {
+      try {
+        const full = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        const k = Math.min(1, max / Math.max(full.width, full.height)), c = document.createElement('canvas');
+        c.width = Math.round(full.width * k); c.height = Math.round(full.height * k); c.getContext('2d').drawImage(full, 0, 0, c.width, c.height); full.close?.();
+        const out = c.toDataURL('image/jpeg', q); if (out.length > 1000) return out;
+      } catch (e) { /* on essaie autrement */ }
+    }
     const url = URL.createObjectURL(file);
     try {
-      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('IMG')); i.src = url; });
       const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
       c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       return c.toDataURL('image/jpeg', q);
