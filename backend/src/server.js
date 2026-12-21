@@ -3945,6 +3945,10 @@ app.post('/api/reseller/support/:id/sell', supPerm, async (req, res) => {
 const phonePerm = needPerm('phones', "Le gérant ne t'a pas donné le droit de voir les numéros des clients.");
 app.get('/api/reseller/clients', phonePerm, async (req, res) => res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.rs.zone_id, req.query.q) }));
 app.get('/api/reseller/clients/:id', phonePerm, async (req, res) => (/^\d+$/.test(req.params.id) ? res.json({ codes: await clientCodes(req.rs.zone_id, req.params.id) }) : res.status(400).json({ error: 'Requête invalide' })));
+app.post('/api/reseller/support/:id/payreq', supPerm, async (req, res) => {
+  try { (await supPayReq(req.rs.zone_id, req.params.id, req.body?.pricingId, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
 app.post('/api/reseller/support/:id/upload', supPerm, async (req, res) => {
   try { (await supStaffUpload(req.rs.zone_id, req.params.id, req.rs.name, req.body)) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }
@@ -5909,21 +5913,23 @@ app.post('/api/admin/support/:id/upload', async (req, res) => {
 });
 // Demande de paiement : une carte « Payer » avec le prix et le détail du forfait, dans la conversation du client.
 // Le client paie (Wave, Orange Money…), sa capture arrive ici, le gérant valide : le code arrive aussi ici.
+// Avec Wave automatique (ou un paiement en ligne), le code arrive tout seul dans la conversation après le paiement.
+async function supPayReq(zone, threadId, pricingId, author) {
+  const { rows: [t] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [threadId, zone]).catch(() => ({ rows: [] }));
+  if (!t) return false;
+  const { rows: [p] } = await db.query('select id, label, price, uptime, data_mb, rate_down_k, shared_users, category, validity_s from pricings where id=$1 and zone_id=$2 and active and not promo and not archived',
+      [pricingId, zone]).catch(() => ({ rows: [] }));
+  if (!p) throw new Error('Forfait introuvable ou retiré de la vente');
+  const meta = { pid: p.id, label: p.label, price: p.price, uptime: p.uptime, data_mb: p.data_mb, rate_down_k: p.rate_down_k, shared_users: p.shared_users, category: p.category, validity_s: p.validity_s };
+  await db.query('insert into support_msgs(thread_id, from_admin, author, body, kind, meta) values($1,true,$2,$3,$4,$5)',
+    [t.id, author, `💳 ${p.label} · ${p.price} F : touche « Payer » pour acheter ce forfait.`, 'payreq', JSON.stringify(meta)]);
+  await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1', [t.id]);
+  rtPing('t:' + t.id, 'z:' + zone);
+  return true;
+}
 app.post('/api/admin/support/:id/payreq', async (req, res) => {
-  try {
-    const zone = req.body?.zone;
-    const { rows: [t] } = await db.query('select id from support_threads where id=$1 and zone_id=$2', [req.params.id, zone]).catch(() => ({ rows: [] }));
-    if (!t) return supNF(res);
-    const { rows: [p] } = await db.query('select id, label, price, uptime, data_mb, rate_down_k, shared_users, category, validity_s from pricings where id=$1 and zone_id=$2 and active and not promo and not archived',
-      [req.body?.pricingId, zone]).catch(() => ({ rows: [] }));
-    if (!p) throw new Error('Forfait introuvable ou retiré de la vente');
-    const meta = { pid: p.id, label: p.label, price: p.price, uptime: p.uptime, data_mb: p.data_mb, rate_down_k: p.rate_down_k, shared_users: p.shared_users, category: p.category, validity_s: p.validity_s };
-    await db.query('insert into support_msgs(thread_id, from_admin, author, body, kind, meta) values($1,true,$2,$3,$4,$5)',
-      [t.id, 'Gérant', `💳 ${p.label} · ${p.price} F : touche « Payer » pour acheter ce forfait.`, 'payreq', JSON.stringify(meta)]);
-    await db.query('update support_threads set last_at=now(), unread=0, admin_unread=admin_unread+1, closed=false where id=$1', [t.id]);
-    rtPing('t:' + t.id, 'z:' + zone);
-    res.json({ ok: true });
-  } catch (e) { res.status(400).json({ error: e.message }); }
+  try { (await supPayReq(req.body?.zone, req.params.id, req.body?.pricingId, 'Gérant')) ? res.json({ ok: true }) : supNF(res); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/admin/support/:id/reply', async (req, res) => {
   try { (await SUP.reply(req.body?.zone, req.params.id, req.body?.body, 'Gérant')) ? res.json({ ok: true }) : supNF(res); }

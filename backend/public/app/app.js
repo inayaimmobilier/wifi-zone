@@ -2893,17 +2893,18 @@
       // ---- bouton « + » (comme WhatsApp) : vendre un forfait au client (vente enregistrée, code envoyé dans sa conversation)
       const box = $('#mplus', el);
       const tile = (k, ic, l) => `<button class="btn ghost tile" data-pm="${k}">${I(ic)}${l}</button>`;
-      const menu = () => { box.innerHTML = `<div class="grid3">${adm ? tile('pay', 'wallet', 'Demander un paiement') : ''}${tile('sell', 'ticket', 'Vendre un forfait')}${tile('code', 'key', 'Code déjà vendu')}${tile('x', 'close', 'Fermer')}</div>`; };
+      const menu = () => { box.innerHTML = `<div class="grid3">${tile('pay', 'wallet', 'Lien de paiement')}${tile('sell', 'ticket', 'Vendre un forfait')}${tile('code', 'key', 'Code déjà vendu')}${tile('x', 'close', 'Fermer')}</div>`; };
       // demande de paiement : le client reçoit une carte « Payer » avec le prix et le détail du forfait
       const payView = async () => {
-        const plans = ((await api(`/stats?${zq()}&days=1`).catch(() => ({}))).stock || []).filter((x) => x.active);
-        box.innerHTML = `<b>Demander un paiement à ${esc(t.name)}</b><div class="note">Il reçoit un bouton « Payer » avec le prix et le détail du forfait. Il paie, sa capture arrive ici : tu valides, son code part tout seul.</div>
-          <div class="offers my-8">${plans.map((o) => `<button class="offer" data-pq="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? N(o.free) + ' en stock' : 'épuisé'}</small></button>`).join('')}</div>
+        const plans = adm ? ((await api(`/stats?${zq()}&days=1`).catch(() => ({}))).stock || []).filter((x) => x.active)
+          : ((await loadMe()).offers || []).map((o) => ({ ...o, free: o.stock }));
+        box.innerHTML = `<b>Envoyer un lien de paiement à ${esc(t.name)}</b><div class="note">Il reçoit un bouton « Payer » avec le prix et le détail du forfait. Il paie avec son téléphone : <b>avec Wave automatique, le paiement est vérifié tout seul et son code arrive dans la conversation</b>. Sinon, sa capture arrive ici pour être validée.</div>
+          <div class="offers my-8">${plans.map((o) => `<button class="offer" data-pq="${o.id}" ${o.free > 0 ? '' : 'disabled'}><b>${esc(o.label)}</b><div class="px">${F(o.price)}</div><small>${o.free > 0 ? (adm ? N(o.free) + ' en stock' : 'disponible') : 'épuisé'}</small></button>`).join('') || '<p class="note">Aucun forfait en vente.</p>'}</div>
           <button class="btn ghost" data-pm="menu">Retour</button>`;
         $('.offers', box).onclick = async (e) => {
           const b = e.target.closest('[data-pq]'); if (!b || b.disabled) return;
           b.disabled = true;
-          try { await api(`/support/${id}/payreq`, { body: { zone: S.zone, pricingId: +b.dataset.pq } }); box.hidden = true; toast('Demande de paiement envoyée ✓');
+          try { await api(`/support/${id}/payreq`, { body: { zone: S.zone, pricingId: +b.dataset.pq } }); box.hidden = true; toast('Lien de paiement envoyé ✓');
             const n = await api(`${base}/${id}${q}`).catch(() => null); if (n && alive()) { d = n; paint(); } }
           catch (x) { oops(x); b.disabled = false; }
         };
