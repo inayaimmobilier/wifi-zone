@@ -333,6 +333,9 @@ const migrated = (async () => {
     'alter table zones add column if not exists call_kinds jsonb',
     'alter table equipments add column if not exists photo text',
     'alter table equipments add column if not exists located_at timestamptz',
+    // canal radio de l'antenne (noté pendant la tournée) : 2,4 GHz (1, 6 ou 11 conseillés) et 5 GHz
+    'alter table equipments add column if not exists channel smallint',
+    'alter table equipments add column if not exists channel5 smallint',
     // Adresses internet publiques du routeur (Starlink / 4G) : les clients du Wi-Fi sortent par elles
     "alter table zones add column if not exists router_ips jsonb not null default '[]'::jsonb",
     "alter table zones add column if not exists equip_ignore jsonb not null default '[]'::jsonb",
@@ -4879,6 +4882,7 @@ app.put('/api/admin/zones/:id/telegram', async (req, res) => {
 });
 
 // ---------------------------------------------------------------- ÉQUIPEMENTS & BRANCHES
+const CH5 = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165];
 function eqFields(b, z) {
   const out = {};
   if (b.name !== undefined) { out.name = String(b.name).trim().slice(0, 40); if (out.name.length < 2) throw new Error('Nom : 2 caractères minimum'); }
@@ -4891,6 +4895,14 @@ function eqFields(b, z) {
   }
   if (b.location !== undefined) out.location = String(b.location || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) || null;
   if (b.branch !== undefined) { out.branch = b.branch || null; if (out.branch && !BRANCHES.includes(out.branch)) throw new Error('Branche inconnue'); }
+  if (b.channel !== undefined) {
+    out.channel = b.channel === '' || b.channel === null ? null : Number(b.channel);
+    if (out.channel !== null && !(Number.isInteger(out.channel) && out.channel >= 1 && out.channel <= 13)) throw new Error('Canal 2,4 GHz : de 1 à 13');
+  }
+  if (b.channel5 !== undefined) {
+    out.channel5 = b.channel5 === '' || b.channel5 === null ? null : Number(b.channel5);
+    if (out.channel5 !== null && !CH5.includes(out.channel5)) throw new Error('Canal 5 GHz inconnu');
+  }
   if (b.mac !== undefined) {
     out.mac = String(b.mac || '').trim().toUpperCase().replace(/-/g, ':') || null;
     if (out.mac && !MAC_RE.test(out.mac)) throw new Error('Adresse MAC invalide (ex. 50:C7:BF:12:34:56)');
@@ -4900,7 +4912,7 @@ function eqFields(b, z) {
 }
 app.get('/api/admin/equipments', async (req, res) => {
   const [{ rows }, { rows: [st] }, { rows: [z] }] = await Promise.all([
-    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since, auto, location, located_at,
+    db.query(`select id, name, kind, model, ip, mac, branch, up, last_ok_at, last_check_at, down_since, auto, location, located_at, channel, channel5,
         left(md5(photo), 10) as photo_v
       from equipments where zone_id=$1 order by branch nulls last, ip`, [req.query.zone]).catch(() => ({ rows: [] })),
     db.query('select leases from router_status where zone_id=$1', [req.query.zone]).catch(() => ({ rows: [] })),
@@ -4945,6 +4957,11 @@ app.post('/api/admin/equipments', async (req, res) => {
 // du premier octet allumé (7C:… -> 7E:…) et/ou le dernier octet décalé de quelques unités.
 const macHex = (m) => String(m || '').toUpperCase().replace(/[^0-9A-F]/g, '');
 const macBase = (h) => (h.length === 12 ? (parseInt(h.slice(0, 2), 16) & 0xfd).toString(16).padStart(2, '0').toUpperCase() + h.slice(2) : h);
+function sameStrict(a, b) {
+  const A = macBase(macHex(a)), B = macBase(macHex(b));
+  if (A.length !== 12 || B.length !== 12) return false;
+  return A === B || (A.slice(0, 6) === B.slice(0, 6) && A.slice(8) === B.slice(8) && (parseInt(A.slice(6, 8), 16) ^ parseInt(B.slice(6, 8), 16)) === 0x20);
+}
 function sameDevice(a, b) {
   const A = macBase(macHex(a)), B = macBase(macHex(b));
   if (A.length !== 12 || B.length !== 12) return false;
@@ -4960,19 +4977,23 @@ app.post('/api/admin/equipments/field', async (req, res) => {
     // une seule adresse suffit : celle de l'étiquette, ou à défaut l'adresse Wi-Fi (BSSID) lue sur le téléphone
     const bssid = macHex(b.bssid).length === 12 ? macHex(b.bssid).match(/../g).join(':') : '';
     if (String(b.bssid || '').trim() && !bssid) throw new Error('Adresse Wi-Fi incomplète : 12 caractères (ex. 7E:B5:9B:20:41:BE)');
-    const f = eqFields({ name: b.name, model: b.model, location: b.location, mac: String(b.mac || '').trim() || bssid });
+    const f = eqFields({ name: b.name, model: b.model, location: b.location, mac: String(b.mac || '').trim() || bssid, channel: b.channel ?? null, channel5: b.channel5 ?? null });
     if (!f.mac) throw new Error('Tape l\'adresse MAC de l\'étiquette ou l\'adresse Wi-Fi (BSSID) lue sur le téléphone');
     const { rows: eq } = await db.query('select id, name, ip, mac from equipments where zone_id=$1', [z.id]);
-    const dup = eq.find((e) => e.mac && (sameDevice(e.mac, f.mac) || (bssid && sameDevice(e.mac, bssid))));
+    const isSame = (m) => sameStrict(m, f.mac) || (bssid && sameStrict(m, bssid)), isNear = (m) => sameDevice(m, f.mac) || (bssid && sameDevice(m, bssid));
+    const dup = eq.find((e) => e.mac && isSame(e.mac));
     if (dup) return res.status(409).json({ error: `Cette antenne est déjà enregistrée : « ${dup.name} » (${dup.mac}). Ouvre-la dans la liste pour noter son emplacement.`, id: dup.id });
+    // adresse seulement proche (antennes du même lot : 41:16, 41:19…) : c'est souvent une autre antenne, le gérant confirme
+    const near = !b.force && eq.find((e) => e.mac && isNear(e.mac));
+    if (near) return res.status(409).json({ error: `Adresse proche de « ${near.name} » (${near.mac}). Si c'est bien une autre antenne, appuie sur « C'est une autre antenne ».`, id: near.id, near: true });
     // adresse IP : bail DHCP ou appareil vu par le hotspot, pour l'adresse de l'étiquette ou son adresse Wi-Fi
     const { rows: [st] } = await db.query('select leases from router_status where zone_id=$1', [z.id]).catch(() => ({ rows: [] }));
     const seen = [...(st?.leases || []).map((l) => [l.mac, l.ip]), ...[...(BW.get(z.id)?.hosts || new Map())].map(([m, h]) => [m, h.ip])];
     const used = new Set(eq.map((e) => e.ip));
-    const hit = seen.find(([m, ip]) => /^10\.10\.\d+\.\d+$/.test(ip || '') && ip !== '10.10.0.1' && !used.has(ip) && (sameDevice(m, f.mac) || (bssid && sameDevice(m, bssid))));
+    const hit = seen.find(([m, ip]) => /^10\.10\.\d+\.\d+$/.test(ip || '') && ip !== '10.10.0.1' && !used.has(ip) && isSame(m)) || (!b.force && seen.find(([m, ip]) => /^10\.10\.\d+\.\d+$/.test(ip || '') && ip !== '10.10.0.1' && !used.has(ip) && isNear(m)));
     const ip = hit ? hit[1] : 'adresse fixe ' + f.mac.slice(-5);
-    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,mac,location,located_at) values($1,$2,'ap',$3,$4,$5,$6, case when $6::text is null then null else now() end)
-       on conflict (zone_id, ip) do nothing returning id`, [z.id, f.name || 'Point d\'accès ' + f.mac.slice(-5), f.model || null, ip, f.mac, f.location || null]);
+    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,mac,location,located_at,channel,channel5) values($1,$2,'ap',$3,$4,$5,$6, case when $6::text is null then null else now() end,$7,$8)
+       on conflict (zone_id, ip) do nothing returning id`, [z.id, f.name || 'Point d\'accès ' + f.mac.slice(-5), f.model || null, ip, f.mac, f.location || null, f.channel, f.channel5]);
     if (!e) throw new Error('Cette adresse IP est déjà utilisée par un autre équipement de la zone');
     if (hit) wake(z.id);   // le routeur réserve son adresse et la surveille
     res.json({ id: e.id, ip, found: !!hit });

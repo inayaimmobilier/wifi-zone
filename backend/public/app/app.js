@@ -97,7 +97,7 @@
     } catch (e) { throw new Error('Pas de connexion internet. Vérifie le réseau puis réessaie.'); }
     const d = await r.json().catch(() => ({}));
     if (r.status === 401 && !url.endsWith('/login')) { logout('Ta session a expiré : reconnecte-toi.'); throw new Error('401'); }
-    if (!r.ok) throw new Error(d.error || 'Erreur ' + r.status);
+    if (!r.ok) { const er = new Error(d.error || 'Erreur ' + r.status); er.data = d; throw er; }
     return d;
   }
   const zq = () => 'zone=' + encodeURIComponent(S.zone || '');
@@ -2112,17 +2112,55 @@
     try { const r = await fetch(`/api/admin/equipments/${e.id}/photo?zone=${encodeURIComponent(S.zone)}&v=${e.photo_v}`, { headers: { Authorization: 'Bearer ' + S.token } });
       return r.ok ? URL.createObjectURL(await r.blob()) : ''; } catch (x) { return ''; }
   };
-  function eqEdit(e, img, after) {
+  // ---------- canal radio : 1, 6 ou 11 en 2,4 GHz (les seuls qui ne se chevauchent pas), différent des antennes voisines
+  const CH24 = [1, 6, 11];
+  const CH5L = [36, 40, 44, 48, 149, 153, 157, 161, 165, 52, 56, 60, 64];
+  const lineNo = (n) => { const k = /ligne\s*(\d+)\D+?(\d+)/i.exec(n || ''); return k ? [k[1], +k[2]] : null; };
+  function chSuggest(name, selfId, all) {
+    const others = (all || []).filter((x) => x.id !== selfId && x.channel), me = lineNo(name), near = [];
+    if (me) for (const x of others) { const k = lineNo(x.name); if (k && k[0] === me[0] && k[1] !== me[1] && Math.abs(k[1] - me[1]) <= 2) near.push({ x, d: Math.abs(k[1] - me[1]) }); }
+    if (near.length) {
+      const taken = (c, d) => near.some((o) => o.d <= d && o.x.channel === c);
+      near.sort((a, b) => a.d - b.d);
+      return { c: CH24.find((c) => !taken(c, 2)) || CH24.find((c) => !taken(c, 1)) || null, why: near.map((o) => o.x.name + ' : canal ' + o.x.channel).join(' · ') };
+    }
+    const use = CH24.map((c) => [c, others.filter((x) => x.channel === c).length]).sort((a, b) => a[1] - b[1]);
+    return { c: use[0][0], why: others.length ? 'le moins utilisé de la zone ; nomme l\'antenne « Ligne N, routeur N » pour comparer avec ses voisines' : '' };
+  }
+  const chFields = (p, e = {}) => `<label class="f mt-8" for="${p}c">Canal 2,4 GHz</label>
+      <select class="in" id="${p}c"><option value="">Pas encore noté</option>${CH24.map((c) => `<option value="${c}"${e.channel === c ? ' selected' : ''}>Canal ${c}</option>`).join('')}
+        <optgroup label="Déconseillés (se chevauchent)">${[2, 3, 4, 5, 7, 8, 9, 10, 12, 13].map((c) => `<option value="${c}"${e.channel === c ? ' selected' : ''}>Canal ${c} (à changer)</option>`).join('')}</optgroup></select>
+      <div id="${p}cs" class="note" style="margin-top:4px"></div>
+      <label class="f mt-8" for="${p}c5">Canal 5 GHz (si l'antenne en a)</label>
+      <select class="in" id="${p}c5"><option value="">Pas de 5 GHz / pas noté</option>${CH5L.map((c) => `<option value="${c}"${e.channel5 === c ? ' selected' : ''}>Canal ${c}${c >= 52 && c <= 64 ? ' (radar : déconseillé)' : ''}</option>`).join('')}</select>`;
+  function chBind(el, p, selfId, getName, getAll) {
+    const box = $('#' + p + 'cs', el), sel = $('#' + p + 'c', el);
+    const draw = () => {
+      const s = chSuggest(getName(), selfId, getAll()), cur = Number(sel.value) || 0;
+      const clash = cur && (getAll() || []).filter((x) => x.id !== selfId && x.channel === cur && (() => { const a = lineNo(getName()), b = lineNo(x.name); return a && b && a[0] === b[0] && Math.abs(a[1] - b[1]) === 1; })());
+      box.innerHTML = (s.c ? `Conseillé : <b>canal ${s.c}</b>${s.why ? ' (' + esc(s.why) + ')' : ''}${cur !== s.c ? ` · <a href="#" data-chs="${s.c}">choisir ${s.c}</a>` : ' ✓'}` : '')
+        + (clash && clash.length ? `<br><span style="color:var(--warn)">⚠ Même canal que ${esc(clash.map((x) => x.name).join(', '))}, juste à côté : elles vont se gêner.</span>` : '');
+    };
+    box.onclick = (ev) => { const a = ev.target.closest('[data-chs]'); if (!a) return; ev.preventDefault(); sel.value = a.dataset.chs; draw(); };
+    sel.onchange = draw; draw();
+    return draw;
+  }
+  const chVal = (el, p) => ({ channel: $('#' + p + 'c', el).value, channel5: $('#' + p + 'c5', el).value });
+  function eqEdit(e, img, after, all) {
     sheet(`<h2>${esc(e.name)}</h2><div class="sub">${eqSt(e)}</div>
       ${img ? `<img src="${img}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:10px">` : ''}
       <div class="kv"><span>Adresse IP</span><b>${esc(e.ip)}</b><span>Adresse MAC</span><b>${esc(e.mac || '—')}</b><span>Modèle</span><b>${esc(e.model || '—')}</b>
         <span>Branche</span><b>${esc(e.branch || '—')}</b>${e.located_at ? `<span>Emplacement noté</span><b>${dt(e.located_at)}</b>` : ''}</div>
       <label class="f mt-10" for="apn">Nom</label><input class="in" id="apn" maxlength="40" value="${esc(e.name)}">
+      ${chFields('ap', e)}
       <label class="f mt-8" for="apw">Où se trouve-t-elle ?</label><input class="in" id="apw" maxlength="120" value="${esc(e.location || '')}" placeholder="Ex : poteau devant la mosquée, côté marché">
       <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 ${e.photo_v ? 'Changer la photo' : 'Prendre une photo'}<input type="file" id="app" accept="image/*" capture="environment" hidden></label>
       <div id="apm" class="note tc"></div>
       <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" id="apx">Fermer</button></div>`, (el, close) => {
-      let sent = false;
+      let sent = false, eqs = all || null;
+      const drawCh = chBind(el, 'ap', e.id, () => $('#apn', el).value, () => eqs);
+      if (!eqs) api('/equipments?' + zq()).then((d) => { eqs = d.list || []; drawCh(); }).catch(() => {});
+      $('#apn', el).addEventListener('input', drawCh);
       $('#apx', el).onclick = () => { close(); if (sent) after(); };
       $('#app', el).onchange = async (x) => {
         const f = x.target.files[0]; x.target.value = ''; if (!f) return;
@@ -2137,7 +2175,7 @@
       };
       $('#aps', el).onclick = async () => {
         try {
-          await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value } });
+          await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value, ...chVal(el, 'ap') } });
           close(); toast(sent ? 'Antenne et photo enregistrées ✓' : 'Antenne enregistrée ✓'); after();
         } catch (y) { oops(y); }
       };
@@ -2244,9 +2282,10 @@
         const dLast = Math.abs(parseInt(h.slice(10), 16) - parseInt(m.slice(10), 16));
         const hb = apBase(h), mb = apBase(m), dB = Math.abs(parseInt(hb.slice(10), 16) - parseInt(mb.slice(10), 16));
         if (h === m) { score = 100; why = 'adresse identique'; }
-        else if (hb.slice(0, 10) === mb.slice(0, 10) && dB <= 16) { score = 95 - dB; why = 'même antenne (adresse Wi-Fi dérivée de son étiquette)'; }
-        else if (h.slice(0, 10) === m.slice(0, 10) && dLast <= 16) { score = 90 - dLast; why = 'même antenne (adresse Wi-Fi voisine de son adresse câble)'; }
-        else if (h.slice(2, 10) === m.slice(2, 10) && dLast <= 16) { score = 75 - dLast; why = 'même antenne (adresse Wi-Fi dérivée)'; }
+        else if (hb === mb) { score = 95; why = 'même antenne (adresse Wi-Fi dérivée de son étiquette)'; }
+        else if (hb.slice(0, 6) === mb.slice(0, 6) && hb.slice(8) === mb.slice(8) && (parseInt(hb.slice(6, 8), 16) ^ parseInt(mb.slice(6, 8), 16)) === 0x20) { score = 92; why = 'même antenne (2e adresse Wi-Fi)'; }
+        else if (hb.slice(0, 10) === mb.slice(0, 10) && dB <= 16) { score = 60 - dB; why = 'adresse proche : peut-être une antenne voisine du même lot'; }
+        else if (h.slice(2, 10) === m.slice(2, 10) && dLast <= 16) { score = 50 - dLast; why = 'adresse proche : peut-être une antenne voisine'; }
         else if (h.slice(2, 8) === m.slice(2, 8) && Math.abs(parseInt(h.slice(8), 16) - parseInt(m.slice(8), 16)) <= 32) { score = 50; why = 'probablement la même antenne'; }
       } else if (m.endsWith(h)) { score = 85; why = 'fin d\'adresse identique'; }
       else if (m.includes(h)) { score = 60; why = 'adresse qui contient ces caractères'; }
@@ -2292,15 +2331,15 @@
   VIEWS.aploc = async (v) => {
     setTitle('Localiser un point d’accès', zoneObj().name);
     const d = await api('/equipments?' + zq());
-    const list = d.list || [], withMac = list.filter((e) => e.mac), placed = list.filter((e) => e.location || e.photo_v).length;
+    const list = (d.list || []).sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr', { numeric: true })), withMac = list.filter((e) => e.mac), placed = list.filter((e) => e.location || e.photo_v).length;
     const st = (e) => (e.up === true ? '<i class="dot ok"></i>en ligne' : e.up === false ? '<i class="dot bad"></i>hors ligne' : 'pas encore vérifié');
     const row = (e, extra = '') => `<div class="item" data-eq="${e.id}"><div class="av">${e.photo_v ? `<img data-ph="${e.id}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">` : I('wifi')}</div>
-      <div class="tx"><b>${esc(e.name)}</b><span>${st(e)} · ${esc(String(e.ip || '').startsWith('adresse') ? 'adresse fixe' : e.ip)}${e.mac ? ' · ' + esc(e.mac.slice(-8)) : ''}</span>
+      <div class="tx"><b>${esc(e.name)}</b><span>${st(e)} · ${esc(String(e.ip || '').startsWith('adresse') ? 'adresse fixe' : e.ip)}${e.mac ? ' · ' + esc(e.mac.slice(-8)) : ''}${e.channel ? ' · canal ' + e.channel : ''}</span>
       <span style="${e.location ? '' : 'color:var(--warn)'}">${e.location ? '📍 ' + esc(e.location) : 'Emplacement pas encore noté'}</span>${extra}</div><span class="chev">${I('chev')}</span></div>`;
     v.innerHTML = `${back()}
       <div class="card mb-12"><h3>Sur quelle antenne suis-je ?</h3>
         <p class="note" style="margin-top:0">Toutes les antennes s'appellent « Smart Connection », mais chacune a une adresse unique. Avec l'application gratuite <b>WiFiman</b> (ou <b>WiFi Analyzer</b>), regarde le « Smart Connection » au signal le plus fort : son <b>BSSID</b> (ex. 50:C7:BF:12:19:67) désigne l'antenne la plus proche de toi. Tape-le ici, en entier ou ses 4 derniers caractères.</p>
-        <input class="in" id="apq" placeholder="BSSID ou fin d’adresse, ex. 19:67" value="${esc(apQ)}" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <input class="in" id="apq" placeholder="BSSID, fin d’adresse ou nom (ex. 19:67, Ligne 2)" value="${esc(apQ)}" autocomplete="off" autocapitalize="characters" spellcheck="false">
         <div id="apr" class="mt-8"></div>
         <a class="btn soft sm tdn mt-8" href="https://play.google.com/store/apps/details?id=com.ubnt.usurvey" target="_blank" rel="noopener" style="width:auto;display:inline-flex">Installer WiFiman</a></div>
       <div class="sec-title">Antennes de la zone <span class="note">· ${placed}/${list.length} avec emplacement</span></div>
@@ -2315,7 +2354,13 @@
         const r = await fetch(`/api/admin/equipments/${e.id}/photo?zone=${encodeURIComponent(S.zone)}&v=${e.photo_v}`, { headers: { Authorization: 'Bearer ' + S.token } });
         if (r.ok) img.src = URL.createObjectURL(await r.blob()); } catch (x) { /* sans photo */ }
     });
+    const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
     const find = () => {
+      if (/[g-z]/i.test(apQ)) {   // des lettres : recherche par nom ou emplacement
+        const q = norm(apQ), res = list.filter((e) => norm(e.name + ' ' + (e.location || '')).includes(q));
+        $('#apr', v).innerHTML = res.length ? `<div class="list">${res.map((e) => row(e)).join('')}</div>` : `<p class="note">Aucune antenne dont le nom ou l'emplacement contient « ${esc(apQ.trim())} ».</p>`;
+        return;
+      }
       const res = apMatch(apQ, list);
       $('#apr', v).innerHTML = hex(apQ).length < 4 ? '' : res.length ? `<div class="list">${res.map((m) => row(m.e, `<span class="note" style="font-size:12px">${m.score >= 85 ? '✓ ' : ''}${esc(m.why)}</span>`)).join('')}</div>`
         : hex(apQ).length < 12 ? `<p class="note">Aucune fin d'adresse identique à ${esc(macFmt(apQ) || apQ)}. <b>Tape l'adresse complète (12 caractères)</b> : l'adresse Wi-Fi d'une antenne diffère souvent de celle de son étiquette (7E:… au lieu de 7C:…), seule l'adresse complète permet de les relier.</p>`
@@ -2330,11 +2375,15 @@
         <div class="note" style="margin-top:4px">Une des deux adresses suffit.</div>
         <label class="f mt-8" for="adn">Nom</label><input class="in" id="adn" maxlength="40" placeholder="Ex : AP01 Marché">
         <label class="f mt-8" for="ado">Modèle (facultatif)</label><input class="in" id="ado" maxlength="40" placeholder="Ex : TP-Link EAP110">
+        ${chFields('ad')}
         <label class="f mt-8" for="adw">Où se trouve-t-elle ?</label><input class="in" id="adw" maxlength="120" placeholder="Ex : poteau devant la mosquée, côté marché">
         <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 Prendre une photo<input type="file" id="adp" accept="image/*" capture="environment" hidden></label>
         <div id="adm2" class="note tc"></div>
         <div class="stack mt-10"><button class="btn" id="ads">Enregistrer l'antenne</button><button class="btn ghost" data-x>Annuler</button></div>`, (el, close) => {
-        let photo = null;
+        let photo = null, force = false;
+        const drawCh = chBind(el, 'ad', null, () => $('#adn', el).value, () => list);
+        $('#adn', el).addEventListener('input', drawCh);
+        ['#adm', '#adb'].forEach((s) => $(s, el).addEventListener('input', () => { force = false; }));
         $('#adp', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#adm2', el).textContent = 'Préparation de la photo…';
           try { photo = await shrinkImg(f, 900, 0.7); $('#adm2', el).textContent = 'Photo prête ✓ (envoyée avec l\'antenne)'; } catch (y) { $('#adm2', el).textContent = 'Photo illisible : reprends-la avec l\'appareil photo (format JPEG).'; } };
         $('#ads', el).onclick = async () => {
@@ -2343,12 +2392,18 @@
           if (bss && bss.length !== 12) { $('#adm2', el).textContent = 'Adresse Wi-Fi incomplète : il faut les 12 caractères.'; return; }
           if (!mac && !bss) { $('#adm2', el).textContent = 'Tape l\'adresse de l\'étiquette ou l\'adresse Wi-Fi (une des deux suffit).'; return; }
           try {
-            const r = await api('/equipments/field', { method: 'POST', body: { zone: S.zone, mac, bssid: $('#adb', el).value, name: $('#adn', el).value || undefined, model: $('#ado', el).value, location: $('#adw', el).value } });
+            const r = await api('/equipments/field', { method: 'POST', body: { zone: S.zone, mac, bssid: $('#adb', el).value, name: $('#adn', el).value || undefined, model: $('#ado', el).value, location: $('#adw', el).value, ...chVal(el, 'ad'), force } });
             let photoKo = '';
             if (photo) await api(`/equipments/${r.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } }).catch((y) => { photoKo = y.message || 'erreur réseau'; });
             if (photoKo) { close(); toast('Antenne enregistrée, mais la photo n\'est pas passée (' + photoKo + ') : ouvre l\'antenne dans la liste pour la reprendre.', true); apQ = ''; VIEWS.aploc(v); return; }
             close(); toast(r.found ? `Antenne enregistrée ✓ (${r.ip}, surveillée)` : 'Antenne enregistrée ✓ (adresse IP pas encore vue par le routeur)'); apQ = ''; VIEWS.aploc(v);
-          } catch (y) { $('#adm2', el).textContent = y.message || 'Erreur'; }
+          } catch (y) {
+            const m2 = $('#adm2', el); m2.textContent = y.message || 'Erreur';
+            if (y.data && y.data.near) {
+              m2.insertAdjacentHTML('beforeend', '<button class="btn soft sm mt-8" id="adforce" style="width:auto;display:inline-flex">C\'est une autre antenne</button>');
+              $('#adforce', el).onclick = () => { force = true; $('#ads', el).click(); };
+            }
+          }
         };
       });
     };
@@ -2360,7 +2415,7 @@
       const it = ev.target.closest('[data-eq]'); if (!it) return;
       const e = list.find((x) => String(x.id) === it.dataset.eq); if (!e) return;
       const img = it.querySelector('img[src]')?.src || '';
-      eqEdit(e, img, () => VIEWS.aploc(v));
+      eqEdit(e, img, () => VIEWS.aploc(v), list);
     };
   };
   VIEWS.netdev = async (v) => {
