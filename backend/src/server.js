@@ -257,6 +257,8 @@ const migrated = (async () => {
        mac text not null, name text not null, kind text not null default 'bypass', expires_at timestamptz,
        created_at timestamptz not null default now(), unique (zone_id, mac))`,
     'alter table zones add column if not exists devices_hash text',
+    // débit maximum d'un appareil en accès libre (kbit/s, dans chaque sens ; vide = sans limite)
+    'alter table device_access add column if not exists rate_k integer',
     // Sites : liste blanche (avec ou sans forfait) / liste noire (jamais)
     `create table if not exists site_rules (
        id bigserial primary key, zone_id uuid not null references zones(id) on delete cascade, host text not null,
@@ -2347,9 +2349,26 @@ async function sitesScript(zoneId) {
 }
 
 async function devicesScript(zoneId) {
-  const { rows } = await db.query(`select id, mac, kind, expires_at from device_access
+  const { rows } = await db.query(`select id, mac, kind, expires_at, rate_k from device_access
      where zone_id=$1 and (expires_at is null or expires_at > now()) order by id`, [zoneId]);
-  const cmds = ['/ip hotspot ip-binding remove [find comment~"^wz-dev"]'];
+  const cmds = ['/ip hotspot ip-binding remove [find comment~"^wz-dev"]',
+    ':do { /queue tree remove [find comment~"^wz-devrate"] } on-error={}',
+    ':do { /ip firewall mangle remove [find comment~"^wz-devrate"] } on-error={}'];
+  // Débit maximum d'un appareil en accès libre : ses connexions sont marquées par son adresse MAC (règle en tête, avant
+  // celles des branches), puis deux files (réception vers le Wi-Fi, envoi vers internet) le plafonnent.
+  const lim = rows.filter((d) => d.kind !== 'block' && d.rate_k > 0 && MAC_RE.test(d.mac));
+  if (lim.length) {
+    cmds.push(':local wan [/interface list member get [:pick [/interface list member find list=WAN] 0] interface]');
+    const top = (r) => `:do { :local f [/ip firewall mangle find dynamic=no]; :if ([:len $f]>0) do={ /ip firewall mangle add ${r} place-before=[:pick $f 0] } else={ /ip firewall mangle add ${r} } }`;
+    for (const d of lim) {
+      const c = `comment="wz-devrate ${d.id}"`, cm = `wzd${d.id}`;
+      cmds.push(top(`chain=prerouting in-interface=HOTSPOT connection-mark=${cm} action=mark-packet new-packet-mark=${cm}-up passthrough=no ${c}`),
+        top(`chain=forward out-interface=HOTSPOT connection-mark=${cm} action=mark-packet new-packet-mark=${cm}-down passthrough=no ${c}`),
+        top(`chain=prerouting in-interface=HOTSPOT src-mac-address=${d.mac} action=mark-connection new-connection-mark=${cm} passthrough=yes ${c}`),
+        `/queue tree add name="wz-devrate-${d.id}-down" parent=HOTSPOT packet-mark=${cm}-down max-limit=${rate(d.rate_k)} ${c}`,
+        `:do { /queue tree add name="wz-devrate-${d.id}-up" parent=$wan packet-mark=${cm}-up max-limit=${rate(d.rate_k)} ${c} } on-error={}`);
+    }
+  }
   for (const d of rows) {
     if (!MAC_RE.test(d.mac)) continue;
     cmds.push(`/ip hotspot ip-binding add mac-address=${d.mac} type=${d.kind === 'block' ? 'blocked' : 'bypassed'} comment="wz-dev ${d.id}"`);
@@ -2358,7 +2377,7 @@ async function devicesScript(zoneId) {
   }
   // l'échéance compte dans l'empreinte : une durée prolongée renvoie la liste au routeur, même si une coupure
   // programmée (« :execute ... :delay ») a déjà retiré l'appareil de son côté
-  const hash = crypto.createHash('sha256').update(JSON.stringify([cmds, rows.map((d) => [d.id, d.expires_at])])).digest('hex').slice(0, 16);
+  const hash = crypto.createHash('sha256').update(JSON.stringify([cmds, rows.map((d) => [d.id, d.expires_at, d.rate_k])])).digest('hex').slice(0, 16);
   return { cmds, hash };
 }
 
@@ -5211,12 +5230,22 @@ function accessUntil(b) {
   if (!Number.isFinite(h) || h < 0.25 || h > 87600) throw new Error('Durée : de 15 minutes (0,25 h) à 10 ans');
   return new Date(Date.now() + Math.round(h * 3600) * 1000);
 }
+// Débit maximum (Mbit/s, dans chaque sens) : vide ou 0 = sans limite
+function devRate(v) {
+  if (v === null || v === '' || v === undefined || Number(String(v).replace(',', '.')) === 0) return null;
+  const k = Math.round(Number(String(v).replace(',', '.')) * 1000);
+  if (!(k >= 128 && k <= 1000000)) throw new Error('Débit : de 0,128 à 1000 Mbit/s (vide = sans limite)');
+  return k;
+}
 // Changer la durée d'un appareil déjà enregistré (repart de maintenant ; vide = toujours)
 app.patch('/api/admin/devices/:id', async (req, res) => {
   try {
-    const exp = accessUntil(req.body || {});
-    const { rowCount } = await db.query('update device_access set expires_at=$3 where id=$1 and zone_id=$2', [req.params.id, req.body.zone, exp]);
-    rowCount ? res.json({ ok: true, expires_at: exp }) : res.status(404).json({ error: 'Appareil inconnu' });
+    const b = req.body || {}, set = {};
+    if (b.hours !== undefined || b.days !== undefined || b.rate_m === undefined) set.expires_at = accessUntil(b);
+    if (b.rate_m !== undefined) set.rate_k = devRate(b.rate_m);
+    const keys = Object.keys(set);
+    const { rowCount } = await db.query(`update device_access set ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')} where id=$1 and zone_id=$2`, [req.params.id, b.zone, ...keys.map((k) => set[k])]);
+    rowCount ? res.json({ ok: true, ...set }) : res.status(404).json({ error: 'Appareil inconnu' });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 // Tous les appareils présents sur le réseau des clients, en deux groupes : avec internet (code, compte, accès libre) et sans internet
@@ -5255,7 +5284,7 @@ app.get('/api/admin/netdevices', async (req, res) => {
 app.get('/api/admin/devices', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows: list }, { rows: [st] }, { rows: [z] }] = await Promise.all([
-    db.query(`select id, mac, name, kind, expires_at, created_at, (expires_at is not null and expires_at <= now()) as expired
+    db.query(`select id, mac, name, kind, expires_at, created_at, rate_k, (expires_at is not null and expires_at <= now()) as expired
                 from device_access where zone_id=$1 order by kind, name`, [zone]).catch(() => ({ rows: [] })),
     db.query("select hosts, reported_at > now() - interval '10 minutes' as fresh from router_status where zone_id=$1", [zone]).catch(() => ({ rows: [] })),
     db.query('select devices_hash from zones where id=$1', [zone]).catch(() => ({ rows: [] })),
@@ -5274,11 +5303,11 @@ app.post('/api/admin/devices', async (req, res) => {
     const name = String(b.name || '').trim().slice(0, 40);
     if (name.length < 2) throw new Error('Nom de l\'appareil : 2 caractères minimum');
     const kind = b.kind === 'block' ? 'block' : 'bypass';
-    const exp = accessUntil(b);
+    const exp = accessUntil(b), rk = kind === 'block' ? null : devRate(b.rate_m);
     const { rows: [r] } = await db.query(`
-      insert into device_access(zone_id,mac,name,kind,expires_at) values($1,$2,$3,$4,$5)
-      on conflict (zone_id, mac) do update set name=excluded.name, kind=excluded.kind, expires_at=excluded.expires_at returning id`,
-      [z.id, mac, name, kind, exp]);
+      insert into device_access(zone_id,mac,name,kind,expires_at,rate_k) values($1,$2,$3,$4,$5,$6)
+      on conflict (zone_id, mac) do update set name=excluded.name, kind=excluded.kind, expires_at=excluded.expires_at, rate_k=excluded.rate_k returning id`,
+      [z.id, mac, name, kind, exp, rk]);
     res.json({ id: r.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });

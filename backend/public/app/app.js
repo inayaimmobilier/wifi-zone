@@ -1139,9 +1139,14 @@
   VIEWS.devices = async (v) => {
     setTitle('Accès libres', zoneObj().name);
     const d = await api(`/devices?${zq()}`);
+    const mb = (k) => String(+(k / 1000).toFixed(3)).replace('.', ',');
+    const rate = (b) => { b = Number(b) || 0; return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1).replace('.', ',') + ' Mb/s' : b >= 1e3 ? Math.round(b / 1e3) + ' kb/s' : (b ? b + ' b/s' : '0'); };
     v.innerHTML = `${back()}<button class="btn mb-12" id="nd">${I('plus')} Ajouter un appareil</button>
       <div class="list">${d.list.length ? d.list.map((x, i) => `<div class="item" data-i="${i}"><div class="av" style="${x.kind === 'block' ? 'background:var(--bad-bg);color:var(--bad)' : ''}">${I(x.kind === 'block' ? 'ban' : 'shield')}</div>
-        <div class="tx"><b>${esc(x.name)}</b><span>${esc(x.mac)} · ${x.kind === 'block' ? 'bloqué' : 'accès libre'} · ${x.expires_at ? (x.expired ? 'terminé' : 'jusqu\'au ' + dt(x.expires_at)) : 'toujours'}</span></div></div>`).join('') : emptyBox('shield', 'Aucun appareil.')}</div>
+        <div class="tx"><b>${esc(x.name)}</b><span>${esc(x.mac)} · ${x.kind === 'block' ? 'bloqué' : 'accès libre'} · ${x.expires_at ? (x.expired ? 'terminé' : 'jusqu\'au ' + dt(x.expires_at)) : 'toujours'}</span>
+        ${x.kind === 'block' ? '' : `<span>Max ${x.rate_k ? mb(x.rate_k) + ' Mbit/s' : 'sans limite'} · <i data-live="${esc(x.mac)}" style="font-style:normal">en direct : —</i></span>`}</div><span class="chev">${I('chev')}</span></div>`).join('') : emptyBox('shield', 'Aucun appareil.')}</div>
+      <p class="note">Débit en direct : mis à jour toutes les 5 s. « Débit max » limite l'appareil dans chaque sens (réception et envoi) ; vide = sans limite, seul le partage du village le freine.</p>`
+      + `
       ${d.waiting?.length ? `<div class="sec-title">Vus sur le Wi-Fi sans code</div><div class="list">${d.waiting.map((h, i) => `<div class="item" data-w="${i}"><div class="av">${I('wifi')}</div><div class="tx"><b>${esc(h.name || 'Appareil')}</b><span>${esc(h.mac)} · ${esc(h.ip)}</span></div><span class="badge b-br">Autoriser</span></div>`).join('')}</div>` : ''}`;
     bindBack(v);
     const add = (pre = {}) => sheet(`<h2>Ajouter un appareil</h2>
@@ -1149,17 +1154,43 @@
       <label class="f">Adresse MAC</label><input class="in" id="dm" value="${esc(pre.mac || '')}" placeholder="AA:BB:CC:11:22:33" autocapitalize="characters">
       <label class="f">Type</label><select class="in" id="dk"><option value="bypass">Accès libre (sans code)</option><option value="block">Bloqué</option></select>
       <label class="f">Durée en heures (vide = toujours)</label><input class="in" id="dh" inputmode="decimal">
+      <label class="f">Débit max en Mbit/s (vide = sans limite)</label><input class="in" id="dr" inputmode="decimal" placeholder="Ex : 2">
       <div class="stack"><button class="btn" id="dg">Enregistrer</button></div>`, (el, close) => {
-      $('#dg', el).onclick = async () => { try { await api('/devices', { body: { zoneId: S.zone, name: $('#dn', el).value, mac: $('#dm', el).value, kind: $('#dk', el).value, hours: $('#dh', el).value || undefined } }); close(); toast('Enregistré ✓'); VIEWS.devices(v); } catch (x) { oops(x); } };
+      $('#dg', el).onclick = async () => { try { await api('/devices', { body: { zoneId: S.zone, name: $('#dn', el).value, mac: $('#dm', el).value, kind: $('#dk', el).value, hours: $('#dh', el).value || undefined, rate_m: $('#dr', el).value } }); close(); toast('Enregistré ✓ · appliqué à la prochaine synchro du routeur'); VIEWS.devices(v); } catch (x) { oops(x); } };
     });
+    // débit en direct de chaque appareil en accès libre (rafraîchi tant que l'écran est ouvert)
+    const tok = (v._dl = (v._dl || 0) + 1);   // un seul rafraîchissement à la fois, même si l'écran est rouvert
+    const live = async () => {
+      const els = $$('[data-live]', v); if (v._dl !== tok || !els.length || !document.body.contains(v)) return;   // écran quitté : on arrête
+      try {
+        const b = await api(`/bw-live?${zq()}`), m = new Map((b.list || []).map((x) => [String(x.mac).toUpperCase(), x]));
+        els.forEach((e) => { const x = m.get(String(e.dataset.live).toUpperCase());
+          e.textContent = x ? `↓ ${rate(x.down)} · ↑ ${rate(x.up)}` : 'pas connecté'; });
+      } catch (e) { /* hors ligne : on réessaie */ }
+      setTimeout(live, 5000);
+    };
+    live();
     $('#nd', v).onclick = () => add();
     v.querySelectorAll('.list').forEach((l) => { l.onclick = async (e) => {
       const w = e.target.closest('[data-w]'); if (w) return add(d.waiting[+w.dataset.w]);
       const it = e.target.closest('[data-i]'); if (!it) return;
       const x = d.list[+it.dataset.i];
-      if (await confirmSheet('Retirer ' + x.name + ' ?', x.kind === 'block' ? 'L\'appareil pourra de nouveau se connecter.' : 'Il devra passer par le portail avec un code.', 'Retirer', true)) {
-        try { await api(`/devices/${x.id}?${zq()}`, { method: 'DELETE' }); toast('Retiré ✓'); VIEWS.devices(v); } catch (e2) { oops(e2); }
-      }
+      const retire = async () => {
+        if (await confirmSheet('Retirer ' + x.name + ' ?', x.kind === 'block' ? 'L\'appareil pourra de nouveau se connecter.' : 'Il devra passer par le portail avec un code.', 'Retirer', true)) {
+          try { await api(`/devices/${x.id}?${zq()}`, { method: 'DELETE' }); toast('Retiré ✓'); VIEWS.devices(v); } catch (e2) { oops(e2); }
+        }
+      };
+      if (x.kind === 'block') return retire();
+      sheet(`<h2>${esc(x.name)}</h2><div class="sub">${esc(x.mac)} · accès libre ${x.expires_at ? (x.expired ? '· terminé' : 'jusqu\'au ' + dt(x.expires_at)) : '· toujours'}</div>
+        <div class="kv"><span>Débit max</span><b>${x.rate_k ? mb(x.rate_k) + ' Mbit/s' : 'sans limite'}</b><span>En direct</span><b data-live1>—</b></div>
+        <label class="f mt-10" for="xr">Débit max en Mbit/s (vide = sans limite)</label><input class="in" id="xr" inputmode="decimal" value="${x.rate_k ? mb(x.rate_k) : ''}" placeholder="Ex : 2">
+        <div class="note">Limite l'appareil dans chaque sens. Appliqué à la prochaine synchro du routeur.</div>
+        <div class="stack mt-10"><button class="btn" id="xs">Enregistrer le débit</button><button class="btn ghost" id="xd" style="color:var(--bad);border-color:var(--bad)">Retirer l'accès libre</button><button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => {
+        (async () => { try { const b = await api(`/bw-live?${zq()}`); const y = (b.list || []).find((z) => String(z.mac).toUpperCase() === String(x.mac).toUpperCase());
+          const o = $('[data-live1]', el); if (o) o.textContent = y ? `↓ ${rate(y.down)} · ↑ ${rate(y.up)}` : 'pas connecté'; } catch (e) {} })();
+        $('#xs', el).onclick = async () => { try { await api(`/devices/${x.id}`, { method: 'PATCH', body: { zone: S.zone, rate_m: $('#xr', el).value } }); close(); toast('Débit enregistré ✓ · appliqué à la prochaine synchro'); VIEWS.devices(v); } catch (e2) { oops(e2); } };
+        $('#xd', el).onclick = () => { close(); retire(); };
+      });
     }; });
   };
 
