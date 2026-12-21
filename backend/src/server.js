@@ -4957,9 +4957,11 @@ app.post('/api/admin/equipments/field', async (req, res) => {
     const b = req.body || {};
     const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zone]).catch(() => ({ rows: [] }));
     if (!z) throw new Error('Zone inconnue');
-    const f = eqFields({ name: b.name, model: b.model, location: b.location, mac: b.mac });
-    if (!f.mac) throw new Error('Adresse MAC de l\'étiquette obligatoire (ex. 7C:B5:9B:20:41:BC)');
+    // une seule adresse suffit : celle de l'étiquette, ou à défaut l'adresse Wi-Fi (BSSID) lue sur le téléphone
     const bssid = macHex(b.bssid).length === 12 ? macHex(b.bssid).match(/../g).join(':') : '';
+    if (String(b.bssid || '').trim() && !bssid) throw new Error('Adresse Wi-Fi incomplète : 12 caractères (ex. 7E:B5:9B:20:41:BE)');
+    const f = eqFields({ name: b.name, model: b.model, location: b.location, mac: String(b.mac || '').trim() || bssid });
+    if (!f.mac) throw new Error('Tape l\'adresse MAC de l\'étiquette ou l\'adresse Wi-Fi (BSSID) lue sur le téléphone');
     const { rows: eq } = await db.query('select id, name, ip, mac from equipments where zone_id=$1', [z.id]);
     const dup = eq.find((e) => e.mac && (sameDevice(e.mac, f.mac) || (bssid && sameDevice(e.mac, bssid))));
     if (dup) return res.status(409).json({ error: `Cette antenne est déjà enregistrée : « ${dup.name} » (${dup.mac}). Ouvre-la dans la liste pour noter son emplacement.`, id: dup.id });

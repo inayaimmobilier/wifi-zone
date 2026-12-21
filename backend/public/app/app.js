@@ -2325,8 +2325,9 @@
     const addAp = () => {
       const bs = hex(apQ).length === 12 ? macFmt(apQ) : '';
       sheet(`<h2>Ajouter une antenne</h2><div class="sub">Celle qui est devant toi</div>
-        <label class="f mt-10" for="adm">Adresse MAC de l'étiquette</label><input class="in" id="adm" placeholder="7C:B5:9B:20:41:BC" autocapitalize="characters" spellcheck="false" autocomplete="off">
-        <label class="f mt-8" for="adb">Adresse Wi-Fi lue sur le téléphone (BSSID, facultatif)</label><input class="in" id="adb" value="${esc(bs)}" placeholder="7E:B5:9B:20:41:BE" autocapitalize="characters" spellcheck="false" autocomplete="off">
+        <label class="f mt-10" for="adm">Adresse MAC de l'étiquette (facultatif)</label><input class="in" id="adm" placeholder="Ex : 7C:B5:9B:…" autocapitalize="characters" spellcheck="false" autocomplete="off">
+        <label class="f mt-8" for="adb">Adresse Wi-Fi lue sur le téléphone (BSSID)</label><input class="in" id="adb" value="${esc(bs)}" placeholder="7E:B5:9B:20:41:BE" autocapitalize="characters" spellcheck="false" autocomplete="off">
+        <div class="note" style="margin-top:4px">Une des deux adresses suffit.</div>
         <label class="f mt-8" for="adn">Nom</label><input class="in" id="adn" maxlength="40" placeholder="Ex : AP01 Marché">
         <label class="f mt-8" for="ado">Modèle (facultatif)</label><input class="in" id="ado" maxlength="40" placeholder="Ex : TP-Link EAP110">
         <label class="f mt-8" for="adw">Où se trouve-t-elle ?</label><input class="in" id="adw" maxlength="120" placeholder="Ex : poteau devant la mosquée, côté marché">
@@ -2337,8 +2338,10 @@
         $('#adp', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#adm2', el).textContent = 'Préparation de la photo…';
           try { photo = await shrinkImg(f, 900, 0.7); $('#adm2', el).textContent = 'Photo prête ✓ (envoyée avec l\'antenne)'; } catch (y) { $('#adm2', el).textContent = 'Photo illisible : reprends-la avec l\'appareil photo (format JPEG).'; } };
         $('#ads', el).onclick = async () => {
-          const mac = macFmt($('#adm', el).value);
-          if (hex(mac).length !== 12) { $('#adm2', el).textContent = 'Tape les 12 caractères de l\'adresse MAC écrite sur l\'étiquette.'; return; }
+          const mac = hex($('#adm', el).value) ? macFmt($('#adm', el).value) : '', bss = hex($('#adb', el).value);
+          if (mac && hex(mac).length !== 12) { $('#adm2', el).textContent = 'Adresse de l\'étiquette incomplète : il faut les 12 caractères (ou laisse-la vide).'; return; }
+          if (bss && bss.length !== 12) { $('#adm2', el).textContent = 'Adresse Wi-Fi incomplète : il faut les 12 caractères.'; return; }
+          if (!mac && !bss) { $('#adm2', el).textContent = 'Tape l\'adresse de l\'étiquette ou l\'adresse Wi-Fi (une des deux suffit).'; return; }
           try {
             const r = await api('/equipments/field', { method: 'POST', body: { zone: S.zone, mac, bssid: $('#adb', el).value, name: $('#adn', el).value || undefined, model: $('#ado', el).value, location: $('#adw', el).value } });
             let photoKo = '';
