@@ -2143,7 +2143,9 @@
       let score = 0, why = '';
       if (h.length === 12) {
         const dLast = Math.abs(parseInt(h.slice(10), 16) - parseInt(m.slice(10), 16));
+        const hb = apBase(h), mb = apBase(m), dB = Math.abs(parseInt(hb.slice(10), 16) - parseInt(mb.slice(10), 16));
         if (h === m) { score = 100; why = 'adresse identique'; }
+        else if (hb.slice(0, 10) === mb.slice(0, 10) && dB <= 16) { score = 95 - dB; why = 'même antenne (adresse Wi-Fi dérivée de son étiquette)'; }
         else if (h.slice(0, 10) === m.slice(0, 10) && dLast <= 16) { score = 90 - dLast; why = 'même antenne (adresse Wi-Fi voisine de son adresse câble)'; }
         else if (h.slice(2, 10) === m.slice(2, 10) && dLast <= 16) { score = 75 - dLast; why = 'même antenne (adresse Wi-Fi dérivée)'; }
         else if (h.slice(2, 8) === m.slice(2, 8) && Math.abs(parseInt(h.slice(8), 16) - parseInt(m.slice(8), 16)) <= 32) { score = 50; why = 'probablement la même antenne'; }
@@ -2157,6 +2159,7 @@
     }
     return out.sort((a, b) => b.score - a.score).slice(0, 3);
   }
+  const apBase = (h) => (h.length === 12 ? (parseInt(h.slice(0, 2), 16) & 0xfd).toString(16).padStart(2, '0').toUpperCase() + h.slice(2) : h);
   const macFmt = (m) => (hex(m).match(/../g) || []).join(':');
   // Fréquentation : vrais clients par période (chaque appareil compté une fois)
   let vsSel = 'yesterday';
@@ -2204,6 +2207,7 @@
       <div class="sec-title">Antennes de la zone <span class="note">· ${placed}/${list.length} avec emplacement</span></div>
       ${list.length ? `<div class="list" id="apl">${list.map((e) => row(e)).join('')}</div>` : '<p class="note">Aucune antenne enregistrée : elles apparaissent toutes seules après la synchro du routeur (Plus › Réseau).</p>'}
       ${list.length > withMac.length ? `<p class="note mt-10">${list.length - withMac.length} antenne(s) sans adresse MAC : elles ne peuvent pas être reconnues par leur BSSID. Ajoute leur MAC (écrite sur l'étiquette) dans le tableau de bord, Équipements.</p>` : ''}
+      <button class="btn soft mt-10" id="apadd">➕ Ajouter une antenne absente de la liste</button>
       <p class="note mt-10">Fais la tournée une fois : devant chaque antenne, lis la MAC sur l'étiquette (ou tape son BSSID ci-dessus), ouvre-la ici, note où elle se trouve et prends-la en photo. Le jour d'une panne, le diagnostic te dira laquelle, et tu sauras où aller.</p>`;
     bindBack(v);
     // vignettes : chargées avec la clé de session (l'image n'est pas publique)
@@ -2215,10 +2219,39 @@
     const find = () => {
       const res = apMatch(apQ, list);
       $('#apr', v).innerHTML = hex(apQ).length < 4 ? '' : res.length ? `<div class="list">${res.map((m) => row(m.e, `<span class="note" style="font-size:12px">${m.score >= 85 ? '✓ ' : ''}${esc(m.why)}</span>`)).join('')}</div>`
-        : `<p class="note">Aucune antenne enregistrée ne correspond à ${esc(macFmt(apQ) || apQ)}. Si c'est bien un « Smart Connection », cette antenne n'a pas encore son adresse MAC dans la liste : lis l'étiquette et ajoute-la dans le tableau de bord, Équipements.</p>`;
+        : hex(apQ).length < 12 ? `<p class="note">Aucune fin d'adresse identique à ${esc(macFmt(apQ) || apQ)}. <b>Tape l'adresse complète (12 caractères)</b> : l'adresse Wi-Fi d'une antenne diffère souvent de celle de son étiquette (7E:… au lieu de 7C:…), seule l'adresse complète permet de les relier.</p>`
+        : `<p class="note">Aucune antenne enregistrée ne correspond à ${esc(macFmt(apQ) || apQ)}, même en comparant avec les adresses d'étiquette.</p><button class="btn sm mt-8" id="apadd2" style="width:auto">➕ Ajouter cette antenne</button>`;
     };
+    // antenne absente de la liste : ajoutée sur place (adresse de l'étiquette ; son adresse IP est retrouvée par le serveur)
+    const addAp = () => {
+      const bs = hex(apQ).length === 12 ? macFmt(apQ) : '';
+      sheet(`<h2>Ajouter une antenne</h2><div class="sub">Celle qui est devant toi</div>
+        <label class="f mt-10" for="adm">Adresse MAC de l'étiquette</label><input class="in" id="adm" placeholder="7C:B5:9B:20:41:BC" autocapitalize="characters" spellcheck="false" autocomplete="off">
+        <label class="f mt-8" for="adb">Adresse Wi-Fi lue sur le téléphone (BSSID, facultatif)</label><input class="in" id="adb" value="${esc(bs)}" placeholder="7E:B5:9B:20:41:BE" autocapitalize="characters" spellcheck="false" autocomplete="off">
+        <label class="f mt-8" for="adn">Nom</label><input class="in" id="adn" maxlength="40" placeholder="Ex : AP01 Marché">
+        <label class="f mt-8" for="ado">Modèle (facultatif)</label><input class="in" id="ado" maxlength="40" placeholder="Ex : TP-Link EAP110">
+        <label class="f mt-8" for="adw">Où se trouve-t-elle ?</label><input class="in" id="adw" maxlength="120" placeholder="Ex : poteau devant la mosquée, côté marché">
+        <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 Prendre une photo<input type="file" id="adp" accept="image/*" capture="environment" hidden></label>
+        <div id="adm2" class="note tc"></div>
+        <div class="stack mt-10"><button class="btn" id="ads">Enregistrer l'antenne</button><button class="btn ghost" data-x>Annuler</button></div>`, (el, close) => {
+        let photo = null;
+        $('#adp', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#adm2', el).textContent = 'Préparation de la photo…';
+          try { photo = await shrinkImg(f, 900, 0.7); $('#adm2', el).textContent = 'Photo prête ✓'; } catch (y) { $('#adm2', el).textContent = 'Photo illisible'; } };
+        $('#ads', el).onclick = async () => {
+          const mac = macFmt($('#adm', el).value);
+          if (hex(mac).length !== 12) { $('#adm2', el).textContent = 'Tape les 12 caractères de l\'adresse MAC écrite sur l\'étiquette.'; return; }
+          try {
+            const r = await api('/equipments/field', { method: 'POST', body: { zone: S.zone, mac, bssid: $('#adb', el).value, name: $('#adn', el).value || undefined, model: $('#ado', el).value, location: $('#adw', el).value } });
+            if (photo) await api(`/equipments/${r.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
+            close(); toast(r.found ? `Antenne enregistrée ✓ (${r.ip}, surveillée)` : 'Antenne enregistrée ✓ (adresse IP pas encore vue par le routeur)'); apQ = ''; VIEWS.aploc(v);
+          } catch (y) { $('#adm2', el).textContent = y.message || 'Erreur'; }
+        };
+      });
+    };
+    $('#apadd', v).onclick = addAp;
     find();
-    $('#apq', v).oninput = (e) => { apQ = e.target.value; find(); };
+    $('#apq', v).oninput = (e) => { apQ = e.target.value; find(); const b2 = $('#apadd2', v); if (b2) b2.onclick = addAp; };
+    { const b2 = $('#apadd2', v); if (b2) b2.onclick = addAp; }
     v.onclick = (ev) => {
       const it = ev.target.closest('[data-eq]'); if (!it) return;
       const e = list.find((x) => String(x.id) === it.dataset.eq); if (!e) return;

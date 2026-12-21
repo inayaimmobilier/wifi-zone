@@ -4941,6 +4941,41 @@ app.post('/api/admin/equipments', async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 // photo de l'antenne (prise sur place depuis WiFi Pro) : JPEG réduit par le téléphone
+// Même appareil ? L'adresse Wi-Fi (BSSID) d'une antenne est souvent son adresse câble avec le bit « adresse locale »
+// du premier octet allumé (7C:… -> 7E:…) et/ou le dernier octet décalé de quelques unités.
+const macHex = (m) => String(m || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+const macBase = (h) => (h.length === 12 ? (parseInt(h.slice(0, 2), 16) & 0xfd).toString(16).padStart(2, '0').toUpperCase() + h.slice(2) : h);
+function sameDevice(a, b) {
+  const A = macBase(macHex(a)), B = macBase(macHex(b));
+  if (A.length !== 12 || B.length !== 12) return false;
+  return A.slice(0, 10) === B.slice(0, 10) && Math.abs(parseInt(A.slice(10), 16) - parseInt(B.slice(10), 16)) <= 16;
+}
+// Antenne ajoutée sur place : adresse MAC de l'étiquette (et BSSID lu sur le téléphone). Son adresse IP est retrouvée
+// dans ce que le routeur voit (bails DHCP, appareils du hotspot) ; sinon elle est notée « adresse fixe ».
+app.post('/api/admin/equipments/field', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [z] } = await db.query('select id from zones where id=$1', [b.zone]).catch(() => ({ rows: [] }));
+    if (!z) throw new Error('Zone inconnue');
+    const f = eqFields({ name: b.name, model: b.model, location: b.location, mac: b.mac });
+    if (!f.mac) throw new Error('Adresse MAC de l\'étiquette obligatoire (ex. 7C:B5:9B:20:41:BC)');
+    const bssid = macHex(b.bssid).length === 12 ? macHex(b.bssid).match(/../g).join(':') : '';
+    const { rows: eq } = await db.query('select id, name, ip, mac from equipments where zone_id=$1', [z.id]);
+    const dup = eq.find((e) => e.mac && (sameDevice(e.mac, f.mac) || (bssid && sameDevice(e.mac, bssid))));
+    if (dup) return res.status(409).json({ error: `Cette antenne est déjà enregistrée : « ${dup.name} » (${dup.mac}). Ouvre-la dans la liste pour noter son emplacement.`, id: dup.id });
+    // adresse IP : bail DHCP ou appareil vu par le hotspot, pour l'adresse de l'étiquette ou son adresse Wi-Fi
+    const { rows: [st] } = await db.query('select leases from router_status where zone_id=$1', [z.id]).catch(() => ({ rows: [] }));
+    const seen = [...(st?.leases || []).map((l) => [l.mac, l.ip]), ...[...(BW.get(z.id)?.hosts || new Map())].map(([m, h]) => [m, h.ip])];
+    const used = new Set(eq.map((e) => e.ip));
+    const hit = seen.find(([m, ip]) => /^10\.10\.\d+\.\d+$/.test(ip || '') && ip !== '10.10.0.1' && !used.has(ip) && (sameDevice(m, f.mac) || (bssid && sameDevice(m, bssid))));
+    const ip = hit ? hit[1] : 'adresse fixe ' + f.mac.slice(-5);
+    const { rows: [e] } = await db.query(`insert into equipments(zone_id,name,kind,model,ip,mac,location,located_at) values($1,$2,'ap',$3,$4,$5,$6, case when $6::text is null then null else now() end)
+       on conflict (zone_id, ip) do nothing returning id`, [z.id, f.name || 'Point d\'accès ' + f.mac.slice(-5), f.model || null, ip, f.mac, f.location || null]);
+    if (!e) throw new Error('Cette adresse IP est déjà utilisée par un autre équipement de la zone');
+    if (hit) wake(z.id);   // le routeur réserve son adresse et la surveille
+    res.json({ id: e.id, ip, found: !!hit });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 app.put('/api/admin/equipments/:id/photo', async (req, res) => {
   const p = String(req.body?.photo || '');
   if (p && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p)) return res.status(400).json({ error: 'Photo illisible' });
