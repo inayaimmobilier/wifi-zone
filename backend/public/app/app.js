@@ -2103,6 +2103,35 @@
   const vol = (b) => { b = Number(b) || 0; return b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' Go' : b >= 1048576 ? Math.round(b / 1048576) + ' Mo' : Math.round(b / 1024) + ' Ko'; };
   // Tous les appareils du réseau des clients : avec internet (code, essai, accès libre) / sans internet (sur le portail)
   let ndTab = 'on';
+  // ---------- fiche d'une antenne : nom, emplacement, photo (Localiser, Diagnostic de ligne)
+  const eqSt = (e) => (e.up === true ? '<i class="dot ok"></i>en ligne' : e.up === false ? '<i class="dot bad"></i>hors ligne' : 'pas encore vérifié');
+  const eqPhoto = async (e) => {   // la photo n'est pas publique : chargée avec la clé de session
+    if (!e?.photo_v) return '';
+    try { const r = await fetch(`/api/admin/equipments/${e.id}/photo?zone=${encodeURIComponent(S.zone)}&v=${e.photo_v}`, { headers: { Authorization: 'Bearer ' + S.token } });
+      return r.ok ? URL.createObjectURL(await r.blob()) : ''; } catch (x) { return ''; }
+  };
+  function eqEdit(e, img, after) {
+    sheet(`<h2>${esc(e.name)}</h2><div class="sub">${eqSt(e)}</div>
+      ${img ? `<img src="${img}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:10px">` : ''}
+      <div class="kv"><span>Adresse IP</span><b>${esc(e.ip)}</b><span>Adresse MAC</span><b>${esc(e.mac || '—')}</b><span>Modèle</span><b>${esc(e.model || '—')}</b>
+        <span>Branche</span><b>${esc(e.branch || '—')}</b>${e.located_at ? `<span>Emplacement noté</span><b>${dt(e.located_at)}</b>` : ''}</div>
+      <label class="f mt-10" for="apn">Nom</label><input class="in" id="apn" maxlength="40" value="${esc(e.name)}">
+      <label class="f mt-8" for="apw">Où se trouve-t-elle ?</label><input class="in" id="apw" maxlength="120" value="${esc(e.location || '')}" placeholder="Ex : poteau devant la mosquée, côté marché">
+      <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 ${e.photo_v ? 'Changer la photo' : 'Prendre une photo'}<input type="file" id="app" accept="image/*" capture="environment" hidden></label>
+      <div id="apm" class="note tc"></div>
+      <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => {
+      let photo = null;
+      $('#app', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#apm', el).textContent = 'Préparation de la photo…';
+        try { photo = await shrinkImg(f, 900, 0.7); $('#apm', el).textContent = 'Photo prête ✓ (appuie sur Enregistrer)'; } catch (y) { $('#apm', el).textContent = 'Photo illisible'; } };
+      $('#aps', el).onclick = async () => {
+        try {
+          await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value } });
+          if (photo) await api(`/equipments/${e.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
+          close(); toast('Antenne enregistrée ✓'); after();
+        } catch (y) { oops(y); }
+      };
+    });
+  }
   // ---------- diagnostic de ligne à distance : le routeur mesure lui-même câbles, ports et liens
   let ldTimer = 0;
   const LD_COL = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', off: 'var(--muted)', info: 'inherit' };
@@ -2114,23 +2143,82 @@
     const d = await api('/linediag?' + zq());
     const waiting = d.cmd && ['pending', 'sent'].includes(d.cmd.status), R = d.last?.result;
     const fresh = d.last && d.cmd && d.last.cmd_id === d.cmd.id;
-    const card = (lvl, title, sub, verdict) => `<div class="item" style="cursor:default;border-left:4px solid ${LD_COL[lvl] || 'var(--line)'}"><div class="tx"><b>${title} <span class="badge ${lvl === 'bad' ? 'b-bad' : lvl === 'warn' ? 'b-warn' : 'b-mu'}">${LD_TXT[lvl] || ''}</span></b>
-      <span>${sub}</span><span style="color:${LD_COL[lvl]};font-weight:600;white-space:normal">${esc(verdict)}</span></div></div>`;
+    const card = (lvl, title, sub, verdict, i) => `<div class="item" ${i != null ? `data-ld="${i}"` : ''} style="${i != null ? '' : 'cursor:default;'}border-left:4px solid ${LD_COL[lvl] || 'var(--line)'}"><div class="tx"><b>${title} <span class="badge ${lvl === 'bad' ? 'b-bad' : lvl === 'warn' ? 'b-warn' : 'b-mu'}">${LD_TXT[lvl] || ''}</span></b>
+      <span>${sub}</span><span style="color:${LD_COL[lvl]};font-weight:600;white-space:normal">${esc(verdict)}</span></div>${i != null ? `<span class="chev">${I('chev')}</span>` : ''}</div>`;
     v.innerHTML = `${back()}<p class="note">Une ligne est lente ? Sans aller sur place : le routeur envoie des paquets de taille réelle à chaque point d'accès et à Internet, et vérifie la vitesse et les erreurs de chaque câble branché sur lui. Résultat en moins d'une minute.</p>
       <button class="btn mb-12" id="ldGo" ${waiting ? 'disabled' : ''}>${waiting ? 'Mesure en cours sur le routeur…' : 'Lancer le diagnostic'}</button>
       ${waiting ? '<div class="card mb-12 tc"><div class="note">Le routeur reçoit la demande à sa prochaine synchro, puis mesure (environ 30 s). Cette page se met à jour toute seule.</div></div>' : ''}
       ${R ? `<div class="card mb-12" style="border-left:4px solid ${LD_COL[R.level]}"><b>${R.level === 'ok' ? '✓ ' : '⚠️ '}${esc(R.summary)}</b><div class="note">Mesuré ${dt(d.last.at)}${fresh || !d.cmd ? '' : ' (ancien résultat)'}</div></div>
         ${R.wan ? `<div class="sec-title">Connexion Internet</div><div class="list">${card(R.wan.level, 'Internet (8.8.8.8)', `${R.wan.loss} % de pertes · moyenne ${ldMs(R.wan.avg)} · max ${ldMs(R.wan.max)}`, R.wan.verdict)}</div>` : ''}
-        <div class="sec-title mt-14">Points d'accès et antennes</div><div class="list">${R.equipments.map((e) => card(e.level, esc(e.name),
-          `${e.branch ? esc(e.branch) + ' · ' : ''}${esc(e.ip)}${e.port ? ' · port ' + esc(e.port) : ''} · ${e.loss == null ? '' : e.loss + ' % de pertes · '}moyenne ${ldMs(e.avg)} · max ${ldMs(e.max)}`, e.verdict)).join('')
+        <div class="sec-title mt-14">Points d'accès et antennes</div><div class="list" id="ldEq">${R.equipments.map((e, i) => card(e.level, esc(e.name),
+          `${e.branch ? esc(e.branch) + ' · ' : ''}${esc(e.ip)}${e.port ? ' · port ' + esc(e.port) : ''} · ${e.loss == null ? '' : e.loss + ' % de pertes · '}moyenne ${ldMs(e.avg)} · max ${ldMs(e.max)}`, e.verdict, i)).join('')
           || '<p class="note">Aucun point d\'accès enregistré : ajoute-les dans Plus › Routeur (ou le tableau de bord, Équipements) pour qu\'ils soient mesurés.</p>'}</div>
         <div class="sec-title mt-14">Ports du routeur</div><div class="list">${R.ports.map((p) => card(p.level, esc(p.name),
           p.level === 'off' ? 'rien de branché' : `${p.rate ? p.rate + ' Mbit/s' : 'vitesse ?'}${p.duplex === 'false' ? ' · demi-duplex' : ''}${p.fcs ? ' · ' + p.fcs + ' erreurs' : ''}${p.load_mbps != null ? ' · en cours ' + String(p.load_mbps).replace('.', ',') + ' Mbit/s' : ''}`, p.verdict)).join('')}</div>`
         : '<p class="note">Aucun diagnostic encore fait.</p>'}`;
     bindBack(v);
     $('#ldGo', v).onclick = async () => { try { await api('/linediag', { body: { zone: S.zone } }); toast('Demande envoyée au routeur ✓'); VIEWS.linediag(v); } catch (x) { oops(x); } };
+    $('#ldEq', v)?.addEventListener('click', (ev) => { const it = ev.target.closest('[data-ld]'); if (it) ldDetail(R.equipments[+it.dataset.ld], R.equipments, v); });
     if (waiting) ldTimer = setTimeout(() => { if (S.view === 'linediag' || S.sub === 'linediag') VIEWS.linediag(v).catch(() => {}); }, 4000);
   };
+  // fiche d'un appareil du diagnostic : ce qu'on sait de lui, où il est, et quoi faire selon le résultat
+  async function ldDetail(p, all, v) {
+    let eqs = [], live = [];
+    try { [eqs, live] = await Promise.all([api('/equipments?' + zq()).then((d) => d.list || []), api('/bw-live?' + zq()).then((d) => d.list || []).catch(() => [])]); } catch (x) { oops(x); return; }
+    const e = eqs.find((x) => x.ip === p.ip) || null;
+    const base = (m) => { const h = hex(m); return h.length === 12 ? apBase(h) : ''; };
+    const same = (a, b) => { const A = base(a), B = base(b); return A && B && A.slice(0, 10) === B.slice(0, 10) && Math.abs(parseInt(A.slice(10), 16) - parseInt(B.slice(10), 16)) <= 16; };
+    // l'antenne répond-elle ailleurs ? (son adresse MAC vue par le routeur avec une autre adresse IP)
+    const moved = e?.mac ? live.find((x) => x.ip && x.ip !== p.ip && same(x.mac, e.mac)) : null;
+    const seenHere = e?.mac ? live.find((x) => x.ip === p.ip && same(x.mac, e.mac)) : null;
+    const nb = all.filter((x) => x !== p && x.port && x.port === p.port), nbBad = nb.filter((x) => x.level === 'bad').length;
+    const noReply = p.loss === 100 || (p.level === 'bad' && p.avg == null);
+    const steps = p.level === 'ok' ? [
+      'La ligne jusqu\'à cet appareil est saine : rien à réparer côté câble.',
+      'Si les clients près de lui restent lents : trop de clients sur ce point d\'accès, couverture Wi-Fi faible, ou plafond de débit de sa branche.',
+    ] : noReply ? [
+      moved ? `<b>Son adresse a changé</b> : le routeur le voit maintenant en ${esc(moved.ip)}. Appuie sur « Corriger l'adresse » ci-dessous.` : '',
+      nb.length && nbBad >= Math.max(2, Math.ceil(nb.length / 2)) ? `<b>${nbBad + 1} appareils du port ${esc(p.port)} ne répondent pas</b> : le problème est sans doute commun, en amont (câble principal, switch ou injecteur PoE de cette ligne). Commence par là.` : '',
+      '<b>Courant</b> : l\'injecteur PoE (ou l\'adaptateur) est-il branché, sa lumière allumée ? La prise a-t-elle du courant ?',
+      '<b>Câble</b> : suis-le du routeur (port ' + esc(p.port || '?') + ') jusqu\'à l\'appareil : coupé, écrasé, rongé, prise RJ45 oxydée ou mal sertie ?',
+      '<b>Voyants de l\'appareil</b> : tout éteint = pas de courant ; allumé mais ne répond pas = câble réseau ou réglages.',
+      '<b>Redémarre-le</b> : débranche 10 secondes, rebranche, puis relance le diagnostic.',
+      '<b>Il a été réinitialisé (bouton reset) ?</b> Il a perdu ses réglages et son adresse : il faut le reconfigurer en point d\'accès.',
+    ] : [
+      nb.length && nb.some((x) => x.level !== 'ok') ? `D'autres appareils du port ${esc(p.port)} sont touchés : cherche d'abord sur la partie commune de la ligne (câble principal, switch).` : '',
+      '<b>Câble ou prise abîmé</b> : une RJ45 oxydée ou mal sertie fait perdre des paquets. Refais la prise ou change le câble.',
+      '<b>Liaison radio</b> (antenne vers antenne) : vérifie l\'alignement et que rien ne gêne entre les deux (arbre, toit).',
+      '<b>Répéteur en cascade ou switch fatigué</b> : branche l\'appareil directement pour comparer.',
+      '<b>Trop de trafic</b> sur cette ligne aux heures de pointe : relance le diagnostic à une heure calme pour comparer.',
+    ];
+    const img = e ? await eqPhoto(e) : '';
+    const lvlTxt = { ok: 'Bon', warn: 'À surveiller', bad: 'Problème' }[p.level] || '';
+    sheet(`<h2>${esc(p.name)}</h2><div class="sub"><span class="badge ${p.level === 'bad' ? 'b-bad' : p.level === 'warn' ? 'b-warn' : 'b-mu'}">${lvlTxt}</span> ${esc(p.verdict)}</div>
+      ${img ? `<img src="${img}" alt="" style="width:100%;max-height:240px;object-fit:cover;border-radius:12px;margin:10px 0">` : ''}
+      <div class="card mt-8" style="padding:10px 12px"><b>📍 Où est-il ?</b><div class="${e?.location ? '' : 'note'}" style="${e?.location ? '' : 'color:var(--warn)'}">${e?.location ? esc(e.location) : e ? 'Emplacement pas encore noté : la prochaine fois que tu passes devant, note-le et prends une photo.' : 'Cet appareil n\'est pas enregistré dans la liste des équipements.'}</div></div>
+      <div class="kv mt-10"><span>Adresse IP</span><b>${esc(p.ip)}</b>${p.port ? `<span>Port du routeur</span><b>${esc(p.port)}</b>` : ''}
+        ${e?.mac ? `<span>Adresse MAC</span><b>${esc(e.mac)}</b>` : ''}${e?.model || p.model ? `<span>Modèle</span><b>${esc(e?.model || p.model)}</b>` : ''}
+        ${p.branch ? `<span>Branche</span><b>${esc(p.branch)}</b>` : ''}
+        <span>Mesure</span><b>${p.loss == null ? '—' : p.loss + ' % de pertes'} · moy. ${ldMs(p.avg)} · max ${ldMs(p.max)}</b>
+        ${e ? `<span>Surveillance</span><b>${eqSt(e)}</b>` : ''}${e?.last_ok_at ? `<span>Dernière réponse</span><b>${dt(e.last_ok_at)}</b>` : ''}
+        ${e?.down_since ? `<span>En panne depuis</span><b>${dt(e.down_since)}</b>` : ''}
+        ${e?.mac ? `<span>Vu par le routeur</span><b>${seenHere ? 'oui, à cette adresse' : moved ? 'oui, en ' + esc(moved.ip) : 'non, en ce moment'}</b>` : ''}</div>
+      ${nb.length ? `<div class="note mt-8">Même port (${esc(p.port)}) : ${nb.length} autre(s) appareil(s), dont ${nbBad} en panne.</div>` : ''}
+      <h3 class="mt-14" style="margin-bottom:6px">Que faire ?</h3>
+      <ol style="margin:0;padding-left:20px;line-height:1.5">${steps.filter(Boolean).map((x) => `<li style="margin:4px 0">${x}</li>`).join('')}</ol>
+      <div id="ldm" class="note tc mt-8"></div>
+      <div class="stack mt-10">
+        ${moved && e ? `<button class="btn" id="ldfix">Corriger l'adresse : ${esc(moved.ip)}</button>` : ''}
+        ${e ? `<button class="btn soft" id="ldedit">${e.location ? 'Modifier nom, emplacement, photo' : 'Noter l\'emplacement et la photo'}</button>` : ''}
+        <button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => {
+      $('#ldedit', el)?.addEventListener('click', () => { close(); eqEdit(e, img, () => toast('Relance le diagnostic pour mettre la liste à jour')); });
+      $('#ldfix', el)?.addEventListener('click', async () => {
+        try { await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, ip: moved.ip } });
+          close(); toast('Adresse corrigée ✓ : relance le diagnostic'); VIEWS.linediag(v).catch(() => {}); }
+        catch (y) { $('#ldm', el).textContent = y.message || 'Erreur'; }
+      });
+    });
+  }
   // ---------- Localiser un point d'accès : toutes les antennes s'appellent « Smart Connection » ; leur adresse MAC les distingue.
   // Le téléphone voit le BSSID (adresse de l'antenne côté Wi-Fi), presque identique à la MAC écrite sur l'étiquette.
   let apQ = '';
@@ -2256,26 +2344,7 @@
       const it = ev.target.closest('[data-eq]'); if (!it) return;
       const e = list.find((x) => String(x.id) === it.dataset.eq); if (!e) return;
       const img = it.querySelector('img[src]')?.src || '';
-      sheet(`<h2>${esc(e.name)}</h2><div class="sub">${st(e)}</div>
-        ${img ? `<img src="${img}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:10px">` : ''}
-        <div class="kv"><span>Adresse IP</span><b>${esc(e.ip)}</b><span>Adresse MAC</span><b>${esc(e.mac || '—')}</b><span>Modèle</span><b>${esc(e.model || '—')}</b>
-          <span>Branche</span><b>${esc(e.branch || '—')}</b>${e.located_at ? `<span>Emplacement noté</span><b>${dt(e.located_at)}</b>` : ''}</div>
-        <label class="f mt-10" for="apn">Nom</label><input class="in" id="apn" maxlength="40" value="${esc(e.name)}">
-        <label class="f mt-8" for="apw">Où se trouve-t-elle ?</label><input class="in" id="apw" maxlength="120" value="${esc(e.location || '')}" placeholder="Ex : poteau devant la mosquée, côté marché">
-        <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 ${e.photo_v ? 'Changer la photo' : 'Prendre une photo'}<input type="file" id="app" accept="image/*" capture="environment" hidden></label>
-        <div id="apm" class="note tc"></div>
-        <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" data-x>Fermer</button></div>`, (el, close) => {
-        let photo = null;
-        $('#app', el).onchange = async (x) => { const f = x.target.files[0]; if (!f) return; $('#apm', el).textContent = 'Préparation de la photo…';
-          try { photo = await shrinkImg(f, 900, 0.7); $('#apm', el).textContent = 'Photo prête ✓ (appuie sur Enregistrer)'; } catch (y) { $('#apm', el).textContent = 'Photo illisible'; } };
-        $('#aps', el).onclick = async () => {
-          try {
-            await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value } });
-            if (photo) await api(`/equipments/${e.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
-            close(); toast('Antenne enregistrée ✓'); VIEWS.aploc(v);
-          } catch (y) { oops(y); }
-        };
-      });
+      eqEdit(e, img, () => VIEWS.aploc(v));
     };
   };
   VIEWS.netdev = async (v) => {
