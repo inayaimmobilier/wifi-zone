@@ -5852,16 +5852,22 @@ async function wbCheck() {
       if (got.length && pend.length) {
         const { rows: used } = await db.query('select wave_tx from payments where wave_tx = any($1)', [got.map((g) => g.tx)]);
         const usedSet = new Set(used.map((u) => u.wave_tx));
-        for (const p of [...pend].reverse()) {   // la demande la plus récente d'abord (celle que l'on attend)
+        // Ventes des vendeurs : dans l'ordre où elles ont été lancées (un vendeur peut en lancer plusieurs, du même forfait ou non :
+        // chaque paiement reçu sert une vente). Clients : la demande la plus récente d'abord (celle que l'on attend).
+        // 1er passage : montant exact seulement (un paiement de 500 F ne doit pas servir une vente de 300 F lancée juste après) ;
+        // 2e passage : montant supérieur (surplus du vendeur sur son solde).
+        const order = [...pend.filter((q) => q.due != null), ...pend.filter((q) => q.due == null).reverse()];
+        for (const exact of [true, false]) for (const p of order) {
+          if (done.has(p.id)) continue;
           // numéro saisi à l'achat, ou numéro Wave indiqué ensuite par le client (« j'ai payé avec un autre numéro »)
           const tels = (p.due != null ? [p.pay_phone] : [p.phone, p.pay_phone]).map((v) => String(v || '').replace(/\D/g, '').slice(-10)).filter((v) => v.length === 10);
           const g = got.filter((x) => !usedSet.has(x.tx) && tels.includes(x.mobile.slice(-10))
             // vente d'un vendeur : ce qu'il doit (prix moins sa commission) ou plus — le surplus va sur son solde ; client : le forfait ou plus
-            && x.amount >= Number(p.amount)
+            && (exact ? x.amount === Number(p.amount) : x.amount > Number(p.amount))
             // vente d'un vendeur : seul un paiement fait APRÈS la demande (ou après le changement de numéro) compte
             && x.at >= (p.due != null ? new Date(new Date(p.payer_at || p.created_at) - 15e3) : new Date(new Date(p.created_at) - 10 * 60e3)))
-            // le montant exact d'abord, puis le plus ancien
-            .sort((a, b) => (a.amount !== Number(p.amount)) - (b.amount !== Number(p.amount)) || a.at - b.at)[0];
+            // le plus ancien paiement d'abord (le plus petit surplus au 2e passage)
+            .sort((a, b) => a.amount - b.amount || a.at - b.at)[0];
           if (!g) continue;
           // demande mise de côté puis payée quand même : elle reprend et reçoit son code
           const { rowCount } = await db.query(`update payments set wave_tx=$2, status='pending', completed_at=null, review_note=null where id=$1 and wave_tx is null
@@ -5878,7 +5884,7 @@ async function wbCheck() {
 
         // Pas de doublon à valider : une demande servie automatiquement met de côté les autres demandes du même numéro et
         // du même montant, sans capture, faites avant elle — sauf s'il reste un paiement reçu de ce numéro non encore utilisé.
-        for (const p of pend.filter((q) => done.has(q.id))) {
+        for (const p of pend.filter((q) => done.has(q.id) && q.due == null)) {
           const tel = String((p.due != null ? p.pay_phone : p.phone) || '').replace(/\D/g, '').slice(-10);
           if (tel.length !== 10 || got.some((x) => !usedSet.has(x.tx) && x.mobile.slice(-10) === tel)) continue;
           await db.query(`update payments set status='cancelled', completed_at=now(), review_note=$5 where zone_id=$1 and manual and method='WAVE'

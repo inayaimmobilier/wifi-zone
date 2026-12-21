@@ -1738,8 +1738,14 @@
         <div data-tm style="font:700 52px var(--f-disp);letter-spacing:.04em;margin:6px 0">1:30</div><div class="note" data-st>En attente du paiement…</div></div>
       <div class="stack">${p.url ? `<button class="btn" data-ow>Ouvrir Wave et payer ${F(p.due)}</button>` : ''}
         <div data-late hidden><p class="note tc">Toujours rien ? Vérifie que tu as payé <b>au moins ${F(p.due)}</b> depuis le bon numéro. Le code s'affichera ici dès que Wave le confirme.</p>
-          <div class="grid2"><button class="btn soft" data-pn>Changer de numéro</button><button class="btn ghost" data-cx>Je n'ai pas payé : annuler</button></div></div></div></div>`, (el, close) => {
+          <div class="grid2"><button class="btn soft" data-pn>Changer de numéro</button><button class="btn ghost" data-cx>Je n'ai pas payé : annuler</button></div></div>
+        <button class="btn ghost" data-more>➕ Faire une autre vente pendant ce temps</button></div>
+      ${(() => { const o = wsList().filter((x) => x.ref !== p.ref); return o.length ? `<div class="sec-title mt-12">Autres ventes en attente (${o.length})</div><div class="list">${o.map((x) => `<div class="item" data-wsw="${esc(x.ref)}"><div class="tx"><b>${esc(x.label)}</b><span>${F(x.due)} à payer · lancée ${dt(new Date(x.t0).toISOString())}</span></div><span class="chev">${I('chev')}</span></div>`).join('')}</div>` : ''; })()}
+      </div>`, (el, close) => {
       const back = $('#sheet-layer .back'); if (back) back.onclick = () => toast('Attends ton code : il s\'affiche ici tout seul.');   // pas de fermeture par erreur
+      // autre vente : l'attente continue en arrière-plan, le code de chaque vente s'affichera tout seul
+      $('[data-more]', el).onclick = () => { close(); toast('Le code s\'affichera tout seul dès que le paiement est reçu'); go('sell'); };
+      el.addEventListener('click', (ev) => { const it = ev.target.closest('[data-wsw]'); if (!it) return; const x = wsList().find((y) => y.ref === it.dataset.wsw); if (x) waitScreen(x); });
       if ($('[data-ow]', el)) $('[data-ow]', el).onclick = () => { location.href = p.url; };
       $('[data-pn]', el).onclick = async () => { if (await setWaveNumber(me, p.ref)) { p.payer = me.wave_payer; wsSave(wsList().map((x) => (x.ref === p.ref ? { ...x, payer: p.payer } : x))); waitScreen(p); } };
       $('[data-cx]', el).onclick = async () => {
@@ -1780,6 +1786,7 @@
           if (y.status === 'paid_no_stock' && box) $('[data-st]', box).textContent = 'Paiement reçu, mais plus de code en stock : le code arrive dès que le stock revient.';
           if (['failed', 'cancelled'].includes(y.status)) {
             wsDrop(p.ref);
+            if (!box) toast(`Vente « ${y.label} » : ${y.review_note || 'paiement non reçu, vente annulée.'}`, true);
             if (box) { $('[data-st]', box).textContent = y.review_note || 'Paiement non reçu : vente annulée.'; $('[data-tm]', box).textContent = '—';
               setTimeout(() => { if (document.body.contains(box)) $('#sheet-layer').innerHTML = ''; }, 6000); }
           }
