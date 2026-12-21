@@ -875,7 +875,7 @@ app.use(/^\/api\/(support\/upload|admin\/support\/\d+\/upload|reseller\/support\
 app.use(/^\/api\/admin\/equipments\/\d+\/photo$/, express.json({ limit: '1mb' }));   // photo d'une antenne (réduite par l'application)
 app.use(express.json({ limit: '20kb' }));
 app.use('/app', (req, res, next) => {
-  res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  res.set({ 'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-cache' });
   next();
 });

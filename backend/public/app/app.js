@@ -2146,21 +2146,55 @@
     return draw;
   }
   const chVal = (el, p) => ({ channel: $('#' + p + 'c', el).value, channel5: $('#' + p + 'c5', el).value });
+  // photo en grand, plein écran (touche pour fermer)
+  function photoFull(src) {
+    const o = document.createElement('div');
+    o.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:12px';
+    o.innerHTML = `<img src="${src}" alt="" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:8px"><div style="position:absolute;top:14px;right:18px;color:#fff;font-size:15px">Fermer ✕</div>`;
+    o.onclick = () => o.remove(); document.body.appendChild(o);
+  }
+  // fiche complète d'une antenne : toutes ses informations, sa photo, modification et suppression
   function eqEdit(e, img, after, all) {
+    const fixed = String(e.ip || '').startsWith('adresse');
+    const info = [
+      ['État', eqSt(e)],
+      ['Adresse IP', esc(fixed ? 'pas encore vue par le routeur' : e.ip)],
+      ['Adresse MAC', esc(e.mac || '—')],
+      ['Modèle', esc(e.model || '—')],
+      ['Canal 2,4 GHz', e.channel ? 'canal ' + e.channel + (CH24.includes(e.channel) ? '' : ' <span style="color:var(--warn)">(à changer : 1, 6 ou 11)</span>') : '<span class="note">pas noté</span>'],
+      ['Canal 5 GHz', e.channel5 ? 'canal ' + e.channel5 : '<span class="note">—</span>'],
+      ['Emplacement', e.location ? '📍 ' + esc(e.location) : '<span style="color:var(--warn)">pas encore noté</span>'],
+      e.located_at && ['Noté le', dt(e.located_at)],
+      e.branch && ['Branche', esc(e.branch)],
+      e.last_ok_at && ['Dernière réponse', dt(e.last_ok_at)],
+      e.down_since && ['En panne depuis', dt(e.down_since)],
+      ['Ajoutée', e.auto ? 'trouvée toute seule sur le réseau' : 'à la main'],
+    ].filter(Boolean);
     sheet(`<h2>${esc(e.name)}</h2><div class="sub">${eqSt(e)}</div>
-      ${img ? `<img src="${img}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:10px">` : ''}
-      <div class="kv"><span>Adresse IP</span><b>${esc(e.ip)}</b><span>Adresse MAC</span><b>${esc(e.mac || '—')}</b><span>Modèle</span><b>${esc(e.model || '—')}</b>
-        <span>Branche</span><b>${esc(e.branch || '—')}</b>${e.located_at ? `<span>Emplacement noté</span><b>${dt(e.located_at)}</b>` : ''}</div>
-      <label class="f mt-10" for="apn">Nom</label><input class="in" id="apn" maxlength="40" value="${esc(e.name)}">
-      ${chFields('ap', e)}
+      <div id="apph" style="margin:6px 0 10px">${img ? `<img src="${img}" alt="Photo de l'antenne" style="width:100%;max-height:320px;object-fit:cover;border-radius:12px;cursor:zoom-in">`
+        : e.photo_v ? '<div class="note tc" style="padding:40px 0;border:1px dashed var(--line);border-radius:12px">Chargement de la photo…</div>'
+        : '<div class="note tc" style="padding:28px 0;border:1px dashed var(--line);border-radius:12px">📷 Pas encore de photo</div>'}</div>
+      <div class="kv">${info.map(([k, x]) => `<span>${k}</span><b>${x}</b>`).join('')}</div>
+      <div class="sec-title mt-12">Modifier</div>
+      <label class="f" for="apn">Nom</label><input class="in" id="apn" maxlength="40" value="${esc(e.name)}">
       <label class="f mt-8" for="apw">Où se trouve-t-elle ?</label><input class="in" id="apw" maxlength="120" value="${esc(e.location || '')}" placeholder="Ex : poteau devant la mosquée, côté marché">
+      ${chFields('ap', e)}
+      <label class="f mt-8" for="apo">Modèle</label><input class="in" id="apo" maxlength="40" value="${esc(e.model || '')}" placeholder="Ex : TP-Link WL300">
+      <label class="f mt-8" for="apmac">Adresse MAC</label><input class="in" id="apmac" value="${esc(e.mac || '')}" placeholder="Ex : 7C:B5:9B:00:41:19" autocapitalize="characters" spellcheck="false" autocomplete="off">
       <label class="btn soft mt-10" style="display:flex;justify-content:center">📷 ${e.photo_v ? 'Changer la photo' : 'Prendre une photo'}<input type="file" id="app" accept="image/*" capture="environment" hidden></label>
       <div id="apm" class="note tc"></div>
-      <div class="stack mt-10"><button class="btn" id="aps">Enregistrer</button><button class="btn ghost" id="apx">Fermer</button></div>`, (el, close) => {
-      let sent = false, eqs = all || null;
+      <div class="stack mt-10"><button class="btn" id="aps">Enregistrer les modifications</button>
+        <button class="btn ghost" id="apdel" style="color:var(--bad);border-color:var(--bad)">🗑 Supprimer cette antenne</button>
+        <button class="btn ghost" id="apx">Fermer</button></div>`, (el, close) => {
+      let sent = false, eqs = all || null, delArmed = 0;
       const drawCh = chBind(el, 'ap', e.id, () => $('#apn', el).value, () => eqs);
       if (!eqs) api('/equipments?' + zq()).then((d) => { eqs = d.list || []; drawCh(); }).catch(() => {});
       $('#apn', el).addEventListener('input', drawCh);
+      const ph = $('#apph', el);
+      const showPh = (src) => { ph.innerHTML = `<img src="${src}" alt="Photo de l'antenne" style="width:100%;max-height:320px;object-fit:cover;border-radius:12px;cursor:zoom-in"><div class="note tc" style="margin-top:2px">Touche la photo pour l'agrandir</div>`; };
+      if (img) showPh(img);
+      else if (e.photo_v) eqPhoto(e).then((src) => { if (src) showPh(src); else ph.innerHTML = '<div class="note tc">Photo introuvable : reprends-la.</div>'; });
+      ph.onclick = () => { const i = ph.querySelector('img'); if (i) photoFull(i.src); };
       $('#apx', el).onclick = () => { close(); if (sent) after(); };
       $('#app', el).onchange = async (x) => {
         const f = x.target.files[0]; x.target.value = ''; if (!f) return;
@@ -2169,14 +2203,32 @@
           const photo = await shrinkImg(f, 900, 0.7);
           m.textContent = 'Envoi de la photo…';
           await api(`/equipments/${e.id}/photo`, { method: 'PUT', body: { zone: S.zone, photo } });
-          sent = true; m.style.color = 'var(--ok)'; m.textContent = 'Photo enregistrée ✓';
-          const pv = el.querySelector('img'); if (pv) pv.src = photo; else m.insertAdjacentHTML('beforebegin', `<img src="${photo}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin-top:8px">`);
+          sent = true; m.style.color = 'var(--ok)'; m.textContent = 'Photo enregistrée ✓'; showPh(photo);
+          ph.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } catch (y) { m.style.color = 'var(--bad)'; m.textContent = y.message === 'IMG' ? 'Photo illisible : reprends-la avec l\'appareil photo (format JPEG).' : 'Photo non enregistrée : ' + (y.message || 'erreur réseau') + '. Réessaie.'; }
       };
       $('#aps', el).onclick = async () => {
+        const m = $('#apm', el), mh = hex($('#apmac', el).value);
+        if (mh && mh.length !== 12) { m.style.color = 'var(--bad)'; m.textContent = 'Adresse MAC incomplète : il faut les 12 caractères (ou laisse-la vide).'; return; }
+        const body = { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value, model: $('#apo', el).value, ...chVal(el, 'ap') };
+        const mac = mh ? macFmt(mh) : '';
+        if (mac !== (e.mac || '')) body.mac = mac;
         try {
-          await api('/equipments/' + e.id, { method: 'PATCH', body: { zone: S.zone, name: $('#apn', el).value, location: $('#apw', el).value, ...chVal(el, 'ap') } });
-          close(); toast(sent ? 'Antenne et photo enregistrées ✓' : 'Antenne enregistrée ✓'); after();
+          await api('/equipments/' + e.id, { method: 'PATCH', body });
+          close(); toast(sent ? 'Antenne et photo enregistrées ✓' : 'Modifications enregistrées ✓'); after();
+        } catch (y) { m.style.color = 'var(--bad)'; m.textContent = y.message || 'Erreur'; }
+      };
+      // suppression en 2 touches (la 1re demande confirmation pendant 5 s)
+      $('#apdel', el).onclick = async () => {
+        const btn = $('#apdel', el);
+        if (Date.now() - delArmed > 5000) {
+          delArmed = Date.now(); btn.textContent = 'Touche encore pour supprimer « ' + e.name + ' »';
+          setTimeout(() => { if (btn.isConnected && Date.now() - delArmed >= 5000) btn.textContent = '🗑 Supprimer cette antenne'; }, 5100);
+          return;
+        }
+        try {
+          await api(`/equipments/${e.id}?` + zq(), { method: 'DELETE' });
+          close(); toast('Antenne « ' + e.name + ' » supprimée'); after();
         } catch (y) { oops(y); }
       };
     });
