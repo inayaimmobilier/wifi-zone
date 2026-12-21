@@ -7237,7 +7237,7 @@ app.patch('/api/admin/pricing/:id', async (req, res) => {
     { const bd = f.burst_down_k !== undefined ? f.burst_down_k : p.burst_down_k, rd = f.rate_down_k || p.rate_down_k;
       if (bd && rd && bd <= rd) throw new Error('La pointe de débit doit être plus haute que le débit normal (ou vide)'); }
     const keys = Object.keys(f);
-    let updated = 0;
+    let updated = 0, inUse = 0;
     if (keys.length) {
       await c.query(`update pricings set ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} where id=$1`, [p.id, ...keys.map((k) => f[k])]);
       if ('uptime' in f || 'data_mb' in f) {
@@ -7246,11 +7246,19 @@ app.patch('/api/admin/pricing/:id', async (req, res) => {
              and status in ('free','sold','pushing')`, [p.id]);
         updated = r.rowCount;
       }
+      // durée ALLONGÉE (ex. forfait « 5 jours » réglé par erreur sur 1 jour) : les codes déjà en cours en profitent aussi.
+      // Une durée raccourcie ne touche jamais un code déjà commencé (le client a payé pour l'ancienne durée).
+      if ('uptime' in f && durSec(f.uptime) > durSec(p.uptime)) {
+        const r = await c.query(`update tickets set edit_pending=true, flag_pending=true, flag_batch=null
+           where pricing_id=$1 and not retire and not expired and removed_at is null and first_used_at is not null
+             and limit_s is null and merged_into is null`, [p.id]);
+        inUse = r.rowCount;
+      }
     }
     await c.query('commit');
     if ('price' in f) await fillPayLinks(p.zone_id);   // prix changé : le montant des liens de paiement suit
     if (keys.some((k) => ['uptime', 'data_mb', 'rate_down_k', 'rate_up_k', 'burst_down_k', 'shared_users'].includes(k))) wake(p.zone_id);
-    res.json({ ok: true, changed: keys, tickets: updated });
+    res.json({ ok: true, changed: keys, tickets: updated, in_use: inUse });
   } catch (e) {
     await c.query('rollback').catch(() => {});
     res.status(e.code404 ? 404 : 400).json({ error: e.message });

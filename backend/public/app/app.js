@@ -1080,11 +1080,20 @@
     if (vh !== $('#pv', el).dataset.v) b.validity_h = vh === '' ? null : decIn(vh);
     return b;
   }
+  // « 5 jours » dans le nom mais 1 jour en durée : le client paie 5 jours et n'en a qu'un
+  function planMismatch(p) {
+    const m = /(\d+)\s*(h\b|heures?|jours?|j\b|semaines?|mois)/i.exec(p.label || ''); if (!m) return '';
+    const n = +m[1], u = m[2].toLowerCase(), want = n * (/^h/.test(u) ? 3600 : /^j/.test(u) ? 86400 : /^s/.test(u) ? 604800 : 2592000);
+    const k = /^(\d+)([hdw])$/.exec(p.uptime || ''), have = k ? +k[1] * { h: 3600, d: 86400, w: 604800 }[k[2]] : 0;
+    if (!have || have === want) return '';
+    const hum = (s) => (s % 86400 ? s / 3600 + ' h' : s / 86400 + (s === 86400 ? ' jour' : ' jours'));
+    return `Le nom dit « ${m[0]} » mais la durée réglée est ${hum(have)}`;
+  }
   VIEWS.plans = async (v) => {
     setTitle('Forfaits & prix', zoneObj().name);
     const st = await api(`/stats?${zq()}&days=7`);
     v.innerHTML = `${back()}<button class="btn mb-12" id="pnew">${I('plus')} Nouveau forfait</button><div class="list">${(st.stock || []).map((p, i) => `<div class="item" data-i="${i}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)} ${p.active ? '' : '<span class="badge b-mu">retiré</span>'}</b>
-      <span>${esc(p.uptime)}${p.data_mb ? ' · ' + (p.data_mb >= 1024 ? (p.data_mb / 1024).toString().replace('.', ',') + ' Go' : p.data_mb + ' Mo') : ''} · ${N(p.free)} en stock · ${N(p.sold)} vendus</span></div><div class="rt"><b>${F(p.price)}</b></div></div>`).join('')}</div>
+      <span>${esc(p.uptime)}${p.data_mb ? ' · ' + (p.data_mb >= 1024 ? (p.data_mb / 1024).toString().replace('.', ',') + ' Go' : p.data_mb + ' Mo') : ''} · ${N(p.free)} en stock · ${N(p.sold)} vendus</span>${planMismatch(p) ? `<span style="color:var(--bad)">⚠ ${esc(planMismatch(p))}</span>` : ''}</div><div class="rt"><b>${F(p.price)}</b></div></div>`).join('')}</div>
       <p class="note">Touche un forfait pour le modifier : nom, prix, appareil, temps de connexion, délai, débit, appareils en même temps, volume. Les forfaits s'affichent dans cet ordre sur le portail et dans Mon Wi-Fi : « Monter » ou « Descendre » pour les déplacer.</p>`;
     bindBack(v);
     // Créer un forfait : même formulaire que la modification. Ses codes sont créés puis envoyés au routeur à la synchro suivante.
@@ -1108,6 +1117,7 @@
       const it = e.target.closest('[data-i]'); if (!it) return;
       const p = st.stock[+it.dataset.i];
       sheet(`<h2>${esc(p.label)}</h2><div class="sub">${esc(p.uptime)} · ${N(p.free)} codes en stock</div>
+        ${planMismatch(p) ? `<div class="note" style="color:var(--bad);margin-bottom:8px">⚠ ${esc(planMismatch(p))} : corrige le « temps de connexion » ci-dessous. Les codes déjà en cours profiteront aussi de la durée allongée.</div>` : ''}
         ${planForm(p)}
         <div class="row" style="display:flex;gap:8px;margin:12px 0 4px"><button class="btn soft f1" data-m="-1" ${+it.dataset.i ? '' : 'disabled'}>▲ Monter</button><button class="btn soft f1" data-m="1" ${+it.dataset.i < st.stock.length - 1 ? '' : 'disabled'}>▼ Descendre</button></div>
         <div class="stack"><button class="btn" data-s>Enregistrer</button><button class="btn ${p.active ? 'ghost' : 'soft'}" data-a>${p.active ? 'Retirer de la vente' : 'Remettre en vente'}</button><button class="btn danger" data-x>Supprimer le forfait</button></div>`, (el, close) => {
@@ -1116,7 +1126,7 @@
         $('[data-s]', el).onclick = async () => {
           try {
             const r = await api(`/pricing/${p.id}`, { method: 'PATCH', body: planBody(el, p) }); close();
-            toast(r.tickets ? `Enregistré ✓ · ${N(r.tickets)} code(s) pas encore utilisés mis à jour` : 'Enregistré ✓'); VIEWS.plans(v);
+            toast(r.tickets || r.in_use ? `Enregistré ✓ · ${N(r.tickets || 0)} code(s) en stock${r.in_use ? ` et ${N(r.in_use)} code(s) en cours` : ''} mis à jour (à la prochaine synchro)` : 'Enregistré ✓'); VIEWS.plans(v);
           } catch (x) { oops(x); }
         };
         $('[data-a]', el).onclick = async () => { try { await api(`/pricing/${p.id}`, { method: 'PATCH', body: { active: !p.active } }); close(); toast('Enregistré ✓'); VIEWS.plans(v); } catch (x) { oops(x); } };
