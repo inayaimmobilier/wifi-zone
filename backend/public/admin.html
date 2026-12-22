@@ -2501,22 +2501,21 @@ function renderPurchases() {
     return `<button type="button" class="small ${PUF === k ? '' : 'ghost'}" data-puf="${k}">${l} (${n})</button>`; }).join('');
   const q = $('puQ').value.trim().toLowerCase();
   const rows = d.list.filter((x) => puIn(x, PUF) && (!q || [x.phone, x.code, x.label, x.reseller, x.who].some((v) => String(v || '').toLowerCase().includes(q))));
-  $('puList').innerHTML = '<tr><th>Date</th><th>Client</th><th>Forfait</th><th class="n">Montant</th><th>Moyen</th><th>État</th><th>Validation</th><th>Code</th><th></th></tr>' +
-    (rows.length ? rows.map((x) => { const [st, cl] = PU_ST[x.state] || [x.status, '']; return `<tr>
+  $('puList').innerHTML = '<tr><th>Date</th><th>Client</th><th>Forfait · code</th><th class="n">Montant</th><th>Moyen</th><th>État · validation</th><th>Action</th></tr>' +
+    (rows.length ? rows.map((x) => { const [st, cl] = PU_ST[x.state] || [x.status, '']; return `<tr${x.state === 'todo' ? ' style="background:var(--warnbg)"' : ''}>
       <td>${esc(dt(x.created_at))}${x.completed_at && x.state !== 'todo' ? `<div class="muted" style="font-size:12px">traité le ${esc(dt(x.completed_at))}</div>` : ''}</td>
       <td>${x.phone ? '+' + esc(x.phone) : '—'}${x.reseller ? `<div class="muted" style="font-size:12px">vendeur : ${esc(x.reseller)}</div>` : ''}</td>
-      <td>${esc(x.label)}${x.recharge ? '<div class="muted" style="font-size:12px">recharge de compte</div>' : ''}</td>
+      <td>${esc(x.label)}${x.recharge ? '<div class="muted" style="font-size:12px">recharge de compte</div>' : ''}${x.code ? `<div><span class="code" style="font-size:13px">${esc(x.code)}</span></div>` : ''}</td>
       <td class="n">${F(x.amount)}</td>
       <td>${esc(x.pay || '—')}${x.manual ? '<div class="muted" style="font-size:12px">par lien / numéro</div>' : ''}</td>
-      <td><span class="chip ${cl}">${st}</span>${x.state === 'todo' ? `<div class="muted" style="font-size:12px">${x.proof_at ? 'capture reçue le ' + esc(dt(x.proof_at)) : 'sans capture : vérifie ce numéro'}</div>` : ''}
-        ${x.dup_proof ? '<div style="color:#C0392B;font-weight:700;font-size:12px">⚠ même capture qu\'un autre achat</div>' : ''}</td>
-      <td>${x.mode ? `<b>${x.mode === 'auto' ? 'Automatique' : 'Manuel'}</b><div class="muted" style="font-size:12px">${esc(x.who)}</div>` : '<span class="muted">—</span>'}
+      <td style="white-space:normal;min-width:180px;max-width:280px"><span class="chip ${cl}">${st}</span>${x.state === 'todo' ? `<div class="muted" style="font-size:12px">${x.proof_at ? 'capture reçue le ' + esc(dt(x.proof_at)) : 'sans capture : vérifie ce numéro'}</div>` : ''}
+        ${x.dup_proof ? '<div style="color:#C0392B;font-weight:700;font-size:12px">⚠ même capture qu\'un autre achat</div>' : ''}
+        ${x.mode ? `<div style="font-size:12px;margin-top:3px"><b>${x.mode === 'auto' ? 'Automatique' : 'Manuel'}</b> · <span class="muted">${esc(x.who)}</span></div>` : ''}
         ${x.review_note && ['refused', 'cancelled', 'failed'].includes(x.state) ? `<div class="muted" style="font-size:12px">« ${esc(x.review_note)} »</div>` : ''}</td>
-      <td><span class="code" style="font-size:13px">${esc(x.code || '')}</span></td>
-      <td style="white-space:nowrap">${x.state === 'todo' ? `${x.has_proof ? `<button type="button" class="small ghost" data-puimg="${x.id}">Capture</button> ` : ''}<button type="button" class="small" data-puok="${x.id}">✓ Valider</button> <button type="button" class="small ghost" data-puno="${x.id}">✕ Refuser</button>`
+      <td style="white-space:nowrap">${x.state === 'todo' ? `${x.has_proof ? `<button type="button" class="small ghost" data-puimg="${x.id}">Capture</button> ` : ''}<button type="button" data-puok="${x.id}">✓ Valider</button> <button type="button" class="ghost" data-puno="${x.id}">✕ Refuser</button>`
         : x.state === 'wait' ? `<button type="button" class="small ghost" data-recheck="${x.id}">Vérifier</button>`
         : x.state === 'nostock' ? `<button type="button" class="small ghost" data-resolve="${x.id}">Donner un code</button>` : ''}</td></tr>`; }).join('')
-      : '<tr><td colspan="9" class="empty">Aucun achat ici.</td></tr>');
+      : '<tr><td colspan="7" class="empty">Aucun achat ici.</td></tr>');
 }
 $('puDays').onchange = () => loadPurchases().catch(oops);
 $('puQ').oninput = renderPurchases;
