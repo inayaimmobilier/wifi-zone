@@ -485,6 +485,7 @@
   const LIVE_LAST = {};   // zone -> derniers relevés affichés : la page revient aussitôt avec eux, puis se met à jour
   const LIVE_HIST = {};   // zone -> [{ t, down, up }] : relevés de la session, gardés quand on change d'écran
   let liveTok = 0, live24 = 'clients';
+  let dPer = '24h', dFrom = '', dTo = '', dUse = null, dKey = '';   // période des données consommées (En direct)
   const pctOf = (x, cap) => (cap > 0 ? Math.min(100, Math.round(x * 100 / cap)) : null);
   function liveSpark(h) {
     if (h.length < 2) return '<div class="note tc" style="padding:22px 0">La courbe se dessine au fil des relevés (toutes les 10 s)…</div>';
@@ -508,8 +509,8 @@
       <div class="kpis" id="lvK"></div>
       <div class="card mb-12"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Qui consomme en ce moment</h3><button class="btn ghost sm" id="lvAll" style="width:auto">Tout voir</button></div><div id="lvTop" class="mt-8"></div></div>
       <div class="card mb-12"><h3>Répartition du débit</h3><div id="lvMix"></div></div>
-      <div class="card mb-12"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Sur 24 h</h3>
-        <div class="chips" style="margin:0"><button class="chip ${live24 === 'clients' ? 'on' : ''}" data-l24="clients">Clients</button><button class="chip ${live24 === 'data' ? 'on' : ''}" data-l24="data">Données</button></div></div><div id="lv24"></div></div>
+      <div class="card mb-12"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0" id="lvT">Sur 24 h</h3>
+        <div class="chips" style="margin:0"><button class="chip ${live24 === 'clients' ? 'on' : ''}" data-l24="clients">Clients</button><button class="chip ${live24 === 'data' ? 'on' : ''}" data-l24="data">Données</button></div></div><div id="lvPer"></div><div id="lv24"></div></div>
       <div class="sec-title">Clients connectés</div>
       <div class="searchbar"><input class="in" id="lq" type="search" placeholder="Code, appareil, marque, MAC ou IP" value="${esc(liveQ)}" autocomplete="off"></div>
       <div class="list" id="llist"></div>
@@ -555,14 +556,14 @@
       LV.lvK = `<div class="kpi tap" id="kc"><small>Connectés</small><b>${N(list.length)}</b><span>avec un code</span></div>
         <div class="kpi tap" data-go="codes" data-filter="used"><small>Pic du jour</small><b>${N(d.peak_today)}</b><span>voir les codes utilisés</span></div>
         <div class="kpi tap" id="kd"><small>Données sur 24 h</small><b>${vol(today.dl + today.ul)}</b><span>↓ ${vol(today.dl)} · ↑ ${vol(today.ul)}</span></div>
-        <div class="kpi tap" id="kv"><small>Clients différents aujourd’hui</small><b>${d.visits_today ? N(d.visits_today.n) : '—'}</b><span>voir hier, semaine, mois</span></div>
+        <div class="kpi tap" id="kv"><small>Clients avec code aujourd’hui</small><b>${d.visits_today ? N(d.visits_today.n) : '—'}</b><span>voir hier, semaine, mois</span></div>
         <div class="kpi tap" id="kr"><small>Routeurs sur le réseau</small><b>${d.net ? N(1 + d.net.equip) : '—'}</b><span>${d.net ? '1 MikroTik + ' + N(d.net.equip) + ' point(s) d’accès' + (d.net.down ? ' · ' + N(d.net.down) + ' hors service' : '') : ''}</span></div>
         <div class="kpi tap" id="ka"><small>Actifs maintenant</small><b>${active == null ? '—' : N(active)}</b><span>${active != null ? 'ont internet' + (nPortal ? ' · ' + N(nPortal) + ' sans code sur le portail' : '') : 'en attente du routeur'}</span></div>`;
       $('#kc', v).onclick = () => $('.sec-title', v).scrollIntoView({ behavior: 'smooth' });
       $('#ka', v).onclick = () => go('more', 'livebw');
       $('#kv', v).onclick = () => go('more', 'visits');
       $('#kr', v).onclick = () => go('more', 'aploc');   // tous les appareils actifs, avec leur débit
-      $('#kd', v).onclick = () => { live24 = 'data'; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x.dataset.l24 === 'data')); draw24(); $('#lv24', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+      $('#kd', v).onclick = () => { live24 = 'data'; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x.dataset.l24 === 'data')); dPer = '24h'; drawPer(); draw24(); $('#lv24', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       $$('[data-go]', $('#lvK', v)).forEach((x) => { x.onclick = () => { codeFilter = x.dataset.filter || 'all'; go(x.dataset.go); }; });
     };
     const drawTop = () => {
@@ -587,7 +588,37 @@
         <div class="fine mt-10">Par appareil</div>
         ${row('Téléphones et tablettes', sum((x) => !x.dt || x.dt === 'phone' || x.dt === 'tablet'), dt2('phone').length + bw.list.filter((x) => x.dt === 'tablet').length, 'var(--accent)')}${row('Ordinateurs', sum((x) => x.dt === 'pc'), dt2('pc').length, 'var(--brand2)')}${row('Télévisions', sum((x) => x.dt === 'tv'), dt2('tv').length, 'var(--warn)')}`;
     };
+    // Données consommées par jour, semaine, mois ou entre deux dates (même source que l'écran Consommation)
+    const DP = [['24h', '24 h'], ['day', 'Par jour'], ['week', 'Par semaine'], ['month', 'Par mois'], ['dates', 'Dates']];
+    const dRange = () => { const t = new Date(), to = ymd(t);
+      if (dPer === 'day') return [ymd(daysAgo(29)), to, 'day'];
+      if (dPer === 'week') return [ymd(daysAgo(83)), to, 'week'];
+      if (dPer === 'month') return [ymd(new Date(t.getFullYear(), t.getMonth() - 11, 1)), to, 'month'];
+      const a = dFrom || ymd(daysAgo(6)), b = dTo || to; return a <= b ? [a, b, ''] : [b, a, '']; };
+    const loadPer = async () => {
+      const [a, b, st] = dRange(), key = [zone, dPer, a, b].join('|'); dKey = key; dUse = null; draw24();
+      try { const r = await api(`/usage?${zq()}&from=${a}&to=${b}${st ? '&step=' + st : ''}&limit=1`); if (dKey === key) { dUse = r; draw24(); } }
+      catch (e) { if (dKey === key) { dUse = { err: e.message }; draw24(); } }
+    };
+    const drawPer = () => {
+      const on = live24 === 'data', [a, b] = dRange();
+      $('#lvPer', v).innerHTML = !on ? '' : `<div class="chips mt-8" style="margin-bottom:0">${DP.map(([k, l]) => `<button class="chip ${dPer === k ? 'on' : ''}" data-dp="${k}">${l}</button>`).join('')}</div>
+        ${dPer === 'dates' ? `<div class="grid2 mt-8"><div><label class="f" for="dpf">Du</label><input class="in" type="date" id="dpf" value="${a}" max="${ymd(new Date())}"></div><div><label class="f" for="dpt">Au</label><input class="in" type="date" id="dpt" value="${b}" max="${ymd(new Date())}"></div></div>` : ''}`;
+      $$('[data-dp]', v).forEach((x) => { x.onclick = () => { dPer = x.dataset.dp; drawPer(); if (dPer === '24h') draw24(); else loadPer(); }; });
+      if ($('#dpf', v)) $('#dpf', v).onchange = $('#dpt', v).onchange = () => { dFrom = $('#dpf', v).value; dTo = $('#dpt', v).value; if (dFrom && dTo) loadPer(); };
+    };
     const draw24 = () => {
+      const per = live24 === 'data' && dPer !== '24h'; $('#lvT', v).textContent = per ? 'Données' : 'Sur 24 h';
+      if (per) {
+        if (!dUse) { LV.lv24 = loading(); return; }
+        if (dUse.err) { LV.lv24 = `<p class="note">${esc(dUse.err)}</p>`; return; }
+        const u = dUse, tv = (x) => x.dl + x.ul, rows = u.series.filter((x) => tv(x) > 0).reverse();
+        LV.lv24 = `<div class="mt-10"><b class="fs-26">${vol(tv(u.total))}</b><div class="note">du ${dayFr(u.from)} au ${dayFr(u.to)} · ↓ ${vol(u.total.dl)} · ↑ ${vol(u.total.ul)}</div></div>
+          ${barsHtml(u.series, u.step)}
+          <div class="list mt-10">${rows.slice(0, 31).map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${tLabel(x.t, u.step)}</b><span>↓ ${vol(x.dl)} · ↑ ${vol(x.ul)}</span></div><b>${vol(tv(x))}</b></div>`).join('') || '<p class="note">Aucune consommation enregistrée sur cette période.</p>'}</div>
+          <p class="note" style="font-size:12px">Classement des clients et autres détails : Plus › Consommation.</p>`;
+        return;
+      }
       const data = live24 === 'data', rows = data ? (d.vol_hours || []) : (d.hours || []), val = (h) => (data ? h.dl + h.ul : h.max), mx = Math.max(1, ...rows.map(val));
       const best = rows.reduce((a, h) => (val(h) > val(a || h) ? h : a || h), null);
       LV.lv24 = `<div class="bars">${rows.map((h) => `<div title="${h.h} h : ${data ? vol(val(h)) : val(h)}" style="height:${Math.round(val(h) / mx * 100)}%"></div>`).join('')}</div>
@@ -595,7 +626,8 @@
         <p class="note" style="font-size:12px">${data ? `Données consommées par heure (réception + envoi). Heure la plus chargée : <b>${esc(best?.h || '—')} h</b> (${vol(best ? val(best) : 0)}).`
           : `Nombre de clients connectés par heure. Heure la plus fréquentée : <b>${esc(best?.h || '—')} h</b> (${best ? val(best) : 0} clients).`}</p>`;
     };
-    $$('[data-l24]', v).forEach((b) => { b.onclick = () => { live24 = b.dataset.l24; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x === b)); draw24(); }; });
+    $$('[data-l24]', v).forEach((b) => { b.onclick = () => { live24 = b.dataset.l24; $$('[data-l24]', v).forEach((x) => x.classList.toggle('on', x === b)); drawPer(); if (live24 === 'data' && dPer !== '24h') loadPer(); else draw24(); }; });
+    drawPer(); if (live24 === 'data' && dPer !== '24h') loadPer();
     const drawList = () => {
       const q = liveQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
       shown = q.length ? list.filter((c) => { const h = hay(c); return q.every((w) => h.includes(w)); }) : list;
@@ -2400,7 +2432,7 @@
   const apBase = (h) => (h.length === 12 ? (parseInt(h.slice(0, 2), 16) & 0xfd).toString(16).padStart(2, '0').toUpperCase() + h.slice(2) : h);
   const macFmt = (m) => (hex(m).match(/../g) || []).join(':');
   // Fréquentation : vrais clients par période (chaque appareil compté une fois)
-  let vsSel = 'yesterday';
+  let vsSel = 'all';
   VIEWS.visits = async (v) => {
     setTitle('Fréquentation', zoneObj().name);
     const d = await api('/attendance?' + zq());
@@ -2408,22 +2440,35 @@
     const draw = () => {
       const q = d.periods.find((x) => x.key === vsSel) || d.periods[0], multi = q.days > 1, lo = q.loyalty, lt = Math.max(1, lo.once + lo.some + lo.often);
       const mx = Math.max(1, ...d.days.map((x) => x.devices));
-      v.innerHTML = `<p class="note mb-12">Chaque appareil est compté <b>une seule fois</b> par période, même s’il s’est reconnecté plusieurs fois.</p>
-        <div class="chips">${d.periods.map((x) => `<button class="chip ${x.key === q.key ? 'on' : ''}" data-vs="${x.key}">${esc(x.label)}</button>`).join('')}</div>
+      v.innerHTML = `<p class="note mb-12">Chaque appareil venu sur le Wi-Fi est compté <b>une seule fois</b> par période, avec ou sans code.</p>
+        <div class="chips">${[...d.periods].sort((a, b) => (b.key === 'all') - (a.key === 'all')).map((x) => `<button class="chip ${x.key === q.key ? 'on' : ''}" data-vs="${x.key}">${esc(x.label)}</button>`).join('')}</div>
         <div class="kpi hero mb-12" style="text-align:center"><div class="fine">${esc(q.label)} · ${q.from === q.to ? fd(q.from) : fd(q.from) + ' → ' + fd(q.to)}</div>
-          <b class="fs-26">${N(q.devices)}</b><div class="fine">clients différents</div></div>
+          <b class="fs-26">${N(q.total)}</b><div class="fine">appareils différents : ${N(q.devices)} avec un code · ${N(q.potential + q.lapsed)} sans code</div></div>
         <div class="kpis">
           <div class="kpi"><small>Codes ou comptes</small><b>${N(q.codes)}</b><span>différents</span></div>
-          <div class="kpi"><small>Nouveaux</small><b>${N(q.new)}</b><span>${N(q.back)} déjà venus</span></div>
+          <div class="kpi"><small>Nouveaux clients</small><b>${N(q.new)}</b><span>${N(q.back)} déjà venus</span></div>
           <div class="kpi"><small>Pic simultané</small><b>${q.peak == null ? '—' : N(q.peak)}</b><span>en même temps</span></div>
           ${multi ? `<div class="kpi"><small>Visites</small><b>${N(q.visits)}</b><span>moyenne ${(q.visits / q.days).toLocaleString('fr-FR', { maximumFractionDigits: q.visits / q.days < 10 ? 1 : 0 })} / jour</span></div>` : ''}
         </div>
-        ${multi && q.devices ? `<div class="sec-title">Combien de jours chaque client est venu</div><div class="list">${[['1 seul jour', lo.once], ['2 à 4 jours', lo.some], ['5 jours ou plus (habitués)', lo.often]].map(([l, n]) =>
+        ${q.key === 'all' ? `<p class="note">${N(d.used_codes)} codes utilisés en tout${d.used_since ? ' depuis le ' + fd(d.used_since) : ''} · ${N(q.buyers)} numéros différents ont acheté sans passer par un vendeur.</p>` : ''}
+        <div class="sec-title">Avec ou sans code</div><div class="list">${[['Clients avec un code', q.devices, 'connectés avec un code ou un compte', ''], ['Clients potentiels', q.potential, 'venus sans jamais prendre de code' + (q.tries ? ' · dont ' + N(q.tries) + ' en essai gratuit' : ''), 'new'], ['Clients revenus sans code', q.lapsed, 'ont déjà pris un code, à relancer', 'back']].map(([l, n, t, k]) =>
+          `<div class="item" ${k && n ? `data-pp="${k}"` : 'style="cursor:default"'}><div class="tx"><b>${l}</b><span>${t}</span></div><b>${N(n)}</b>${k && n ? `<span class="chev">${I('chev')}</span>` : ''}</div>`).join('')}</div>
+        <p class="note">Pas comptés : ${N(q.free)} appareils en accès libre, ${N(q.own)} antennes ou routeurs à nous.</p>
+        ${multi && q.devices ? `<div class="sec-title">Combien de jours les clients avec code sont venus</div><div class="list">${[['1 seul jour', lo.once], ['2 à 4 jours', lo.some], ['5 jours ou plus (habitués)', lo.often]].map(([l, n]) =>
           `<div class="item"><div class="tx"><b>${l}</b><span>${Math.round(n / lt * 100)} % des clients</span></div><b>${N(n)}</b></div>`).join('')}</div>` : ''}
-        <div class="sec-title">Jour par jour (60 jours)</div>
+        <div class="sec-title">Clients avec un code, jour par jour (60 jours)</div>
         <div style="display:flex;align-items:flex-end;gap:1px;height:110px">${d.days.map((x) => `<div style="flex:1;background:var(--c1, #0e5a49);opacity:${x.d === d.today ? .55 : 1};height:${Math.max(x.devices ? 2 : 0, x.devices / mx * 100)}%;border-radius:2px 2px 0 0"></div>`).join('')}</div>
         <div class="list mt-10">${d.days.slice().reverse().filter((x) => x.devices).slice(0, 31).map((x) => `<div class="item"><div class="tx"><b>${fd(x.d)}</b><span>${N(x.codes)} codes · ${N(x.new)} nouveaux${x.peak != null ? ' · pic ' + N(x.peak) : ''}</span></div><b>${N(x.devices)}</b></div>`).join('') || '<p class="note">Pas encore de données.</p>'}</div>
-        <p class="note mt-10">Clients différents = appareils différents (téléphones, ordinateurs, télévisions). Une personne avec 2 appareils compte 2. Visites : un client venu 3 jours = 3 visites.${d.since ? ' Historique depuis le ' + fd(d.since) + '.' : ''}</p>`;
+        <p class="note mt-10">On compte des appareils (téléphones, ordinateurs, télévisions). Une personne avec 2 appareils compte 2. ${q.priv ? N(q.priv) + ' de ces clients ont une adresse « privée » : si leur téléphone la change, la même personne peut être comptée deux fois. ' : ''} Visites : un client venu 3 jours = 3 visites.${d.since ? ' Historique depuis le ' + fd(d.since) + '.' : ''}</p>`;
+      $$('[data-pp]', v).forEach((b) => { b.onclick = async () => {
+        try {
+          const back1 = b.dataset.pp === 'back', r = (await api(`/attendance/people?${zq()}&from=${q.from}&to=${q.to}`)).list.filter((x) => !!x.code_last === back1);
+          const DT = { phone: 'Téléphone', tablet: 'Tablette', pc: 'Ordinateur', tv: 'Télévision' };
+          sheet(`<h2>${back1 ? 'Clients revenus sans code' : 'Clients potentiels'}</h2><div class="sub">${esc(q.label)} · les plus assidus d'abord</div>
+            <div class="list">${r.map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(x.name || [DT[x.dt], x.brand].filter(Boolean).join(' ') || 'Appareil')}${x.here ? ' <span class="badge b-ok">ici maintenant</span>' : ''}</b>
+              <span>${esc(x.mac)}${x.try ? ' · essai gratuit' : ''}</span><span>${x.days} jour${x.days > 1 ? 's' : ''} · dernier passage ${fd(x.last)}${x.code_last ? ' · dernier code ' + fd(x.code_last) : ''}</span></div></div>`).join('') || '<p class="note">Personne.</p>'}</div>
+            <div class="stack mt-10"><button class="btn ghost" data-x>Fermer</button></div>`, () => {});
+        } catch (e) { oops(e); } }; });
       $$('[data-vs]', v).forEach((b) => { b.onclick = () => { vsSel = b.dataset.vs; draw(); }; });
     };
     draw();
