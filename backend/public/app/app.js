@@ -2477,7 +2477,8 @@
           ${multi ? `<div class="kpi"><small>Visites</small><b>${N(q.visits)}</b><span>moyenne ${(q.visits / q.days).toLocaleString('fr-FR', { maximumFractionDigits: q.visits / q.days < 10 ? 1 : 0 })} / jour</span></div>` : ''}
         </div>
         ${q.key === 'all' ? `<p class="note">${N(d.used_codes)} codes utilisés en tout${d.used_since ? ' depuis le ' + fd(d.used_since) : ''} · ${N(q.buyers)} numéros différents ont acheté sans passer par un vendeur.</p>` : ''}
-        <div class="sec-title">Avec ou sans code</div><div class="list">${[['Clients avec un code', q.devices, 'connectés avec un code ou un compte', ''], ['Clients potentiels', q.potential, 'venus sans jamais prendre de code' + (q.tries ? ' · dont ' + N(q.tries) + ' en essai gratuit' : ''), 'new'], ['Clients revenus sans code', q.lapsed, 'ont déjà pris un code, à relancer', 'back']].map(([l, n, t, k]) =>
+        ${q.promo_all ? `<p class="note mt-10">Promo gratuite : ${N(q.promo_all)} appareils en ont profité, <b>${N(q.promo_won)}</b> ont aussi pris un code payant (${Math.round(q.promo_won / q.promo_all * 100)} %).</p>` : ''}
+        <div class="sec-title">Avec ou sans code</div><div class="list">${[['Clients avec un code', q.devices, 'connectés avec un code ou un compte', ''], ['Clients potentiels', q.potential, 'jamais pris de code payant' + (q.promo ? ' · ' + N(q.promo) + ' avec une promo' : '') + (q.tries ? ' · ' + N(q.tries) + ' en essai' : ''), 'new'], ['Clients revenus sans code', q.lapsed, 'ont déjà pris un code, à relancer', 'back']].map(([l, n, t, k]) =>
           `<div class="item" ${k && n ? `data-pp="${k}"` : 'style="cursor:default"'}><div class="tx"><b>${l}</b><span>${t}</span></div><b>${N(n)}</b>${k && n ? `<span class="chev">${I('chev')}</span>` : ''}</div>`).join('')}</div>
         <p class="note">Pas comptés : ${N(q.free)} appareils en accès libre, ${N(q.own)} antennes ou routeurs à nous.</p>
         ${multi && q.devices ? `<div class="sec-title">Combien de jours les clients avec code sont venus</div><div class="list">${[['1 seul jour', lo.once], ['2 à 4 jours', lo.some], ['5 jours ou plus (habitués)', lo.often]].map(([l, n]) =>
@@ -2492,7 +2493,7 @@
           const DT = { phone: 'Téléphone', tablet: 'Tablette', pc: 'Ordinateur', tv: 'Télévision' };
           sheet(`<h2>${back1 ? 'Clients revenus sans code' : 'Clients potentiels'}</h2><div class="sub">${esc(q.label)} · les plus assidus d'abord</div>
             <div class="list">${r.map((x) => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(x.name || [DT[x.dt], x.brand].filter(Boolean).join(' ') || 'Appareil')}${x.here ? ' <span class="badge b-ok">ici maintenant</span>' : ''}</b>
-              <span>${esc(x.mac)}${x.try ? ' · essai gratuit' : ''}</span><span>${x.days} jour${x.days > 1 ? 's' : ''} · dernier passage ${fd(x.last)}${x.code_last ? ' · dernier code ' + fd(x.code_last) : ''}</span></div></div>`).join('') || '<p class="note">Personne.</p>'}</div>
+              <span>${esc(x.mac)}${x.promo ? ' · promo gratuite' : ''}${x.try ? ' · essai gratuit' : ''}</span><span>${x.days} jour${x.days > 1 ? 's' : ''} · dernier passage ${fd(x.last)}${x.code_last ? ' · dernier code ' + fd(x.code_last) : ''}</span></div></div>`).join('') || '<p class="note">Personne.</p>'}</div>
             <div class="stack mt-10"><button class="btn ghost" data-x>Fermer</button></div>`, () => {});
         } catch (e) { oops(e); } }; });
       $$('[data-vs]', v).forEach((b) => { b.onclick = () => { vsSel = b.dataset.vs; draw(); }; });

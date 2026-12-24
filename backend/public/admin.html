@@ -437,7 +437,7 @@ th:first-child,th:last-child{border-radius:0}
       <div class="card" id="vsDays"></div>
       <div class="card"><h3>Comment lire ces chiffres</h3><div class="muted" style="line-height:1.6">
         • <b>Clients différents</b> : nombre d'appareils différents (téléphones, ordinateurs, télévisions) connectés avec un code ou un compte.<br>
-        • <b>Clients potentiels</b> : venus sur le Wi-Fi sans jamais prendre de code. La liste se trouve dans WiFi Pro, Plus › Fréquentation. Les accès libres et nos antennes ne sont pas comptés.<br>
+        • <b>Clients potentiels</b> : venus sur le Wi-Fi sans jamais prendre de code payant (essai gratuit et codes de promo gratuits compris). La liste se trouve dans WiFi Pro, Plus › Fréquentation. Les accès libres et nos antennes ne sont pas comptés.<br>
         • <b>Codes ou comptes différents</b> : clients qui ont payé ou utilisé un code. Une personne avec un téléphone et un ordinateur sur le même code compte 1 code mais 2 appareils.<br>
         • <b>Visites</b> : un appareil venu 3 jours compte 3 visites, mais 1 seul client. Les reconnexions dans la même journée ne comptent pas.<br>
         • <b>Pic simultané</b> : le plus grand nombre de clients connectés en même temps (gardé 30 jours).<br>
@@ -1581,7 +1581,7 @@ function renderVisits() {
     <div class="grid minis">
       ${box('Total venus sur le Wi-Fi', nf(p.total), 'appareils, chacun compté une fois')}
       ${box('Clients avec un code', nf(p.devices), 'connectés avec un code ou un compte')}
-      ${box('Clients potentiels', nf(p.potential), 'jamais pris de code' + (p.tries ? ' · dont ' + nf(p.tries) + ' en essai gratuit' : ''))}
+      ${box('Clients potentiels', nf(p.potential), 'jamais pris de code payant' + (p.promo ? ' · ' + nf(p.promo) + ' avec une promo' : '') + (p.tries ? ' · ' + nf(p.tries) + ' en essai' : ''))}
       ${box('Clients revenus sans code', nf(p.lapsed), 'ont déjà pris un code : à relancer')}
       ${box('Codes ou comptes différents', nf(p.codes), 'utilisés dans la période')}
       ${box('Nouveaux clients', nf(p.new), 'jamais venus avant · ' + nf(p.back) + ' déjà venus')}

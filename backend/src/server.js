@@ -4767,8 +4767,14 @@ app.get('/api/admin/bw-live', async (req, res) => {
 });
 // Fréquentation : un CLIENT = un appareil connecté avec un code ou un compte ; un CLIENT POTENTIEL = venu sur le Wi-Fi sans jamais
 // avoir pris de code ; « revenu sans code » = déjà client, mais sans code pendant la période. Classement de chaque passage :
-// essai gratuit (try), accès libre (free), nos antennes et routeurs (own), vu sans code (none : portail ouvert, voisin…).
-const seenCte = (own) => `cs as (select s.day, s.mac, s.login, case when s.login ~* '^T-' then 'try' when s.login not like 'dev:%' then 'code'
+// essai gratuit (try), code gratuit d'une promo (promo : pas un client payant), accès libre (free), nos antennes et routeurs (own), vu sans code (none : portail ouvert, voisin…).
+// codes gratuits : ceux des promos ; et, si la promo a été effacée depuis, un code vu sur 15 appareils ou plus le même jour
+const FREE_CODES = `select upper(code) c from tickets where zone_id=$1 and promo_id is not null and code is not null
+    union select upper(code) from promos where zone_id=$1 and code is not null
+    union select upper(pc.code) from promo_claims pc join promos o on o.id=pc.promo_id where o.zone_id=$1
+    union select upper(login) from client_seen where zone_id=$1 and login not like 'dev:%' group by day, upper(login) having count(distinct mac) >= 15`;
+const seenCte = (own) => `fc as materialized (${FREE_CODES}), cs as materialized (select s.day, s.mac, s.login, case when s.login ~* '^T-' then 'try'
+    when s.login not like 'dev:%' then case when upper(s.login) in (select c from fc) then 'promo' else 'code' end
     when s.mac = any(${own}::text[]) then 'own' when exists (select 1 from device_access d where d.zone_id=s.zone_id and upper(d.mac)=s.mac and d.kind='bypass') then 'free' else 'none' end cat
   from client_seen s where s.zone_id=$1)`;
 // adresses de nos équipements, avec leurs variantes Wi-Fi (bit « privé » et 2e réseau des TP-Link)
@@ -4804,10 +4810,10 @@ app.get('/api/admin/attendance', async (req, res) => {
     const [{ rows: agg }, { rows: loy }, { rows: pk }, { rows: days }, { rows: buy }, { rows: [used] }] = await Promise.all([
       db.query(`with ${seenCte('$5')}, fs as (select mac, min(day) f from cs where cat='code' group by mac),
         per as (select p.k, p.f, s.mac, s.day, s.login, s.cat from ${PER} join cs s on s.day between p.f and p.e),
-        m as (select k, per.mac, bool_or(fs.mac is not null) ever, bool_or(cat='code') code, bool_or(cat='try') try, bool_or(cat='free') free, bool_or(cat='own') own from per left join fs on fs.mac=per.mac group by k, per.mac)
+        m as (select k, per.mac, bool_or(fs.mac is not null) ever, bool_or(cat='code') code, bool_or(cat='try') try, bool_or(cat='promo') promo, bool_or(cat='free') free, bool_or(cat='own') own from per left join fs on fs.mac=per.mac group by k, per.mac)
         select x.*, y.codes, y.visits, y.new from
-          (select k, count(*) filter (where code)::int devices, count(*) filter (where not code and ever and not free and not own)::int lapsed, count(*) filter (where not ever and try and not free and not own)::int tries, count(*) filter (where not code and free)::int free,
-                  count(*) filter (where not code and not free and own)::int own, count(*) filter (where not ever and not try and not free and not own)::int nocode,
+          (select k, count(*) filter (where code)::int devices, count(*) filter (where not code and ever and not free and not own)::int lapsed, count(*) filter (where not ever and try and not promo and not free and not own)::int tries, count(*) filter (where not ever and promo and not free and not own)::int promo, count(*) filter (where promo)::int promo_all, count(*) filter (where promo and code)::int promo_won, count(*) filter (where not code and free)::int free,
+                  count(*) filter (where not code and not free and own)::int own, count(*) filter (where not ever and not try and not promo and not free and not own)::int nocode,
                   count(*) filter (where code and substr(mac, 2, 1) in ('2','6','A','E'))::int priv from m group by k) x
           left join (select per.k, count(distinct per.login)::int codes, count(distinct (per.day, per.mac))::int visits, count(distinct per.mac) filter (where fs.f >= per.f)::int as new
                        from per join fs on fs.mac=per.mac where per.cat='code' group by per.k) y on y.k=x.k`, args),
@@ -4823,7 +4829,7 @@ app.get('/api/admin/attendance', async (req, res) => {
       // acheteurs : numéros différents dont l'achat a réussi (hors vendeurs, qui mettent souvent leur propre numéro)
       db.query(`select p.k, count(distinct right(regexp_replace(y.phone, '\\D', '', 'g'), 10))::int n from ${PER} join payments y on y.zone_id=$1 and y.status='success' and y.reseller_id is null
           and length(regexp_replace(y.phone, '\\D', '', 'g')) >= 8 and (p.k='all' or (coalesce(y.completed_at, y.created_at) at time zone '${tz}')::date between p.f and p.e) group by p.k`, args.slice(0, 4)),
-      db.query(`select count(*)::int n, to_char(min(first_used_at at time zone '${tz}'), 'YYYY-MM-DD') d from tickets where zone_id=$1 and first_used_at is not null`, [zone]),
+      db.query(`select count(*)::int n, to_char(min(first_used_at at time zone '${tz}'), 'YYYY-MM-DD') d from tickets where zone_id=$1 and first_used_at is not null and promo_id is null`, [zone]),
     ]);
     const by = (rows) => Object.fromEntries(rows.map((x) => [x.k, x]));
     const A = by(agg), L = by(loy), K = by(pk), B = by(buy);
@@ -4831,7 +4837,8 @@ app.get('/api/admin/attendance', async (req, res) => {
       const a = A[k] || {}, n = Math.round((D(to) - D(from)) / 864e5) + 1;
       return { key: k, label, from, to, days: n, devices: a.devices || 0, codes: a.codes || 0, visits: a.visits || 0, new: a.new || 0,
         back: Math.max(0, (a.devices || 0) - (a.new || 0)), peak: K[k]?.peak ?? null, buyers: B[k]?.n || 0,
-        lapsed: a.lapsed || 0, potential: (a.tries || 0) + (a.nocode || 0), total: (a.devices || 0) + (a.lapsed || 0) + (a.tries || 0) + (a.nocode || 0),
+        lapsed: a.lapsed || 0, potential: (a.tries || 0) + (a.promo || 0) + (a.nocode || 0), total: (a.devices || 0) + (a.lapsed || 0) + (a.tries || 0) + (a.promo || 0) + (a.nocode || 0),
+        promo: a.promo || 0, promo_all: a.promo_all || 0, promo_won: a.promo_won || 0,
         tries: a.tries || 0, free: a.free || 0, nocode: a.nocode || 0, own: a.own || 0, priv: a.priv || 0,
         loyalty: L[k] ? { once: L[k].once, some: L[k].some, often: L[k].often } : { once: 0, some: 0, often: 0 } };
     }), days });
@@ -4844,7 +4851,7 @@ app.get('/api/admin/attendance/people', async (req, res) => {
     if (!UUID.test(String(zone || '')) || !okD(from) || !okD(to)) return res.status(400).json({ error: 'Période invalide' });
     const [{ rows }, { rows: [st] }] = await Promise.all([
       db.query(`with ${seenCte('$4')}, ever as (select mac, max(day) d from cs where cat='code' group by mac)
-        select s.mac, to_char(min(s.day), 'YYYY-MM-DD') first, to_char(max(s.day), 'YYYY-MM-DD') last, count(distinct s.day)::int days, bool_or(s.cat='try') try,
+        select s.mac, to_char(min(s.day), 'YYYY-MM-DD') first, to_char(max(s.day), 'YYYY-MM-DD') last, count(distinct s.day)::int days, bool_or(s.cat='try') try, bool_or(s.cat='promo') promo,
                to_char(max(e.d), 'YYYY-MM-DD') code_last
           from cs s left join ever e on e.mac=s.mac where s.day between $2 and $3 group by s.mac
         having not bool_or(s.cat in ('code','free','own')) order by count(distinct s.day) desc, max(s.day) desc, s.mac limit 500`, [zone, from, to, await ownMacs(zone)]),
@@ -4895,7 +4902,7 @@ app.get('/api/admin/live', async (req, res) => {
                   from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
                   left join usage_hourly u on u.zone_id=$1 and u.hour=h group by h order by h`, [zone]),
       db.query('select kind, up from equipments where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
-      db.query("select count(distinct c.mac)::int n, count(distinct c.login)::int codes from client_seen c join zones z on z.id=c.zone_id where c.zone_id=$1 and c.login not like 'dev:%' and c.login !~* '^T-' and c.day = (now() at time zone coalesce((select tz from (values " + Object.entries(TIMEZONES).map(([k, v]) => "('" + k + "','" + v + "')").join(',') + ") t(c, tz) where t.c = z.country), 'Africa/Abidjan'))::date", [zone]).catch(() => ({ rows: [{}] })),
+      db.query("select count(distinct c.mac)::int n, count(distinct c.login)::int codes from client_seen c join zones z on z.id=c.zone_id where c.zone_id=$1 and c.login not like 'dev:%' and c.login !~* '^T-' and upper(c.login) not in (" + FREE_CODES + ") and c.day = (now() at time zone coalesce((select tz from (values " + Object.entries(TIMEZONES).map(([k, v]) => "('" + k + "','" + v + "')").join(',') + ") t(c, tz) where t.c = z.country), 'Africa/Abidjan'))::date", [zone]).catch(() => ({ rows: [{}] })),
     ]);
     const net = { main: 1, equip: eqs.length, ap: eqs.filter((e) => e.kind === 'ap').length, antenna: eqs.filter((e) => e.kind === 'antenna').length,
       other: eqs.filter((e) => e.kind === 'other').length, up: eqs.filter((e) => e.up === true).length, down: eqs.filter((e) => e.up === false).length };
