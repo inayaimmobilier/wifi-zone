@@ -393,6 +393,7 @@
       <div class="card status tap" data-go="more" data-sub="router"><span class="dot ${online ? 'ok' : 'bad'}"></span><div class="t"><b>${online ? 'Routeur en ligne' : 'Routeur hors ligne'}</b>
         <span>${s ? `${esc(s.board || 'MikroTik')} · synchro ${ago(z.last_sync_at)}${wan}` : 'Jamais connecté'}</span></div>
         <span class="badge b-br">${N(s?.active)} connecté${(s?.active || 0) > 1 ? 's' : ''}</span></div>
+      <div id="hHealth"></div>
       <div class="kpis">
         <div class="kpi hero tap" data-go="sales" data-days="1"><small>Ventes aujourd'hui</small><b>${F(k.today_gross)}</b><span>${N(k.today_tickets)} vente${k.today_tickets > 1 ? 's' : ''}</span></div>
         <div class="kpi tap" data-go="sales" data-days="7"><small>7 jours</small><b>${F(k.week_gross)}</b></div>
@@ -413,6 +414,7 @@
       <div class="list">${(st.stock || []).filter((p) => p.active).map((p) => { const pc = Math.min(100, Math.round(p.free / (st.stock_target || 60) * 100));
         return `<div class="item" data-go="codes" data-filter="available" data-pricing="${p.id}"><div class="av">${I('tag')}</div><div class="tx"><b>${esc(p.label)}</b><div class="prog"><div style="width:${pc}%;background:${p.free < 10 ? 'var(--bad)' : 'var(--brand2)'}"></div></div></div>
           <div class="rt"><b>${N(p.free)}</b><span class="note">${F(p.price)}</span></div></div>`; }).join('') || emptyBox('tag', 'Aucun forfait')}</div>`;
+    api('/health?' + zq()).then((h) => { const o = $('#hHealth', v); if (o) { o.innerHTML = `<div class="card status tap mb-12" id="hhc"><span class="dot ${h.level}"></span><div class="t"><b>Santé du réseau : ${HL[h.level].toLowerCase()}</b><span>${h.bad + h.warn ? esc(h.checks[0].title) + (h.bad + h.warn > 1 ? ` · et ${h.bad + h.warn - 1} autre(s) point(s)` : '') : 'Aucun signe de panne à venir'}</span></div><span class="chev">${I('chev')}</span></div>`; $('#hhc', o).onclick = () => go('more', 'health'); } }).catch(() => {});
     v.onclick = async (e) => {
       const b = e.target.closest('[data-qa]'); if (!b) return;
       const q = b.dataset.qa;
@@ -860,6 +862,7 @@
           itk('ads', 'tag', 'Portail & publicités', 'Bannières, plein écran, vidéos', 'pub image video'),
           itk('qr', 'store', 'QR codes', 'De la zone, du Wi-Fi, du site : afficher ou imprimer', 'scanner imprimer')])}
         ${sec('Réseau', [
+          itk('health', 'shield', 'Santé du réseau', 'Ce qui va bien, ce qui faiblit, quoi faire avant la panne', 'etat sante surveiller prevenir panne bug proactif verifier'),
           itk('router', 'router', 'Routeur', 'État, sauvegarde, commandes à distance', 'mikrotik redemarrer'),
           itk('aploc', 'wifi', 'Localiser un point d’accès', 'Sur quelle antenne suis-je ? Emplacement et photo de chaque antenne', 'antenne bssid mac emplacement photo trouver ou'),
           itk('linediag', 'gauge', 'Diagnostic de ligne', 'Ligne lente ? Le routeur mesure câbles et liens à distance', 'lent lenteur cable vitesse perte ping antenne video'),
@@ -2318,6 +2321,29 @@
   const LD_COL = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', off: 'var(--muted)', info: 'inherit' };
   const LD_TXT = { ok: 'Bon', warn: 'À surveiller', bad: 'Problème', off: 'Vide' };
   const ldMs = (x) => (x == null ? '—' : String(x).replace('.', ',') + ' ms');
+  // Santé du réseau : ce qui faiblit, avant la panne, avec la mesure à prendre
+  const HL = { ok: 'Bonne', warn: 'À surveiller', bad: 'Action nécessaire' };
+  let hTimer = 0;
+  VIEWS.health = async (v) => {
+    clearTimeout(hTimer);
+    setTitle('Santé du réseau', zoneObj().name);
+    const h = await api('/health?' + zq()), todo = h.checks.filter((c) => c.level === 'bad' || c.level === 'warn'), rest = h.checks.filter((c) => !todo.includes(c));
+    const B = { ok: ['b-ok', 'bon'], warn: ['b-warn', 'à surveiller'], bad: ['b-bad', 'à régler'], info: ['b-mu', 'à savoir'] };
+    const row = (c) => `<div class="item" ${c.go ? `data-go="more" data-sub="${c.go}"` : 'style="cursor:default"'}><div class="tx wsn"><b class="wsn">${esc(c.title)} <span class="badge ${B[c.level][0]}">${B[c.level][1]}</span></b>
+      <span style="white-space:normal">${esc(c.text)}</span>${c.action ? `<span style="white-space:normal;color:var(--ink);margin-top:4px">👉 ${esc(c.action)}</span>` : ''}</div>${c.go ? `<span class="chev">${I('chev')}</span>` : ''}</div>`;
+    const inc = h.days.reduce((s, d) => s + d.cuts + d.aps + d.reboots, 0);
+    v.innerHTML = `${back()}<div class="card mb-12" style="border-left:4px solid ${LD_COL[h.level]}"><b class="fs-26">${HL[h.level]}</b>
+        <div class="note">${todo.length ? `${N(todo.length)} point(s) à traiter avant que les clients se plaignent.` : 'Aucun signe de panne à venir.'}${h.measured_at ? ' Lignes mesurées ' + dt(h.measured_at) + '.' : ''}</div></div>
+      <button class="btn mb-12" id="hGo" ${h.measuring ? 'disabled' : ''}>${h.measuring ? 'Mesure en cours sur le routeur…' : 'Vérifier maintenant'}</button>
+      ${todo.length ? `<div class="sec-title">À faire</div><div class="list">${todo.map(row).join('')}</div>` : ''}
+      <div class="sec-title mt-14">Tout ce qui est surveillé</div>${[...new Set(rest.map((c) => c.area))].map((a) => `<div class="fine mt-10">${esc(a)}</div><div class="list">${rest.filter((c) => c.area === a).map(row).join('')}</div>`).join('')}
+      <div class="sec-title mt-14">Incidents des 7 derniers jours</div>
+      <div class="list">${inc ? h.days.slice().reverse().filter((d) => d.cuts + d.aps + d.reboots).map((d) => `<div class="item" data-go="more" data-sub="alerts"><div class="tx"><b>${dayFr(d.d)}</b><span>${[[d.cuts, 'coupure(s) Internet'], [d.aps, 'antenne(s) tombée(s)'], [d.reboots, 'redémarrage(s)']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]).join(' · ')}</span></div><span class="chev">${I('chev')}</span></div>`).join('') : emptyBox('shield', 'Aucun incident.')}</div>
+      <p class="note mt-10">Le système contrôle tout seul toutes les 15 minutes et mesure les lignes toutes les 8 heures. Tu reçois une alerte dès qu'un signe de faiblesse apparaît.</p>`;
+    bindBack(v);
+    $('#hGo', v).onclick = async () => { try { await api('/linediag', { body: { zone: S.zone } }); toast('Demande envoyée au routeur ✓'); VIEWS.health(v); } catch (x) { oops(x); } };
+    if (h.measuring) hTimer = setTimeout(() => { if (S.sub === 'health' && !$('#sheet-layer').innerHTML) VIEWS.health(v).catch(() => {}); }, 5000);
+  };
   VIEWS.linediag = async (v) => {
     clearTimeout(ldTimer);
     setTitle('Diagnostic de ligne', zoneObj().name);

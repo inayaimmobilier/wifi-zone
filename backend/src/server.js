@@ -22,6 +22,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
 const cinetpay = require('./cinetpay');
+const { networkHealth, healthWarnings } = require('./health');
 const wave = require('./wave');
 const moneroo = require('./moneroo');
 const wavebiz = require('./wavebiz');
@@ -80,6 +81,9 @@ const migrated = (async () => {
        zone_id uuid not null references zones(id) on delete cascade,
        at timestamptz not null default now(), active integer not null)`,
     'create index if not exists router_samples_zone_at on router_samples(zone_id, at)',
+    // charge du routeur dans le temps (santé du réseau) : processeur % et mémoire libre %
+    'alter table router_samples add column if not exists cpu smallint',
+    'alter table router_samples add column if not exists mem_free smallint',
     // Alertes : une seule alerte ouverte par zone et par sujet
     `create table if not exists alerts (
        id bigserial primary key, zone_id uuid references zones(id) on delete cascade,
@@ -1982,8 +1986,9 @@ app.get('/api/router/sync', async (req, res) => {
     // Commandes à distance demandées dans le tableau de bord (en DERNIER : un redémarrage passe après tout le reste)
     await db.query("update router_commands set status='failed' where zone_id=$1 and status='sent' and sent_at < now() - interval '15 minutes'", [z.id]);
     const { rows: cmdsTodo } = await db.query(
-      "update router_commands set status='sent', sent_at=now() where zone_id=$1 and status='pending' returning id, kind, arg", [z.id]);
+      "update router_commands set status='sent', sent_at=now() where zone_id=$1 and status='pending' returning id, kind, arg, label", [z.id]);
     const cmdLines = [], rebootLines = [];   // déconnexions EN PREMIER (effet immédiat), redémarrage en tout dernier
+    const tailLines = [];   // mesures automatiques : après les codes
     for (const c of cmdsTodo.sort((a, b) => (a.kind === 'reboot') - (b.kind === 'reboot') || a.id - b.id)) {
       const ack = `/tool fetch url="${PUBLIC_URL}/api/router/cmd-ack?zone=${z.id}&token=${z.router_token}&id=${c.id}" mode=https check-certificate=yes output=none`;
       if (c.kind === 'kick' && MAC_RE.test(c.arg || ''))
@@ -2006,7 +2011,7 @@ app.get('/api/router/sync', async (req, res) => {
           `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
       else if (c.kind === 'linediag')
         // Diagnostic de ligne demandé depuis le tableau de bord : le routeur mesure lui-même la qualité de chaque ligne
-        cmdLines.push(lineDiagScript(z, c.id, eqIps));
+        (c.label === AUTO_DIAG ? tailLines : cmdLines).push(lineDiagScript(z, c.id, eqIps));
       else if (c.kind === 'backup')
         cmdLines.push(`:do { /system script run wz-sauvegarde; ${ack}; :log info "sync-tickets : sauvegarde demandee depuis le tableau de bord" } on-error={ :log warning "sync-tickets : sauvegarde impossible" }`);
       else if (c.kind === 'reboot')
@@ -2068,7 +2073,7 @@ app.get('/api/router/sync', async (req, res) => {
       lines.push(runIfExists(`:foreach i in=[/interface wifi find] do={ :if ([/interface wifi get $i configuration.ssid] != "${z.ssid}") do={ /interface wifi set $i configuration.ssid="${z.ssid}"; :log info "sync-tickets : nom du Wi-Fi change" } }`));
       lines.push(runIfExists(`:foreach i in=[/interface wireless find] do={ :if ([/interface wireless get $i ssid] != "${z.ssid}") do={ /interface wireless set $i ssid="${z.ssid}" } }`));
     }
-    res.type('text/plain').send([lines[0], ...cmdLines, ...lines.slice(1), ...rebootLines].join('\n') + '\n');
+    res.type('text/plain').send([lines[0], ...cmdLines, ...lines.slice(1), ...tailLines, ...rebootLines].join('\n') + '\n');
   } catch (e) {
     await client.query('rollback').catch(() => {});
     console.error('sync', e.message);
@@ -2829,7 +2834,8 @@ app.post('/api/router/report', express.text({ type: () => true, limit: '400kb' }
         free_mem=$6, total_mem=$7, version=$8, board=$9, sessions=$10, serial=coalesce($11, router_status.serial), identity=$12`,
       [z.id, active, int(kv.users), uptime, int(kv.cpu), int(kv.free), int(kv.total),
        txt(kv.version, 40) || null, txt(kv.board, 40) || null, JSON.stringify(sessions), serial, identity]);
-    await db.query('insert into router_samples(zone_id,active) values($1,$2)', [z.id, active]);
+    const pct = (v) => (v == null || !Number.isFinite(v) ? null : Math.max(0, Math.min(100, Math.round(v))));
+    await db.query('insert into router_samples(zone_id,active,cpu,mem_free) values($1,$2,$3,$4)', [z.id, active, pct(int(kv.cpu)), int(kv.total) > 0 && int(kv.free) != null ? pct(int(kv.free) / int(kv.total) * 100) : null]);
     await db.query('update router_status set hosts=$2, policy=coalesce($3, policy), leases=$4, ntp=coalesce($5, ntp), backup_at=coalesce($6, backup_at), wan=$7, bypassed=$8 where zone_id=$1',
       [z.id, JSON.stringify(hosts), kv.pol ? txt(kv.pol, 80) : null, JSON.stringify(leases), txt(kv.ntp, 40) || null, txt(kv.bk, 40) || null,
        ['0', '1', '2'].includes(kv.wan) ? kv.wan : null, JSON.stringify(byp)]);
@@ -3004,6 +3010,18 @@ async function clear(z, kind, message) {
   if (rowCount && message) await notify(`🟢 ${z.name} : ${message}`, z.id);
 }
 
+// Santé du réseau : contrôle toutes les 15 min, alerte AVANT la panne ; mesure des lignes toutes les 8 h, hors achat en cours
+const HEALTH_AT = new Map();
+async function healthWatch(z) {
+  if (Date.now() - (HEALTH_AT.get(z.id) || 0) < 15 * 60_000) return;
+  HEALTH_AT.set(z.id, Date.now());
+  const h = await networkHealth(db, z.id); if (!h) return;
+  for (const { g, msg } of healthWarnings(h)) { if (msg) await raise(z, 'sante:' + g, 'warn', msg); else await clear(z, 'sante:' + g); }
+  await db.query(`insert into router_commands(zone_id, kind, label) select $1, 'linediag', $2
+     where not exists (select 1 from line_diags where zone_id=$1 and at > now() - interval '8 hours')
+       and not exists (select 1 from router_commands where zone_id=$1 and kind='linediag' and (status in ('pending','sent') or created_at > now() - interval '8 hours'))
+       and not exists (select 1 from payments where zone_id=$1 and status='pending' and created_at > now() - interval '5 minutes')`, [z.id, AUTO_DIAG]);
+}
 const OFFLINE_MIN = Number(process.env.ALERT_OFFLINE_MIN || 5);
 const LOW_STOCK = Number(process.env.ALERT_LOW_STOCK || 5);
 async function monitor() {
@@ -3036,6 +3054,7 @@ async function monitor() {
         else if (e.up) await clear(z, 'eq:' + e.id, `${what} « ${e.name} » répond de nouveau.`);
       }
     }
+    if (!off) await healthWatch(z).catch((e) => console.error('santé', e.message));
     if (n.n) await raise(z, 'paid_no_stock', 'bad', `${n.n} client(s) ont payé sans recevoir de ticket : ouvre le tableau de bord pour leur en attribuer un.`);
     else await clear(z, 'paid_no_stock');
   }
@@ -5096,6 +5115,7 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
   rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Équipement inconnu' });
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
+const AUTO_DIAG = 'Diagnostic automatique';
 const CMD_LABEL = { kick_oldest: 'Limite d\'appareils : le plus ancien déconnecté', kick_dev: 'Forfait non permis sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant', linediag: 'Diagnostic de ligne' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
@@ -5231,6 +5251,14 @@ app.post('/api/admin/linediag', async (req, res) => {
   const id = dup ? dup.id : (await db.query("insert into router_commands(zone_id,kind,label) values($1,'linediag','Diagnostic de ligne') returning id", [zone])).rows[0].id;
   wake(zone);
   res.json({ id });
+});
+app.get('/api/admin/health', async (req, res) => {
+  try {
+    const zone = String(req.query.zone || ''); if (!UUID.test(zone)) return res.status(400).json({ error: 'Zone inconnue' });
+    const h = await networkHealth(db, zone); if (!h) return res.status(404).json({ error: 'Zone inconnue' });
+    const { rows: [c] } = await db.query("select 1 from router_commands where zone_id=$1 and kind='linediag' and status in ('pending','sent') and created_at > now() - interval '10 minutes'", [zone]);
+    res.set('Cache-Control', 'no-store').json({ ...h, measuring: !!c });
+  } catch (e) { console.error('health', e.message); res.status(500).json({ error: 'Santé du réseau indisponible' }); }
 });
 app.get('/api/admin/linediag', async (req, res) => {
   const zone = String(req.query.zone || '');
