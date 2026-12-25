@@ -965,6 +965,23 @@ render(FALLBACK);
     }).catch(function () {});
 })();
 
+/* Paiement fait pendant que la fenêtre était fermée : le code de cet appareil est prêt, on le connecte */
+(function () {
+  if (!SITE || !MAC) return;
+  var mac = MAC; try { mac = decodeURIComponent(MAC); } catch (e) {}
+  var x = new XMLHttpRequest(); x.open('GET', SITE + '/api/pay/mine?zone=' + ZONE + '&mac=' + encodeURIComponent(mac)); x.timeout = 8000;
+  x.onload = function () {
+    var d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+    if (!/^[A-Z0-9]{4,20}$/.test(d.code || '') || codeEl.value) return;
+    var b = document.createElement('div');
+    b.setAttribute('style', 'position:fixed;left:0;right:0;bottom:0;z-index:90;background:var(--card);border-top:3px solid var(--accent);padding:16px 16px 22px;text-align:center;box-shadow:0 -8px 30px rgba(0,0,0,.25)');
+    b.innerHTML = '<b style="font-size:19px">Paiement reçu : ton code est prêt</b><div style="font:700 30px/1.4 monospace;letter-spacing:.08em">' + d.code + '</div><button type="button" style="width:100%;min-height:52px;margin-top:8px;border:0;border-radius:10px;background:#0d5c46;color:#fff;font-family:inherit;font-size:18px;font-weight:700">Me connecter</button>';
+    b.querySelector('button').onclick = function () { codeEl.value = d.code; if (seConnecter()) document.login.submit(); };
+    document.body.appendChild(b);
+  };
+  x.send();
+})();
+
 /* Code déjà tapé sur cet appareil : on le propose */
 try { if (!codeEl.value) { var last = localStorage.getItem('dernier_code'); if (last) codeEl.placeholder = last; } } catch (e) {}
 </script>

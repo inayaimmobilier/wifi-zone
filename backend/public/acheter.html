@@ -204,7 +204,7 @@ const accMode = () => el('isAcc').checked;
 // ---- Site smartconnection.app (ouvert hors du portail du Wi-Fi et hors de l'application) : la page reprend tous les éléments
 // du portail : en-tête de la zone, annonce, service client, onglets Acheter / J'ai un code / Compte, aide, application, contact.
 // « Me connecter » passe par le portail du routeur (http://login.wifi) : il faut être sur le Wi-Fi de la zone.
-const SITE_MODE = !q.get('mac') && !/^https?:\/\//.test(login) && !window.Capacitor;
+const SITE_MODE = !q.get('suivre') && !q.get('mac') && !/^https?:\/\//.test(login) && !window.Capacitor;
 let MW = null; try { MW = localStorage.getItem('mwApp'); } catch (e) {}
 if (SITE_MODE && !MW && !q.has('offer') && !q.has('compte') && zoneId) location.replace('/?zone=' + encodeURIComponent(zoneId));
 const HS = 'http://10.10.0.1/login';   // adresse du routeur : marche même quand le téléphone ne trouve pas « login.wifi »
@@ -374,7 +374,7 @@ function renderOps() {
 el('ops').onclick = (e) => { const b = e.target.closest('[data-op]'); if (!b) return; OP = b.dataset.op; try { localStorage.setItem('mwOp', OP); } catch (x) {} renderOps(); };
 // fenêtre « Se connecter au Wi-Fi » d'Android ou d'iPhone : elle n'ouvre ni les applications (Wave) ni le Play Store
 const UA = navigator.userAgent;
-const CAPTIVE = !window.Capacitor && (/; wv\)/.test(UA) || (/iPhone|iPad|iPod/.test(UA) && !/Safari/.test(UA)));
+const CAPTIVE0 = !window.Capacitor && (/; wv\)/.test(UA) || (/iPhone|iPad|iPod/.test(UA) && !/Safari/.test(UA)));
 function copyBtn(id, text, done) {
   const b = el(id); if (!b) return;
   b.onclick = () => {
@@ -384,7 +384,9 @@ function copyBtn(id, text, done) {
     function fallback() { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy') ? ok() : (b.textContent = text); } catch (e) { b.textContent = text; } t.remove(); }
   };
 }
-const IOS_CNA = /iPhone|iPad|iPod/.test(UA) && !/Safari/.test(UA) && !window.Capacitor;
+const CAPTIVE = CAPTIVE0;
+const IOS_CNA0 = /iPhone|iPad|iPod/.test(UA) && !/Safari/.test(UA) && !window.Capacitor;
+const IOS_CNA = IOS_CNA0;
 // iPhone : la fenêtre Wi-Fi n'ouvre pas Safari. « Annuler » → « Utiliser sans Internet » la ferme sans couper le Wi-Fi.
 const LINK_HELP = IOS_CNA
   ? '<li>Touche « Copier le lien ».</li><li>Touche <b>« Annuler »</b> en haut à droite, puis <b>« Utiliser sans Internet »</b> (le Wi-Fi reste connecté).</li>' +
@@ -408,6 +410,7 @@ function autoCaptive(d) {
 function manStep(m, note) {
   el('payCard').hidden = true; el('man').hidden = false; el('plans').hidden = el('accBox').hidden = true;
   const n = NAME[m.op] || 'Wave', num = String(m.num || '').replace(/\D/g, '');
+  const CAPTIVE = CAPTIVE0 && !m.open, IOS_CNA = IOS_CNA0 && !m.open;   // internet ouvert : on essaie d'ouvrir Wave ici
   el('man').innerHTML = '<div class="big">Paiement ' + n + ' · ' + fcfa(m.amount) + '</div><p class="center muted" style="margin:0">' + esc(m.label) + '</p>' +
     '<ol class="steps">' + (m.url && CAPTIVE ? LINK_HELP + fcfa(m.amount) + '</b>.</li>'
       : m.url ? '<li>Touche « Ouvrir ' + n + ' » et paie <b>' + fcfa(m.amount) + '</b>.</li>'
@@ -418,6 +421,7 @@ function manStep(m, note) {
       : m.url ? '<a class="btn" id="mOpen" href="' + esc(m.url) + '" target="_blank" rel="noopener" style="text-decoration:none;background:' + (COLS[m.op] || COLS.wave) + '">Ouvrir ' + n + '</a>'
       : '<button class="btn" type="button" id="mCopy" style="background:' + (COLS[m.op] || COLS.wave) + '">Copier le numéro</button>') +
     (m.sent ? '<p class="center" style="color:var(--c1);font-weight:700">Capture envoyée ✓</p>' : '<label class="btn alt" for="mProof" style="margin-top:10px;text-align:center">Envoyer la capture du paiement</label><input id="mProof" type="file" accept="image/*" hidden>') +
+    (m.open && CAPTIVE0 && m.pin ? '<p class="center" style="margin:12px 0 0;font-size:14px">' + n + ' ne s\'ouvre pas ? Ferme cette fenêtre, ouvre <b>' + (IOS_CNA0 ? 'Safari' : 'Chrome') + '</b> et tape <b>' + location.host + '/' + esc(m.pin) + '</b></p>' : '') +
     '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || 'En attente de la vérification du gérant…') + '</p>' +
     '<div id="mClaim" class="center" style="margin:12px 0 0"></div>' +
     '<button class="btn" type="button" id="mDrop" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Annuler ce paiement</button>';
@@ -474,6 +478,54 @@ function claimBox(m) {
   };
   draw(); claimT = setInterval(draw, 1000);
 }
+// ---- Internet ouvert 10 min pour payer : le téléphone est encore bloqué par le portail (adresse du routeur connue)
+const PASS_OK = /^https?:\/\/[a-z0-9.-]+(:\d+)?\/login$/i.test(login) && !!q.get('mac');
+function passStep(m, note) {
+  clearTimeout(manT); clearInterval(claimT);
+  el('payCard').hidden = true; el('man').hidden = false; el('plans').hidden = el('accBox').hidden = true;
+  const n = NAME[m.op] || 'Wave', B = IOS_CNA ? 'Safari' : 'Chrome';
+  el('man').innerHTML = '<div class="big">Payer ' + fcfa(m.amount) + ' avec ' + n + '</div><p class="center muted" style="margin:0">' + esc(m.label) + '</p>' +
+    '<p class="center" style="margin:10px 0 4px">On t\'ouvre <b>internet pendant 10 minutes</b>, gratuitement, pour que tu puisses payer.</p>' +
+    '<div id="pPin"></div>' +
+    '<button class="btn" type="button" id="pGo" disabled style="background:' + (COLS[m.op] || COLS.wave) + '">Préparation…</button>' +
+    '<p class="center muted" id="mSt" style="margin:10px 0 0">' + (note || '') + '</p>' +
+    '<button class="btn" type="button" id="pOld" style="background:none;color:var(--muted);box-shadow:none;font-size:14px">Payer autrement</button>';
+  el('pOld').onclick = () => manStep(m);
+  fetch('/api/pay/pass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone: zoneId, ref: m.ref, mac: q.get('mac') }) })
+    .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ''); return d; })
+    .then((d) => {
+      const short = location.host + '/' + d.pin;
+      m.pin = d.pin; manSave(m);
+      if (!el('pPin')) return;
+      if (CAPTIVE) el('pPin').innerHTML = '<ol class="steps"><li>Touche le bouton bleu : internet s\'ouvre' + (IOS_CNA ? ', puis touche <b>« OK »</b> ou <b>« Terminé »</b> en haut.' : ' et cette fenêtre se ferme.') + '</li>' +
+        '<li>Ouvre <b>' + B + '</b> et tape :<br><b style="font-size:21px;word-break:break-word">' + esc(short) + '</b></li><li>' + n + ' s\'ouvre avec ' + fcfa(m.amount) + ' : paie.</li>' +
+        '<li><b>Rien d\'autre à faire</b> : ton téléphone se connecte tout seul.</li></ol><p class="center muted" style="margin:0 0 10px;font-size:14px">L\'adresse est copiée quand tu touches le bouton : tu peux la coller.</p>';
+      const go = () => {
+        if (CAPTIVE) { const t = document.createElement('textarea'); t.value = 'https://' + short; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (e) {} t.remove(); }
+        location.href = login + '?username=' + encodeURIComponent(d.code) + '&password=' + encodeURIComponent(d.code) + '&dst=' + encodeURIComponent(location.origin + '/w/' + d.code);
+      };
+      const until = Date.now() + Math.max(45, (d.wait_s || 20) * 2) * 1000;
+      const ready = () => { const b = el('pGo'); if (!b) return; b.disabled = false; b.textContent = 'Ouvrir internet et payer'; b.onclick = go; };
+      const poll = async () => {
+        if (!el('pGo')) return;
+        const r = await fetch('/api/promo/ready?zone=' + zoneId + '&code=' + d.code).then((x) => x.json()).catch(() => ({}));
+        if (r.ready) return ready();
+        if (Date.now() > until) { manStep(m, 'Internet n\'a pas pu s\'ouvrir tout seul : suis ces étapes.'); return; }
+        setTimeout(poll, 1500);
+      };
+      poll();
+    })
+    .catch((e) => { if (el('pGo')) manStep(m, e.message || undefined); });
+}
+// achat repris par son numéro court, dans le navigateur, avec internet : Wave s'ouvre, le code s'affiche au retour
+async function suivre(ref) {
+  const d = await fetch('/api/pay/suivre/' + encodeURIComponent(ref)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!d) return;
+  const m = { ref: d.ref, url: d.url, num: d.num, amount: d.amount, op: d.op, label: d.label, sent: d.sent, open: true, pin: d.pin };
+  manSave(m); manStep(m, 'En attente de ton paiement… ton téléphone se connectera tout seul.');
+  let seen = null; try { seen = sessionStorage.getItem('wzOpen'); sessionStorage.setItem('wzOpen', ref); } catch (e) {}
+  if (d.status === 'pending' && d.url && !CAPTIVE && seen !== ref) setTimeout(() => { location.href = d.url; }, 400);
+}
 let manT = null;
 // fin de l'attente : plus de décompte ni de « Réclamer », plus de bouton « Annuler »
 function manStop() { clearTimeout(manT); clearInterval(claimT); manT = null; ['mClaim', 'mDrop', 'mProof'].forEach((i) => { const x = el(i); if (x) x.remove(); }); }
@@ -505,7 +557,7 @@ async function manPoll(m) {
   if (document.visibilityState === 'visible' && manT) { const m = (() => { try { return JSON.parse(localStorage.getItem('wzMan:' + zoneId) || 'null'); } catch (e) { return null; } })(); if (m && m.ref) manPoll(m); }
 }));
 function manSave(m) { try { m ? localStorage.setItem('wzMan:' + zoneId, JSON.stringify(m)) : localStorage.removeItem('wzMan:' + zoneId); } catch (e) {} }
-function manResume() { let m = null; try { m = JSON.parse(localStorage.getItem('wzMan:' + zoneId) || 'null'); } catch (e) {} if (m && m.ref) manStep(m); }
+function manResume() { let m = null; try { m = JSON.parse(localStorage.getItem('wzMan:' + zoneId) || 'null'); } catch (e) {} if (q.get('suivre')) return void suivre(q.get('suivre')); if (m && m.ref) (PASS_OK && m.url ? passStep : manStep)(m); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function shrink(file) {
   return new Promise((ok, ko) => {
@@ -527,7 +579,7 @@ function resumePending(pd) {
   el('pay').disabled = false; if (chosen) el('pay').textContent = 'Payer ' + fcfa(chosen.price);
   if (pd.manual) {
     const m = { ref: pd.ref, url: pd.url || null, num: pd.num || null, amount: pd.amount, op: pd.op || 'wave', label: pd.label, sent: pd.proof };
-    manSave(m); manStep(m, 'Tu as déjà cet achat en attente : patiente jusqu’à sa validation par le gérant, ou annule-le si tu n’as pas payé.');
+    manSave(m); (PASS_OK && m.url ? passStep : manStep)(m, 'Tu as déjà cet achat en attente : patiente jusqu’à sa validation par le gérant, ou annule-le si tu n’as pas payé.');
     return;
   }
   try { localStorage.setItem('lastPayment', pd.ref); } catch (e) {}
@@ -544,7 +596,7 @@ el('pay').onclick = async () => {
   try {
     if (OP && byLink(OP)) {
       const r = await fetch('/api/pay/wave', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, ref: REF, account: account || undefined, mac: q.get('mac') || undefined, captive: CAPTIVE || undefined }) });
+        body: JSON.stringify({ zoneId, pricingId: chosen.id, phone, op: OP, login, ref: REF, account: account || undefined, mac: q.get('mac') || undefined, captive: (CAPTIVE && !PASS_OK) || undefined }) });
       const d = await r.json();
       if (r.status === 409 && d.pending) return resumePending(d.pending);
       if (!r.ok) throw new Error(d.error || 'Erreur');
@@ -556,7 +608,9 @@ el('pay').onclick = async () => {
         return;
       }
       const m = { ref: d.ref, url: d.url || null, num: d.num || null, amount: d.amount, op: d.op || OP, label: chosen.label };
-      manSave(m); manStep(m);
+      manSave(m);
+      if (PASS_OK && m.url) { passStep(m); el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price); return; }
+      manStep(m);
       el('pay').disabled = false; el('pay').textContent = 'Payer ' + fcfa(chosen.price);
       // Wave (ou lien de paiement) : l'application s'ouvre tout de suite ; au retour, la page d'attente est déjà là
       if (m.url && !CAPTIVE) location.href = m.url;

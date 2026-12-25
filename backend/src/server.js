@@ -202,6 +202,13 @@ const migrated = (async () => {
     // Promo « code partagé » : UN code affiché sur le portail, utilisable par N personnes en même temps, valable X h/jours
     'alter table promos add column if not exists shared boolean not null default false',
     'alter table promos add column if not exists code text',
+    // Internet ouvert 10 min pour payer (passe) : une « promo » cachée par zone, jamais affichée ; numéro court pour rouvrir l'achat
+    'alter table promos add column if not exists pass boolean not null default false',
+    'create unique index if not exists promos_pass on promos(zone_id) where pass',
+    'alter table payments add column if not exists pin text',
+    'alter table payments add column if not exists pin_at timestamptz',
+    'alter table payments add column if not exists pass_code text',
+    'create index if not exists payments_pin on payments(pin) where pin is not null',
     // Consommation de données : par heure (gardée 62 jours) et par jour (gardée), par code / compte client.
     // usage_last = derniers compteurs vus pour chaque session (on n'enregistre que la différence)
     `create table if not exists usage_hourly (
@@ -809,7 +816,7 @@ async function finalize(paymentId) {
     await creditPayment(paymentId, st.method);
   } else if (st.state === 'success') {
     await db.query('select assign_ticket($1,$2)', [paymentId, st.method]);
-    codeToThread(paymentId);
+    codeToThread(paymentId); passRelog(paymentId);
   } else if (st.state === 'failed') {
     await db.query("update payments set status='failed', completed_at=now() where id=$1 and status='pending'", [paymentId]);
   }
@@ -1254,6 +1261,110 @@ app.get('/api/promo/ready', limiter(60_000, 60, 6000), async (req, res) => {
   const { rows: [t] } = await db.query('select status from tickets where zone_id=$1 and code=$2 and promo_id is not null',
     [String(req.query.zone || ''), String(req.query.code || '').toUpperCase()]).catch(() => ({ rows: [] }));
   res.json({ ready: !!t && (t.status === 'free' || t.status === 'sold') });
+});
+
+// ---- INTERNET OUVERT POUR PAYER ----
+// La fenêtre « Se connecter au Wi-Fi » du téléphone n'ouvre pas l'application Wave, et sans connexion validée les applications
+// passent par les données mobiles (souvent vides). L'appareil qui a lancé un achat reçoit donc 10 min d'internet (débit réduit) :
+// il paie dans Wave, puis son code le connecte tout seul. 3 ouvertures sans achat payé par appareil et par 24 h.
+const PASS_S = 600, PASS_MAX = 3;
+async function passPromo(zoneId) {
+  const get = () => db.query('select id, pricing_id from promos where zone_id=$1 and pass', [zoneId]).then((r) => r.rows[0]);
+  const x = await get(); if (x) return x;
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    const { rows: [p] } = await c.query(`insert into pricings(zone_id,profile,label,price,uptime,sort,category,rate_up_k,rate_down_k,shared_users,validity_s,active,promo)
+       values($1,'tmp','Internet pour payer',0,'1h',999,'famille',1000,1000,1,$2,false,true) returning id`, [zoneId, PASS_S]);
+    await c.query("update pricings set profile='F' || id where id=$1", [p.id]);
+    await c.query("insert into promos(zone_id,pricing_id,title,active,pass) values($1,$2,'Internet pour payer',false,true)", [zoneId, p.id]);
+    await c.query('commit');
+  } catch (e) { await c.query('rollback').catch(() => {}); if (e.code !== '23505') throw e; } finally { c.release(); }
+  return get();
+}
+const passOutside = rateLimit({ windowMs: 60 * 60_000, max: 3, keyGenerator: (req) => 'ps:' + String(req.body?.zone || ''), skip: (req) => req.wzInside, validate: false,
+  handler: (req, res) => res.status(429).json({ error: 'Ouvre cette page depuis le Wi-Fi de la zone.' }) });
+app.post('/api/pay/pass', limiter(10 * 60_000, 15, 600), promoWhere, passOutside, async (req, res) => {
+  const b = req.body || {};
+  let mac = String(b.mac || ''); try { mac = decodeURIComponent(mac); } catch (e) {}
+  mac = mac.trim().toUpperCase().replace(/-/g, ':');
+  const zone = String(b.zone || '');
+  if (!MAC_RE.test(mac) || !UUID.test(zone)) return res.status(400).json({ error: 'Appareil non reconnu : ouvre cette page depuis le Wi-Fi.' });
+  try {
+    const { rows: [p] } = await db.query(`select p.id, p.pin, p.mac, z.sync_interval_s, z.watch_s from payments p join zones z on z.id=p.zone_id
+       where p.ref=$1 and p.zone_id=$2 and p.status='pending' and p.reseller_id is null and p.created_at > now() - interval '24 hours'`, [String(b.ref || ''), zone]);
+    if (!p) return res.status(404).json({ error: 'Achat introuvable ou terminé.' });
+    if (p.mac && String(p.mac).toUpperCase() !== mac) return res.status(403).json({ error: 'Cet achat a été lancé sur un autre appareil.' });
+    const o = await passPromo(zone);
+    const c = await db.connect();
+    let code = null, left = PASS_S;
+    try {
+      await c.query('begin');
+      await c.query('select pg_advisory_xact_lock(hashtext($1))', ['pass:' + zone + mac]);
+      // ouverture encore utilisable (pas commencée, ou il reste plus de 4 min) : la même
+      const { rows: [old] } = await c.query(`select code, case when first_used_at is null then $3::int else ceil(extract(epoch from first_used_at + $3::int * interval '1 second' - now()))::int end as left_s
+         from tickets where zone_id=$1 and promo_id=$2 and bind_mac=$4 and not expired and not retire and not disabled and removed_at is null
+           and created_at > now() - interval '6 hours' and (first_used_at is null or first_used_at > now() - interval '6 minutes') order by id desc limit 1`, [zone, o.id, PASS_S, mac]);
+      if (old) { code = old.code; left = old.left_s; } else {
+        const { rows: [n] } = await c.query(`select (select count(*) from tickets where zone_id=$1 and promo_id=$2 and bind_mac=$3 and first_used_at > now() - interval '24 hours')::int used,
+            (select count(*) from payments where zone_id=$1 and upper(mac)=$3 and pass_code is not null and status='success' and completed_at > now() - interval '24 hours')::int paid`, [zone, o.id, mac]);
+        if (n.used >= PASS_MAX + n.paid) { await c.query('rollback'); return res.status(429).json({ error: 'Internet pour payer a déjà été ouvert plusieurs fois aujourd’hui sur ce téléphone.', limit: true }); }
+        for (let i = 0; i < 6 && !code; i++) {
+          const r = await c.query('insert into tickets(zone_id,pricing_id,code,validity_s,limit_s,promo_id,bind_mac) values($1,$2,$3,$4,$4,$5,$6) on conflict do nothing returning code',
+            [zone, o.pricing_id, 'PAYE' + newCode(6), PASS_S, o.id, mac]);
+          if (r.rowCount) code = r.rows[0].code;
+        }
+      }
+      if (!code) throw new Error('aucun code libre');
+      let pin = p.pin;
+      for (let i = 0; i < 20 && !pin; i++) {
+        const v = String(crypto.randomInt(10000, 100000));
+        const { rows: dup } = await c.query("select 1 from payments where pin=$1 and created_at > now() - interval '24 hours'", [v]);
+        if (!dup.length) pin = v;
+      }
+      await c.query('update payments set pin=$2, pin_at=now(), pass_code=$3, mac=coalesce(mac,$4) where id=$1', [p.id, pin, code, mac]);
+      await c.query('commit');
+      wake(zone);
+      res.json({ code, pin, left_s: left, min: Math.round(PASS_S / 60), wait_s: reactS(p) + 8 });
+    } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+  } catch (e) { console.error('passe paiement', e.message); if (!res.headersSent) res.status(500).json({ error: 'Réessaie dans un instant.' }); }
+});
+// L'achat payé reconnecte l'appareil avec son code (seulement s'il a eu l'ouverture « pour payer »)
+async function passRelog(paymentId) {
+  try {
+    const { rows: [x] } = await db.query(`select p.zone_id, upper(p.mac) mac, t.code from payments p join tickets t on t.id=p.ticket_id
+       where p.id=$1 and p.status='success' and p.pass_code is not null and p.account_id is null and p.completed_at > now() - interval '15 minutes'`, [paymentId]);
+    if (!x || !MAC_RE.test(x.mac || '')) return;
+    await db.query("insert into router_commands(zone_id, kind, arg, label) values($1,'relog',$2,'Connexion après paiement')", [x.zone_id, x.mac + '|' + x.code]);
+    wake(x.zone_id);
+  } catch (e) { console.error('connexion après paiement', e.message); }
+}
+// smartconnection.app/12345 (numéro court) ou /w/PAYE… (page du routeur après l'ouverture) : reprend l'achat, Wave s'ouvre
+const pinLimit = rateLimit({ windowMs: 10 * 60_000, max: 20, keyGenerator: (req) => 'pin:' + req.ip, validate: false, skipSuccessfulRequests: true, requestWasSuccessful: (req, res) => !!res.locals.found,
+  handler: (req, res) => res.status(429).type('text').send('Trop d’essais : attends quelques minutes.') });
+app.get([/^\/(\d{5})$/, /^\/w\/(PAYE[A-Z0-9]{6})$/], pinLimit, async (req, res) => {
+  const v = req.params[0], { rows: [p] } = await db.query(`select ref, zone_id from payments where ${v.length === 5 ? "pin_at > now() - interval '2 hours' and pin" : 'pass_code'}=$1 and created_at > now() - interval '24 hours' order by created_at desc limit 1`, [v]).catch(() => ({ rows: [] }));
+  res.locals.found = !!p;
+  res.set('Cache-Control', 'no-store').redirect(302, p ? `/acheter.html?zone=${p.zone_id}&suivre=${p.ref}` : '/');
+});
+app.get('/api/pay/suivre/:ref', limiter(60_000, 30, 2000), async (req, res) => {
+  const { rows: [p] } = await db.query(`select p.ref, p.status, p.pin, p.method, p.amount, p.pricing_label as label, p.proof_at is not null as sent, p.manual, pr.price, pr.pay_links, z.wave_link, z.pay_nums
+      from payments p join zones z on z.id=p.zone_id left join pricings pr on pr.id=p.pricing_id where p.ref=$1 and p.pass_code is not null and p.created_at > now() - interval '24 hours'`, [req.params.ref]).catch(() => ({ rows: [] }));
+  if (!p) return res.status(404).json({ error: 'Achat introuvable' });
+  const op = OP_OF[p.method] || 'wave', url = LINK_OPS[op] ? payLink(p, { price: p.price, pay_links: p.pay_links }, op) : null;
+  res.set('Cache-Control', 'no-store').json({ ref: p.ref, status: p.status, pin: p.pin, op, amount: p.amount, label: p.label, sent: p.sent, url, num: url ? null : payNums(p)[op] || null });
+});
+// Portail rouvert après le paiement : cet appareil a un code payé qu'il n'a pas encore utilisé
+app.get('/api/pay/mine', limiter(60_000, 20, 2000), async (req, res) => {
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+  const zone = String(req.query.zone || ''); let mac = String(req.query.mac || '').toUpperCase();
+  if (!UUID.test(zone) || !MAC_RE.test(mac)) return res.json({});
+  const { rows: [z] } = await db.query('select router_ips from zones where id=$1', [zone]).catch(() => ({ rows: [] }));
+  if (!z || ((z.router_ips || []).length && !z.router_ips.includes(req.ip))) return res.json({});
+  const { rows: [x] } = await db.query(`select t.code, p.pricing_label as label from payments p join tickets t on t.id=p.ticket_id
+     where p.zone_id=$1 and upper(p.mac)=$2 and p.pass_code is not null and p.status='success' and p.completed_at > now() - interval '24 hours'
+       and t.first_used_at is null and not t.disabled and not t.expired and not t.retire order by p.completed_at desc limit 1`, [zone, mac]).catch(() => ({ rows: [] }));
+  res.json(x || {});
 });
 
 app.post('/api/takeover', limiter(10 * 60_000, 10, 400), takeoverZoneLimit, async (req, res) => {
@@ -2005,7 +2116,17 @@ app.get('/api/router/sync', async (req, res) => {
       else if (c.kind === 'kick_dev' && MAC_RE.test(c.arg || ''))
         // forfait smartphone utilisé sur un ordinateur ou une télé : seule cette session est fermée (l'appareil reste sur le Wi-Fi et revoit le portail)
         cmdLines.push(`:do { /ip hotspot active remove [find mac-address=${c.arg}]; /ip hotspot cookie remove [find mac-address=${c.arg}]; ${ack}; :log info "sync-tickets : ${c.arg} forfait smartphone sur ordinateur ou tele, deconnecte" } on-error={}`);
-      else if (c.kind === 'kick_all')
+      else if (c.kind === 'relog' && /^([0-9A-F]{2}:){5}[0-9A-F]{2}\|[A-Z0-9]{4,20}$/.test(c.arg || '')) {
+        // achat payé pendant l'ouverture « pour payer » : l'appareil est reconnecté avec son code, sans rien taper.
+        // Un appareil déjà connecté avec un autre code n'est pas touché. Commande lue par [:parse] : si le routeur ne la
+        // connaît pas, l'appareil revient simplement au portail, qui lui propose son code.
+        const [m, code] = c.arg.split('|');
+        cmdLines.push(`:do { :local ok true; :foreach a in=[/ip hotspot active find mac-address=${m}] do={ :if (!([/ip hotspot active get $a user] ~ "^(PAYE|T-)")) do={ :set ok false } }; ` +
+          `:if (\$ok && [:len [/ip hotspot user find name="${code}"]] > 0) do={ :local ip ""; :do { :set ip [/ip hotspot active get [:pick [/ip hotspot active find mac-address=${m}] 0] address] } on-error={}; ` +
+          `:if ([:len $ip] = 0) do={ :do { :set ip [/ip hotspot host get [:pick [/ip hotspot host find mac-address=${m}] 0] address] } on-error={} }; ` +
+          `/ip hotspot cookie remove [find mac-address=${m}]; /ip hotspot active remove [find mac-address=${m}]; :delay 500ms; ` +
+          `:if ([:len $ip] > 0) do={ :do { [[:parse ("/ip hotspot active login user=${code} password=${code} mac-address=${m} ip=" . $ip)]]; :log info "sync-tickets : ${m} connecte apres paiement" } on-error={ :log warning "sync-tickets : ${m} a paye, connexion par le portail" } } }; ${ack} } on-error={}`);
+      } else if (c.kind === 'kick_all')
         cmdLines.push(`:do { /ip hotspot active remove [find]; /ip hotspot cookie remove [find]; :delay 1s; ` +
           RADIO.map((r) => runIfExists(`/interface ${r} registration-table remove [find]`)).join('; ') + '; ' +
           `${ack}; :log info "sync-tickets : tous les clients deconnectes" } on-error={}`);
@@ -4773,7 +4894,7 @@ const FREE_CODES = `select upper(code) c from tickets where zone_id=$1 and promo
     union select upper(code) from promos where zone_id=$1 and code is not null
     union select upper(pc.code) from promo_claims pc join promos o on o.id=pc.promo_id where o.zone_id=$1
     union select upper(login) from client_seen where zone_id=$1 and login not like 'dev:%' group by day, upper(login) having count(distinct mac) >= 15`;
-const seenCte = (own) => `fc as materialized (${FREE_CODES}), cs as materialized (select s.day, s.mac, s.login, case when s.login ~* '^T-' then 'try'
+const seenCte = (own) => `fc as materialized (${FREE_CODES}), cs as materialized (select s.day, s.mac, s.login, case when s.login ~* '^T-' then 'try' when s.login ~ '^PAYE[A-Z0-9]{6}$' then 'none'
     when s.login not like 'dev:%' then case when upper(s.login) in (select c from fc) then 'promo' else 'code' end
     when s.mac = any(${own}::text[]) then 'own' when exists (select 1 from device_access d where d.zone_id=s.zone_id and upper(d.mac)=s.mac and d.kind='bypass') then 'free' else 'none' end cat
   from client_seen s where s.zone_id=$1)`;
@@ -4902,7 +5023,7 @@ app.get('/api/admin/live', async (req, res) => {
                   from generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()), interval '1 hour') h
                   left join usage_hourly u on u.zone_id=$1 and u.hour=h group by h order by h`, [zone]),
       db.query('select kind, up from equipments where zone_id=$1', [zone]).catch(() => ({ rows: [] })),
-      db.query("select count(distinct c.mac)::int n, count(distinct c.login)::int codes from client_seen c join zones z on z.id=c.zone_id where c.zone_id=$1 and c.login not like 'dev:%' and c.login !~* '^T-' and upper(c.login) not in (" + FREE_CODES + ") and c.day = (now() at time zone coalesce((select tz from (values " + Object.entries(TIMEZONES).map(([k, v]) => "('" + k + "','" + v + "')").join(',') + ") t(c, tz) where t.c = z.country), 'Africa/Abidjan'))::date", [zone]).catch(() => ({ rows: [{}] })),
+      db.query("select count(distinct c.mac)::int n, count(distinct c.login)::int codes from client_seen c join zones z on z.id=c.zone_id where c.zone_id=$1 and c.login not like 'dev:%' and c.login !~* '^T-' and c.login !~ '^PAYE[A-Z0-9]{6}$' and upper(c.login) not in (" + FREE_CODES + ") and c.day = (now() at time zone coalesce((select tz from (values " + Object.entries(TIMEZONES).map(([k, v]) => "('" + k + "','" + v + "')").join(',') + ") t(c, tz) where t.c = z.country), 'Africa/Abidjan'))::date", [zone]).catch(() => ({ rows: [{}] })),
     ]);
     const net = { main: 1, equip: eqs.length, ap: eqs.filter((e) => e.kind === 'ap').length, antenna: eqs.filter((e) => e.kind === 'antenna').length,
       other: eqs.filter((e) => e.kind === 'other').length, up: eqs.filter((e) => e.up === true).length, down: eqs.filter((e) => e.up === false).length };
@@ -5123,7 +5244,7 @@ app.delete('/api/admin/equipments/:id', async (req, res) => {
 });
 // ---------------------------------------------------------------- COMMANDES À DISTANCE
 const AUTO_DIAG = 'Diagnostic automatique';
-const CMD_LABEL = { kick_oldest: 'Limite d\'appareils : le plus ancien déconnecté', kick_dev: 'Forfait non permis sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant', linediag: 'Diagnostic de ligne' };   // kick_user : demandé par le client lui-même (/api/takeover)
+const CMD_LABEL = { relog: 'Connexion après paiement', kick_oldest: 'Limite d\'appareils : le plus ancien déconnecté', kick_dev: 'Forfait non permis sur cet appareil', kick: 'Déconnecter un client', kick_all: 'Déconnecter tout le monde', reboot: 'Redémarrer le routeur', backup: 'Sauvegarder maintenant', linediag: 'Diagnostic de ligne' };   // kick_user : demandé par le client lui-même (/api/takeover)
 app.get('/api/admin/commands', async (req, res) => {
   const zone = req.query.zone;
   const [{ rows }, { rows: [st] }] = await Promise.all([
@@ -5546,7 +5667,7 @@ const WAVE = {
     else ({ rows: [{ assign_ticket: code }] } = await db.query('select assign_ticket($1,$2)', [p.id, p.method || 'WAVE']));
     const { rows: [n] } = await db.query('select status from payments where id=$1', [p.id]);
     if (p.reseller_id && p.due != null && ['success', 'paid_no_stock'].includes(n.status)) await sellerWaveShares(p.id).catch((e) => console.error('parts vente Wave', e.message));
-    if (n.status === 'success') codeToThread(p.id);
+    if (n.status === 'success') { codeToThread(p.id); passRelog(p.id); }
     if (n.status === 'paid_no_stock') throw new Error('Paiement validé, mais plus aucun code en stock pour ce forfait : ajoute des codes, le client le recevra.');
     return { ok: true, status: n.status, code };
   },
@@ -6559,7 +6680,7 @@ app.get('/api/admin/promos', async (req, res) => {
        (select count(*) from promo_claims c where c.promo_id=o.id and c.day=current_date)::int as claims_today,
        (select count(*) from tickets t where t.promo_id=o.id and t.first_used_at is not null)::int as used,
        (o.active and (o.starts_at is null or o.starts_at <= now()) and (o.ends_at is null or o.ends_at > now())) as live
-     from promos o join pricings p on p.id=o.pricing_id where o.zone_id=$1 order by o.active desc, o.id desc`, [req.query.zone]).catch(() => ({ rows: [] }));
+     from promos o join pricings p on p.id=o.pricing_id where o.zone_id=$1 and not o.pass order by o.active desc, o.id desc`, [req.query.zone]).catch(() => ({ rows: [] }));
   res.json(rows.map((o) => ({ ...o, desc: promoDesc(o), full: !!o.max_claims && o.claims >= o.max_claims })));
 });
 function promoFields(b, creating) {

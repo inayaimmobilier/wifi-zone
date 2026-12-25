@@ -3,6 +3,7 @@
 <!-- Page « connecté » : renvoie vers la page d'état, qui affiche le VRAI temps restant donné par le routeur -->
 <meta http-equiv="refresh" content="2; url=/status">
 <title>Connecté</title>
+<script>if (/^PAYE[A-Z0-9]{6}$/.test('$(username)')) location.replace('__SITE__/w/$(username)');</script>
 <style>
  body{margin:0;font-family:system-ui,Arial,sans-serif;background:#f3f6f4;color:#1d2421;text-align:center}
  .w{max-width:420px;margin:0 auto;padding:48px 16px}
