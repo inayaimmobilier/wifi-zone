@@ -463,10 +463,10 @@ th:first-child,th:last-child{border-radius:0}
 
     <section class="page" id="p-support">
       <div class="pagehead"><h2>Messages clients</h2></div>
-      <p class="note" style="margin:-6px 0 12px">Les clients t'écrivent depuis le portail, la page d'achat ou l'application, <b>même sans forfait</b>. Réponds ici ou dans l'application WiFi Pro : le client voit la réponse sur sa page, avec le nom de celui qui a répondu.</p>
+      <p class="note" style="margin:-6px 0 12px">Les clients t'écrivent depuis le portail, la page d'achat ou l'application, <b>même sans forfait</b>. Réponds ici ou dans l'application WiFi Pro : le client voit la réponse sur sa page, avec le nom de celui qui a répondu. La liste montre <b>tous les clients</b> de Mon Wi-Fi : « Actif » = il a un code valable ou du temps sur son compte.</p>
       <div class="card" id="supWho"></div>
       <div class="supgrid">
-        <div class="card suplist"><div class="supf"><button type="button" class="small" data-supf="open">En cours</button><button type="button" class="small ghost" data-supf="closed">Terminées</button></div><div id="supList"></div></div>
+        <div class="card suplist"><div class="supf"><button type="button" class="small" data-supf="all">Tous</button><button type="button" class="small ghost" data-supf="on">Actifs</button><button type="button" class="small ghost" data-supf="off">Non actifs</button></div><input id="supQ" type="search" placeholder="Chercher un nom ou un numéro" autocomplete="off" style="width:100%;margin-bottom:8px"><div id="supList"></div></div>
         <div class="card supconv" id="supConv"><p class="empty" style="margin:30px 0">Choisis une conversation.</p></div>
       </div>
     </section>
@@ -2656,7 +2656,8 @@ $('dvTbl').addEventListener('click', async (e) => {
 });
 
 // ---------------------------------------------------------------- messages clients (« Écrire au gérant »)
-let SUP = { list: [], cur: null, f: 'open', sig: '' };
+let SUP = { list: [], cur: null, f: 'all', q: '', sig: '' };
+const supPlain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const supTel = (p) => p ? '+' + p : '';
 // Qui reçoit les messages des clients : le gérant (alerte Telegram) et les grossistes / revendeurs choisis
 async function loadSupWho() {
@@ -2694,13 +2695,19 @@ async function loadSupport(pre) {
   if (zid !== ZID) return;
   SUP.list = d.list;
   const z = ZONES.find((x) => x.id === ZID); if (z && z.support_unread !== d.unread) { z.support_unread = d.unread; renderNav(); }
-  const l = d.list.filter((t) => SUP.f === 'closed' ? t.closed : !t.closed);
-  $('supList').innerHTML = l.length ? l.map((t) => `<button type="button" class="supi ${String(t.id) === String(SUP.cur) ? 'on' : ''}" data-supo="${t.id}">
-      <span class="supn"><b>${esc(t.name)}</b>${t.unread ? `<span class="badge">${t.unread}</span>` : ''}<small>${esc(dt(t.last_at))}</small></span>
-      <span class="supl">${t.last_admin ? (t.last_author && t.last_author !== 'Gérant' ? esc(t.last_author) + ' : ' : '') : ''}${esc(noEmo(t.last_body).slice(0, 80))}</span></button>`).join('')
-    : `<p class="empty">${SUP.f === 'closed' ? 'Aucune conversation terminée.' : 'Aucun message pour le moment.'}</p>`;
+  supDraw();
   if (!pre && SUP.cur) await openSupport(SUP.cur, true);
   if (!pre) supWatch();
+}
+function supDraw() {
+  const K = { all: () => true, on: (t) => t.active, off: (t) => !t.active }, NM = { all: 'Tous', on: 'Actifs', off: 'Non actifs' };
+  document.querySelectorAll('[data-supf]').forEach((b) => { b.textContent = `${NM[b.dataset.supf]} ${SUP.list.filter(K[b.dataset.supf]).length}`; });
+  const q = supPlain(SUP.q), dg = SUP.q.replace(/\D/g, '');
+  const l = SUP.list.filter(K[SUP.f]).filter((t) => !q || supPlain(t.name).includes(q) || (dg.length > 2 && String(t.phone || '').includes(dg)));
+  $('supList').innerHTML = l.length ? l.map((t) => `<button type="button" class="supi ${t.id && String(t.id) === String(SUP.cur) ? 'on' : ''}" ${t.id ? `data-supo="${t.id}"` : `data-supnew="${t.client_id}"`}>
+      <span class="supn"><b>${esc(t.name)}</b>${t.unread ? `<span class="badge">${t.unread}</span>` : ''}<small style="font-weight:700;color:${t.active ? '#18876C' : 'var(--muted)'}">${t.online ? '● En ligne' : t.active ? 'Actif' : 'Non actif'}</small></span>
+      <span class="supl">${t.last_admin ? (t.last_author && t.last_author !== 'Gérant' ? esc(t.last_author) + ' : ' : '') : ''}${t.last_body ? esc(noEmo(t.last_body).slice(0, 80)) : 'Aucun message'}</span>${t.last_body ? `<span class="supl" style="font-size:11.5px">${t.closed ? 'terminée · ' : ''}${esc(dt(t.last_at))}</span>` : ''}</button>`).join('')
+    : `<p class="empty">${SUP.q ? 'Aucun client trouvé.' : SUP.f === 'on' ? 'Aucun client actif.' : SUP.f === 'off' ? 'Aucun client non actif.' : 'Aucun client pour le moment.'}</p>`;
 }
 // Temps réel : la liste et la conversation ouverte se mettent à jour dès qu'un message arrive (attente longue côté serveur)
 const supSleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -2823,7 +2830,9 @@ async function openSupport(id, auto, pre) {
 }
 $('p-support').addEventListener('click', async (e) => {
   const f = e.target.closest('[data-supf]');
-  if (f) { SUP.f = f.dataset.supf; document.querySelectorAll('[data-supf]').forEach((b) => b.classList.toggle('ghost', b !== f)); return loadSupport().catch(oops); }
+  if (f) { SUP.f = f.dataset.supf; document.querySelectorAll('[data-supf]').forEach((b) => b.classList.toggle('ghost', b !== f)); return supDraw(); }
+  const nw = e.target.closest('[data-supnew]');
+  if (nw) { try { const r = await api('/support/open', { method: 'POST', body: JSON.stringify({ zone: ZID, client: nw.dataset.supnew }) }); await openSupport(r.id); await loadSupport(); } catch (err) { oops(err); } return; }
   const o = e.target.closest('[data-supo]'); if (o) return openSupport(o.dataset.supo).catch(oops);
   if (e.target.closest('[data-supplus]')) return supPlus(SUP.plus ? '' : 'menu').catch(oops);
   const g = e.target.closest('[data-supgo]'); if (g) return supPlus(g.dataset.supgo).catch(oops);
@@ -2914,6 +2923,7 @@ $('p-support').addEventListener('input', (e) => {
   if (e.target.id !== 'supTxt' || !SUP.cur || !e.target.value.trim() || Date.now() - supTypAt < 3000) return;
   supTypAt = Date.now(); api(`/support/${SUP.cur}/typing`, { method: 'POST', body: JSON.stringify({ zone: ZID }) }).catch(() => {});
 });
+$('supQ').addEventListener('input', (e) => { SUP.q = e.target.value.trim(); supDraw(); });
 $('p-support').addEventListener('keydown', (e) => { if (e.target.id === 'supTxt' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('supForm').requestSubmit(); });
 
 // ---------------------------------------------------------------- paiements Wave (lien Wave Business + capture)

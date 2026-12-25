@@ -473,6 +473,19 @@ window.mwBack = () => {
   if (!$('app').hidden && TAB && TAB !== 'home') { go('home'); return true; }
   return false;
 };
+// message du gérant pas encore lu : pastille sur « Messages »
+async function chatDot() {
+  const id = LS.get('mwId'), zone = (ZONE && ZONE.id) || LS.get('mwZone'); if (!id || !zone || document.hidden) return;
+  try {
+    const r = await fetch('/api/support/mine?zone=' + encodeURIComponent(zone), { headers: { 'X-Client': id } }); if (!r.ok) return;
+    const n = (await r.json()).unread || 0;
+    [document.querySelector('[data-tab="chat"]'), $('gSup')].forEach((b) => { if (!b) return; let x = b.querySelector('.cdot');
+      if (!n) { if (x) x.remove(); return; }
+      if (!x) { x = document.createElement('i'); x.className = 'cdot'; b.appendChild(x); } x.textContent = n > 9 ? '9+' : n; });
+  } catch (e) {}
+}
+setTimeout(chatDot, 2500); setInterval(chatDot, 30000);
+document.addEventListener('visibilitychange', chatDot); window.addEventListener('pageshow', (e) => { if (e.persisted) chatDot(); });
 async function refresh(full) {
   $('tRefresh').classList.add('spin');
   try {

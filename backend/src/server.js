@@ -297,6 +297,8 @@ const migrated = (async () => {
        name text not null, phone text, mac text, login text, created_at timestamptz not null default now(), last_at timestamptz not null default now(),
        unread integer not null default 0, admin_unread integer not null default 0, closed boolean not null default false)`,
     'create index if not exists support_threads_zone on support_threads(zone_id, last_at desc)',
+    // autres accès à une conversation : le client la retrouve sur chaque téléphone où il ouvre son compte Mon Wi-Fi
+    'create table if not exists support_tokens (token_hash text primary key, thread_id bigint not null references support_threads(id) on delete cascade, created_at timestamptz not null default now())',
     `create table if not exists support_msgs (
        id bigserial primary key, thread_id bigint not null references support_threads(id) on delete cascade,
        from_admin boolean not null, body text not null, created_at timestamptz not null default now())`,
@@ -3299,7 +3301,7 @@ setInterval(() => { const old = Date.now() - 60000; for (const [k, x] of RT.typi
 const supAlerted = new Map();   // conversation -> dernière alerte (une alerte toutes les 3 min au plus, par conversation)
 async function supThread(token) {
   if (!SUP_TOK_RE.test(String(token || ''))) return null;
-  const { rows: [t] } = await db.query('select * from support_threads where token_hash=$1', [sha(token)]).catch(() => ({ rows: [] }));
+  const { rows: [t] } = await db.query('select * from support_threads where token_hash=$1 or id=(select thread_id from support_tokens where token_hash=$1) limit 1', [sha(token)]).catch(() => ({ rows: [] }));
   return t || null;
 }
 // ---- Pièces jointes : photo / capture (JPEG, PNG, WebP), PDF, message vocal. Gardées dans la base (le disque du serveur
@@ -3388,6 +3390,29 @@ app.get('/api/support/file/:id/:k', supIpLimit, async (req, res) => {
   }
   res.set('Content-Length', len).end(x.data);
 });
+// La conversation du client identifié (Mon Wi-Fi) : celle que le gérant a pu commencer, ou celle d'un autre téléphone
+async function myThread(clientId, zone) {
+  if (!UUID.test(String(zone || ''))) return null;
+  const { rows: [t] } = await db.query(`select * from support_threads where client_id=$1 and zone_id=$2 order by (admin_unread > 0) desc, last_at desc limit 1`, [clientId, zone]);
+  return t || null;
+}
+async function threadToken(id) {
+  const token = crypto.randomBytes(24).toString('hex');
+  await db.query('insert into support_tokens(token_hash, thread_id) values($1,$2)', [sha(token), id]);
+  return token;
+}
+app.get('/api/support/mine', supIpLimit, async (req, res) => {
+  const me = await idAuth(req); if (!me) return res.status(401).json({ error: 'Reconnecte-toi' });
+  const t = await myThread(me.id, req.query.zone);
+  res.set('Cache-Control', 'no-store').json({ unread: t?.admin_unread || 0 });
+});
+app.post('/api/support/mine', supIpLimit, async (req, res) => {
+  const me = await idAuth(req); if (!me) return res.status(401).json({ error: 'Reconnecte-toi' });
+  const t = await myThread(me.id, req.body?.zone), cur = req.body?.token ? await supThread(req.body.token) : null;
+  // une conversation déjà ouverte sur ce téléphone reste, sauf si un message attend dans une autre
+  if (!t || (cur && (String(cur.id) === String(t.id) || !t.admin_unread))) return res.json({ token: null });
+  res.set('Cache-Control', 'no-store').json({ token: await threadToken(t.id) });
+});
 app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, res) => {
   try {
     const b = req.body || {};
@@ -3397,6 +3422,7 @@ app.post('/api/support/send', supIpLimit, supNewLimit, supMsgLimit, async (req, 
     const me = await idAuth(req).catch(() => null);   // compte Mon Wi-Fi : la conversation lui est rattachée (nom, numéro)
     if (b.token) { t = await supThread(b.token); if (!t) throw new Error('Conversation introuvable : recharge la page'); token = b.token;
       if (me && !t.client_id) await db.query('update support_threads set client_id=$2, phone=$3 where id=$1', [t.id, me.id, me.phone]); }
+    else if (me && (t = await myThread(me.id, b.zone))) token = await threadToken(t.id);
     else {
       const { rows: [z] } = await db.query('select id, dial_code from zones where id=$1', [String(b.zone || '')]).catch(() => ({ rows: [] }));
       if (!z) throw new Error('Zone inconnue');
@@ -4153,6 +4179,7 @@ app.get('/api/reseller/support', supPerm, async (req, res) => {
   if (!rsPerms(req.rs).phones) out.list.forEach((t) => { t.phone = maskPhone(t.phone); t.mac = null; });
   res.json(out);
 });
+app.post('/api/reseller/support/open', supPerm, async (req, res) => { try { res.json(await SUP.open(req.rs.zone_id, req.body?.client)); } catch (e) { res.status(400).json({ error: e.message }); } });
 app.get('/api/reseller/support/:id', supPerm, async (req, res) => {
   const r = await SUP.getWait(req, req.rs.zone_id, req.params.id, rsPerms(req.rs).phones); if (r === undefined) return; r ? res.json(r) : supNF(res);
 });
@@ -5585,9 +5612,10 @@ app.delete('/api/admin/devices/:id', async (req, res) => {
 // « Écrire au gérant » : conversations dans le tableau de bord (et dans WiFi Pro pour les revendeurs choisis)
 const SUP = {
   async listWait(req, zone) {
-    const sig = async () => (await db.query('select coalesce(max(last_at)::text,\'\') || \'.\' || coalesce(sum(unread),0) || \'.\' || count(*) || \'.\' || coalesce(sum(admin_unread),0) || \'.\' || count(*) filter (where closed) as s from support_threads where zone_id=$1', [zone]).catch(() => ({ rows: [{}] }))).rows[0].s;
-    if (req.query.st && req.query.st === await sig()) { await rtWait(req, 'z:' + zone, 25000); if (req.destroyed) return null; }
-    const out = await this.list(zone); out.st = await sig(); return out;
+    const get = async () => { const o = await this.list(zone); o.st = sha(JSON.stringify(o)).slice(0, 24); return o; };
+    let out = await get();
+    if (req.query.st && req.query.st === out.st) { await rtWait(req, 'z:' + zone, 25000); if (req.destroyed) return null; out = await get(); }
+    return out;
   },
   async getWait(req, zone, id, phones) {
     const st = async () => {
@@ -5599,13 +5627,39 @@ const SUP = {
     const r = await this.get(zone, id, phones); if (!r) return null;
     r.st = await st(); r.typing = rtTyping(id).client; return r;
   },
+  // Tous les clients de la zone : les conversations, puis les comptes Mon Wi-Fi qui n'ont encore rien écrit (id vide).
+  // active : a un code encore valable ou du temps sur son compte ; online : connecté au dernier relevé du routeur.
   async list(zone) {
-    const { rows } = await db.query(`select t.id, t.name, t.phone, t.mac, t.login, t.created_at, t.last_at, t.unread, t.closed,
-      (select body from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_body,
-      (select from_admin from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_admin,
-      (select author from support_msgs m where m.thread_id=t.id order by id desc limit 1) as last_author
-      from support_threads t where t.zone_id=$1 order by t.closed, t.last_at desc limit 200`, [zone]).catch(() => ({ rows: [] }));
+    const { rows: [rs] } = await db.query('select sessions, reported_at from router_status where zone_id=$1', [zone]).catch(() => ({ rows: [] }));
+    const on = rs?.reported_at && Date.now() - new Date(rs.reported_at) < 10 * 60_000 ? (rs.sessions || []).map((x) => String(x.user || '').toUpperCase()).filter(Boolean) : [];
+    const { rows } = await db.query(`
+      with tk as (select client_id, upper(code) as login, sold_at is not null or first_used_at is not null as sold from tickets where zone_id=$1 and not expired and not disabled and not retire
+                    and removed_at is null and merged_into is null and redeemed_acct is null and (client_id is not null or sold_at is not null or first_used_at is not null)),
+      ac as (select client_id, upper(login) as login from accounts where zone_id=$1 and not expired and not disabled and credit_s > used_s),
+      act as (select client_id, login from tk where sold union all select client_id, login from ac),
+      th as (select t.*, coalesce(t.client_id, (select c.id from clients c where c.phone=t.phone)) as cid from support_threads t where t.zone_id=$1 order by t.last_at desc limit 1000),
+      p as (select id, cid, name, phone, mac, login, created_at, last_at, unread, closed from th
+        union all select null, c.id, trim(concat_ws(' ', c.first_name, c.last_name)), c.phone, null, null, c.created_at, null, 0, false from clients c
+          where (c.zone_id=$1 or exists (select 1 from tickets t where t.client_id=c.id and t.zone_id=$1)) and not exists (select 1 from th where th.cid=c.id))
+      select p.id, p.cid as client_id, p.name, p.phone, p.mac, p.login, p.created_at, p.last_at, p.unread, p.closed, m.body as last_body, m.from_admin as last_admin, m.author as last_author,
+             (p.cid in (select client_id from act where client_id is not null) or upper(p.login) in (select login from act)) is true as active,
+             (p.cid in (select client_id from act where client_id is not null and login = any($2)) or upper(p.login) = any($2)) is true as online
+        from p left join lateral (select body, from_admin, author from support_msgs m where m.thread_id=p.id order by m.id desc limit 1) m on true
+       order by (p.unread > 0) desc, (m.body is null), p.closed, p.last_at desc nulls last, lower(p.name), p.cid`, [zone, on]).catch((e) => { console.error('messages clients', e.message); return { rows: [] }; });
+    rows.forEach((t) => { if (t.online) t.active = true; });
     return { list: rows, unread: rows.reduce((n, t) => n + (t.unread || 0), 0) };
+  },
+  // Ouvrir la conversation d'un client, même s'il n'a jamais écrit
+  async open(zone, clientId) {
+    if (!UUID.test(String(zone || '')) || !/^\d+$/.test(String(clientId || ''))) throw new Error('Requête invalide');
+    const { rows: [c] } = await db.query(`select c.id, c.phone, trim(concat_ws(' ', c.first_name, c.last_name)) as name from clients c
+       where c.id=$2 and (c.zone_id=$1 or exists (select 1 from tickets t where t.client_id=c.id and t.zone_id=$1))`, [zone, clientId]);
+    if (!c) throw new Error('Client introuvable');
+    const q = 'select id from support_threads where zone_id=$1 and client_id=$2 order by last_at desc limit 1';
+    let { rows: [t] } = await db.query(q, [zone, c.id]);
+    if (!t) ({ rows: [t] } = await db.query('insert into support_threads(zone_id, token_hash, name, phone, client_id) values($1,$2,$3,$4,$5) returning id',
+      [zone, sha(crypto.randomBytes(24).toString('hex')), c.name.slice(0, 40) || 'Client', c.phone, c.id]));
+    return { id: t.id };
   },
   async get(zone, id, phones = true) {
     const { rows: [t] } = await db.query('select id, name, phone, mac, login, created_at, closed, admin_unread from support_threads where id=$1 and zone_id=$2', [id, zone]).catch(() => ({ rows: [] }));
@@ -6203,6 +6257,7 @@ setInterval(() => wbCheck().catch(() => {}), Number(process.env.WAVEBIZ_EVERY_MS
 app.post('/api/admin/wave/:id', async (req, res) => {
   try { res.json(await WAVE.review(req.query.zone || req.body?.zone, req.params.id, req.body || {}, 'Gérant')); } catch (e) { res.status(400).json({ error: e.message }); }
 });
+app.post('/api/admin/support/open', async (req, res) => { try { res.json(await SUP.open(req.body?.zone, req.body?.client)); } catch (e) { res.status(400).json({ error: e.message }); } });
 app.get('/api/admin/support/:id', async (req, res) => { const r = await SUP.getWait(req, req.query.zone, req.params.id); if (r === undefined) return; r ? res.set('Cache-Control', 'no-store').json(r) : supNF(res); });
 app.post('/api/admin/support/send-code', async (req, res) => {
   try { res.json(await SUP.sendCode(req.body?.zone, req.body || {}, 'Gérant', null)); } catch (e) { res.status(400).json({ error: e.message }); }

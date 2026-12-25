@@ -499,6 +499,15 @@ function paySheet(x, again) {
   document.body.appendChild(sh);
 }
 barMode();
-if (zone) { render(); if (token) loop(); else setTimeout(() => (el('fName') || box).focus(), 200); }
+// compte Mon Wi-Fi : la conversation que le gérant a commencée (ou celle d'un autre téléphone) s'ouvre ici
+async function mine() {
+  if (!ID) return;
+  try {
+    const r = await fetch('/api/support/mine', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': ID }, body: JSON.stringify({ zone, token }) });
+    const d = r.ok ? await r.json() : {};
+    if (d.token) { token = d.token; LS.set(KEY, token); st = ''; }
+  } catch (e) {}
+}
+if (zone) mine().then(() => { render(); if (token) loop(); else setTimeout(() => (el('fName') || box).focus(), 200); });
 </script><script src="/appback.js"></script>
 </body></html>

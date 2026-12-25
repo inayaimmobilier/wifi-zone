@@ -2045,7 +2045,8 @@
     };
   };
   // ---------- Messages des clients (« Écrire au gérant ») : le gérant, et les revendeurs à qui il les a confiés
-  let msgFilter = 'open', msgTimer = 0, msgTab = 'clients';
+  const plain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  let msgFilter = 'all', msgQ = '', msgTimer = 0, msgTab = 'clients';
   VIEWS.msgs = async (v) => {
     const adm = S.role === 'admin', q = adm ? '?' + zq() : '';
     if (!adm && !S.me) await loadMe();
@@ -2059,26 +2060,36 @@
     if (msgTab === 'team') return teamView(v, tabs, bindTabs);
     if (msgTab === 'news') return newsView(v, tabs, bindTabs);
     setTitle('Messages', adm ? zoneObj().name : S.me?.zone);
-    const d = await api('/support' + q);
-    const list = d.list.filter((t) => (msgFilter === 'open' ? !t.closed : t.closed));
-    v.innerHTML = `${S.sub ? back() : ''}${tabs}<p class="note">Les clients t'écrivent depuis le portail Wi-Fi ou l'application Mon Wi-Fi, même sans forfait. Ta réponse s'affiche chez eux avec ton nom.</p>
-      <div class="chips"><button class="chip ${msgFilter === 'open' ? 'on' : ''}" data-f="open">En cours<span class="n">${d.list.filter((t) => !t.closed).length}</span></button>
-        <button class="chip ${msgFilter === 'closed' ? 'on' : ''}" data-f="closed">Terminées<span class="n">${d.list.filter((t) => t.closed).length}</span></button></div>
-      <div class="list">${list.map((t) => `<div class="item" data-t="${t.id}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
-        <div class="tx"><b>${esc(t.name)} ${t.unread ? `<span class="badge b-bad">${t.unread} nouveau${t.unread > 1 ? 'x' : ''}</span>` : ''}</b>
-        <span>${t.last_admin ? esc(t.last_author || 'Gérant') + ' : ' : ''}${esc((t.last_body || '').slice(0, 70))}</span></div>
-        <div class="rt"><span class="note">${ago(t.last_at)}</span></div></div>`).join('') || emptyBox('chat', msgFilter === 'open' ? 'Aucun message en attente.' : 'Aucune conversation terminée.')}</div>`;
+    let d = await api('/support' + q);
+    v.innerHTML = `${S.sub ? back() : ''}${tabs}<p class="note">Tous les clients de Mon Wi-Fi, et ceux qui t'ont écrit depuis le portail. <b>Actif</b> : il a un code valable ou du temps sur son compte. Touche un client pour lui écrire.</p>
+      <input class="in mb-10" id="mq" type="search" placeholder="Chercher un nom${adm || S.me?.perms?.phones ? ' ou un numéro' : ''}" value="${esc(msgQ)}">
+      <div class="chips" id="mchips"></div><div class="list" id="mlist"></div>`;
     if (S.sub) bindBack(v);
     bindTabs();
-    $$('[data-f]', v).forEach((b) => { b.onclick = () => { msgFilter = b.dataset.f; render(); }; });
-    $$('[data-t]', v).forEach((b) => { b.onclick = () => openMsg(b.dataset.t); });
+    const KIND = { all: () => true, on: (t) => t.active, off: (t) => !t.active };
+    const draw = () => {
+      const chips = $('#mchips', v), box = $('#mlist', v); if (!chips || !box) return;
+      chips.innerHTML = [['all', 'Tous'], ['on', 'Actifs'], ['off', 'Non actifs']].map(([k, l]) => `<button class="chip ${msgFilter === k ? 'on' : ''}" data-f="${k}">${l}<span class="n">${d.list.filter(KIND[k]).length}</span></button>`).join('');
+      $$('[data-f]', chips).forEach((b) => { b.onclick = () => { msgFilter = b.dataset.f; draw(); }; });
+      const q0 = plain(msgQ), dg = msgQ.replace(/\D/g, '');
+      const list = d.list.filter(KIND[msgFilter]).filter((t) => !q0 || plain(t.name).includes(q0) || (dg.length > 2 && String(t.phone || '').includes(dg)));
+      box.innerHTML = list.map((t) => `<div class="item" data-t="${t.id || ''}" data-c="${t.client_id || ''}"><div class="av">${esc((t.name || '?')[0].toUpperCase())}</div>
+        <div class="tx"><b>${esc(t.name)} ${t.unread ? `<span class="badge b-bad">${t.unread} nouveau${t.unread > 1 ? 'x' : ''}</span>` : ''}</b>
+        <span>${t.last_body ? (t.last_admin ? esc(t.last_author || 'Gérant') + ' : ' : '') + esc(t.last_body.slice(0, 70)) : 'Aucun message'}</span></div>
+        <div class="rt"><span class="note" style="display:block;font-weight:700;color:var(${t.active ? '--ok' : '--muted'})">${t.online ? '● En ligne' : t.active ? 'Actif' : 'Non actif'}</span>${t.last_body ? `<span class="note" style="display:block">${t.closed ? 'terminée · ' : ''}${ago(t.last_at)}</span>` : ''}</div></div>`).join('') || emptyBox('chat', msgQ ? 'Aucun client trouvé.' : msgFilter === 'on' ? 'Aucun client actif.' : msgFilter === 'off' ? 'Aucun client non actif.' : 'Aucun client pour le moment.');
+      $$('[data-t]', box).forEach((b) => { b.onclick = async () => {
+        if (b.dataset.t) return openMsg(b.dataset.t);
+        try { const r = await api('/support/open', { body: { zone: S.zone, client: b.dataset.c } }); openMsg(r.id); } catch (e) { oops(e); }
+      }; });
+    };
+    draw();
+    $('#mq', v).oninput = (e) => { msgQ = e.target.value.trim(); draw(); };
     // temps réel : le serveur répond dès qu'un message arrive dans la zone, la liste se redessine aussitôt
     const here = S.sub || S.view, token = ++msgTimer;
     (async () => {
-      let st = d.st || '';
       while (token === msgTimer && (S.sub || S.view) === here && S.token) {
         if (document.visibilityState !== 'visible' || $('#sheet-layer').innerHTML) { await new Promise((r) => setTimeout(r, 1500)); continue; }
-        try { const n = await api('/support' + (q ? q + '&' : '?') + 'st=' + encodeURIComponent(st)); if (token !== msgTimer || msgTab !== 'clients') return; if (n.st !== st) { render(); return; } }
+        try { const n = await api('/support' + (q ? q + '&' : '?') + 'st=' + encodeURIComponent(d.st || '')); if (token !== msgTimer || msgTab !== 'clients') return; if (n.st !== d.st) { d = n; draw(); } }
         catch (e) { await new Promise((r) => setTimeout(r, 4000)); }
       }
     })();
