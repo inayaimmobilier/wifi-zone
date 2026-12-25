@@ -846,7 +846,8 @@
       const sec = (t, items) => `<section data-sec><div class="sec-title">${t}</div><div class="list">${items.join('')}</div></section>`;
       const itk = (k, ic, t, sub, kw = '', extra = '') => it(k, ic, t, sub).replace('class="item"', `class="item" data-kw="${esc((t + ' ' + sub + ' ' + kw).toLowerCase())}"`).replace('<span class="chev">', extra + '<span class="chev">');
       v.innerHTML = `<input class="in" id="mq" type="search" placeholder="Chercher : paiement, forfait, routeur, QR…" autocomplete="off" style="margin:4px 0 6px">
-        ${sec('Paiements', [
+        ${sec('Argent', [
+          itk('compta', 'chart', 'Comptabilité', 'Où va l’argent : toi, le gérant, les vendeurs, les commissions, les dépenses', 'finance argent fonds caisse depense benefice commission dette versement tresorerie bilan'),
           itk('purchases', 'wallet', 'Achats & validations', nb ? nb + ' paiement(s) à valider' : 'Tous les achats : à valider, validés, refusés', 'vente achat valider refuser capture wave orange', nb ? `<span class="badge b-warn" style="margin-right:6px">${nb}</span>` : ''),
           itk('wave', 'wallet', 'Moyens de paiement', 'Wave, Orange, MTN, Moov : choisir, numéros, liens', 'lien numero operateur'),
           itk('resellers', 'store', 'Revendeurs', 'Grossistes, détaillants, solde, droits', 'vendeur commission'),
@@ -1031,6 +1032,7 @@
         <div class="kv"><span>Solde</span><b>${F(r.balance)}</b><span>Aujourd'hui</span><b>${F(r.today)}</b><span>30 jours</span><b>${F(r.month)} (${N(r.month_sales)})</b>
           <span>Sa commission 30 j</span><b>${F(r.month_commission)}</b>${r.perms?.subs ? `<span>Sa part sur détaillants</span><b>${F(r.month_share)}</b>` : ''}<span>Vu</span><b>${ago(r.last_seen_at)}</b></div>
         <label class="f">Créditer son solde (montant reçu, négatif = retrait)</label><input class="in" id="ca" type="number" inputmode="numeric" placeholder="Ex : 10000">
+        <label class="f">Comment l'argent a été remis</label><select class="in" id="cv"><option value="ESPECES">En espèces</option><option value="WAVE">Par Wave / mobile money</option><option value="DU">Pas encore payé (à crédit)</option><option value="GRATUIT">Aucun argent (offert, correction)</option></select>
         <div class="stack"><button class="btn soft" data-prof>Fiche complète : gains, commissions, accès, mouvements</button><button class="btn" data-c>${I('wallet')} Créditer</button><button class="btn ghost" data-p>Nouveau mot de passe</button>
           <button class="btn ghost" data-pu>${r.perms?.purchases ? '✓ Voit la liste des achats : retirer' : 'Donner accès à la liste des achats'}</button>
           <button class="btn ${r.active ? 'danger' : 'soft'}" data-a>${r.active ? 'Suspendre' : 'Réactiver'}</button></div>`, (el, close) => {
@@ -1038,7 +1040,7 @@
         $('[data-pu]', el).onclick = async () => { const on = !r.perms?.purchases;
           try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, perms: { purchases: on } } }); close(); toast(on ? 'Accès à la liste des achats donné ✓' : 'Accès à la liste des achats retiré'); VIEWS.resellers(v); } catch (x) { oops(x); } };
         $('[data-c]', el).onclick = async () => { const amt = parseInt($('#ca', el).value, 10); if (!amt) return toast('Entre un montant', true);
-          try { const x = await api(`/resellers/${r.id}/credit`, { body: { zone: S.zone, amount: amt, note: amt > 0 ? 'espèces reçues' : 'retrait' } }); close(); toast('Nouveau solde : ' + F(x.balance)); VIEWS.resellers(v); } catch (x) { oops(x); } };
+          try { const x = await api(`/resellers/${r.id}/credit`, { body: { zone: S.zone, amount: amt, via: $('#cv', el).value === 'DU' && amt < 0 ? 'GRATUIT' : $('#cv', el).value } }); close(); toast('Nouveau solde : ' + F(x.balance)); VIEWS.resellers(v); } catch (x) { oops(x); } };
         $('[data-p]', el).onclick = async () => { try { const x = await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(x.password)}</div><div class="sub tc">${esc(r.name)} est déconnecté de ses autres appareils.</div>`); } catch (x) { oops(x); } };
         $('[data-a]', el).onclick = async () => { try { await api(`/resellers/${r.id}`, { method: 'PATCH', body: { zone: S.zone, active: !r.active } }); close(); toast('Enregistré ✓'); VIEWS.resellers(v); } catch (x) { oops(x); } };
       });
@@ -2324,6 +2326,11 @@
   // Santé du réseau : ce qui faiblit, avant la panne, avec la mesure à prendre
   const HL = { ok: 'Bonne', warn: 'À surveiller', bad: 'Action nécessaire' };
   let hTimer = 0;
+  VIEWS.compta = async (v) => {
+    setTitle('Comptabilité', zoneObj().name);
+    v.innerHTML = back(); bindBack(v);
+    await window.Compta.mount(v, { get: (p) => api(p + (p.includes('?') ? '&' : '?') + zq()), post: (p, b) => api(p, { body: { ...b, zone: S.zone } }) });
+  };
   VIEWS.health = async (v) => {
     clearTimeout(hTimer);
     setTitle('Santé du réseau', zoneObj().name);

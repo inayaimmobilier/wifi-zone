@@ -426,6 +426,9 @@ th:first-child,th:last-child{border-radius:0}
       <div class="card"><h3>Derniers paiements <a href="#sales" data-go="sales|recent" class="muted" style="font-size:12px;font-weight:600;text-transform:none;letter-spacing:0">tout voir ›</a></h3><div class="scroll"><table id="homeRecent"></table></div></div>
     </section>
 
+    <!-- ===================== COMPTABILITÉ ===================== -->
+    <section class="page" id="p-compta"><div class="pagehead"><h2>Comptabilité</h2></div><div id="cptBox"></div></section>
+
     <!-- ===================== FRÉQUENTATION ===================== -->
     <section class="page" id="p-visits">
       <div class="pagehead"><h2>Fréquentation</h2></div>
@@ -1255,6 +1258,7 @@ th:first-child,th:last-child{border-radius:0}
 </div>
 </div>
 
+<script src="/compta.js"></script>
 <script>
 // Icônes au trait (24×24, trait 1,8) : remplacent les emojis des boutons et des listes
 const IC_P = {
@@ -1286,7 +1290,7 @@ const KIND = { offline:'Routeur hors ligne', reboot:'Redémarrage', paid_no_stoc
 // Menu : [clé, icône, libellé] ; ['#', 'Titre'] ouvre une section ; ['-'] = séparateur
 const PAGES = [
   ['#','Pilotage'], ['home','home','Vue d\'ensemble'], ['live','activity','En direct'], ['visits','users','Fréquentation'], ['alerts','bell','Alertes'], ['support','chat','Messages clients'], ['mwclients','users','Clients Mon Wi-Fi'],
-  ['#','Ventes'], ['sales','wallet','Ventes'], ['purchases','wallet','Achats & validations'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
+  ['#','Ventes'], ['compta','chart','Comptabilité'], ['sales','wallet','Ventes'], ['purchases','wallet','Achats & validations'], ['codes','ticket','Codes & tickets'], ['wavepay','wallet','Paiements par lien'], ['accounts','user','Comptes clients'], ['resellers','users','Revendeurs'],
   ['#','Offre'], ['plans','box','Forfaits'], ['promos','gift','Promos gratuites'], ['portal','brush','Portail & publicités'],
   ['#','Réseau'], ['netdev','users','Tous les appareils'], ['network','router','Équipements'], ['devices','unlock','Accès libres'], ['sites','shield','Sites autorisés / interdits'], ['usage','chart','Consommation'], ['bandwidth','sliders','Bande passante'],
   ['#','Administration'], ['journal','activity','Historique'], ['settings','settings','Réglages & routeur'], ['zones','globe','Toutes les zones'], ['reset','shield','Réinitialisation'],
@@ -1334,7 +1338,7 @@ const askDelay = (what, cur) => {
 const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 
 let PW = ''; try { PW = sessionStorage.getItem('pw') || localStorage.getItem('wp_admin') || ''; } catch (e) {}
-let timer, ZONES = [], ZID = '', PAGE = 'home', creating = false, STATS = null, LIVE = null;
+let CPT_LAST = '', timer, ZONES = [], ZID = '', PAGE = 'home', creating = false, STATS = null, LIVE = null;
 
 // ---------------------------------------------------------------- accès
 async function api(path, opt = {}) {
@@ -1471,6 +1475,7 @@ async function loadPage(auto) {
     if (need.includes('live')) { const d = await api('/live?zone=' + encodeURIComponent(zid)); if (zid !== ZID) return; LIVE = d; }
     if (PAGE === 'home') renderHome();
     if (PAGE === 'live') renderLive();
+    if (PAGE === 'compta') await loadCompta(CPT_LAST !== 'compta'); CPT_LAST = PAGE;
     if (PAGE === 'visits') await loadVisits();
     if (PAGE === 'alerts' && !auto) loadAlertCall();
     if (PAGE === 'sales') renderSales();
@@ -1561,6 +1566,11 @@ function usRange() {
 }
 // ---------------------------------------------------------------- fréquentation
 let VS = null, VS_SEL = 'all';
+async function loadCompta(force) {
+  const zid = ZID; if (!force && $('cptBox').dataset.z === zid && $('cptBox').firstChild) return;   // la page se met à jour après chaque action, pas toutes les 30 s
+  $('cptBox').dataset.z = zid; $('cptBox').innerHTML = '';
+  await Compta.mount($('cptBox'), { wide: true, get: (p) => api(p + (p.includes('?') ? '&' : '?') + 'zone=' + encodeURIComponent(zid)), post: (p, b) => api(p, { method:'POST', body: JSON.stringify({ ...b, zone: zid }) }) });
+}
 async function loadVisits() {
   const f = $('vsFrom').value, t = $('vsTo').value, zid = ZID;
   const d = await api(`/attendance?zone=${encodeURIComponent(zid)}` + (f && t ? `&from=${f}&to=${t}` : ''));

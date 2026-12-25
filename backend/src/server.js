@@ -23,6 +23,7 @@ const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
 const cinetpay = require('./cinetpay');
 const { networkHealth, healthWarnings } = require('./health');
+const COMPTA = require('./compta');
 const wave = require('./wave');
 const moneroo = require('./moneroo');
 const wavebiz = require('./wavebiz');
@@ -645,6 +646,7 @@ const migrated = (async () => {
              when 'PAPIER' then 'ticket papier' when 'ESPECES' then 'espèces' else coalesce(new.method, 'en ligne') end);
        return null;
      end $$`,
+    ...COMPTA.MIGRATIONS,
     'drop trigger if exists pay_mgr on payments; create trigger pay_mgr after insert or update of status on payments for each row execute function pay_mgr()',
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
@@ -908,7 +910,7 @@ const APK_HASH = (() => {
 })();
 const appVersion = () => crypto.createHash('sha256')
   .update(fs.readFileSync(path.join(APP_DIR, 'app.js'))).update(fs.readFileSync(path.join(APP_DIR, 'app.css')))
-  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'tokens.css'))).digest('hex').slice(0, 10);
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'tokens.css'))).update(fs.readFileSync(path.join(__dirname, '..', 'public', 'compta.js'))).digest('hex').slice(0, 10);
 const APP_V = appVersion();
 // Ancienne adresse Railway (…up.railway.app) : les PAGES ouvertes dans un navigateur passent sur le nom de domaine.
 // Les appels /api (routeurs, paiements, anciennes applications) continuent de fonctionner sur les deux adresses.
@@ -921,7 +923,7 @@ app.use((req, res, next) => {
 app.get(['/app', '/app/', '/app/index.html'], (req, res) => {
   if (req.path === '/app') return res.redirect(301, '/app/');
   const html = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8')
-    .replace('href="app.css"', `href="app.css?v=${APP_V}"`).replace('href="/tokens.css"', `href="/tokens.css?v=${APP_V}"`).replace('src="app.js"', `src="app.js?v=${APP_V}"`);
+    .replace('href="app.css"', `href="app.css?v=${APP_V}"`).replace('href="/tokens.css"', `href="/tokens.css?v=${APP_V}"`).replace('src="/compta.js"', `src="/compta.js?v=${APP_V}"`).replace('src="app.js"', `src="app.js?v=${APP_V}"`);
   res.set('Cache-Control', 'no-store').type('html').send(html);
 });
 app.get('/api/app-version', (_, res) => res.set('Cache-Control', 'no-store').json({ v: APP_V }));
@@ -4539,7 +4541,7 @@ const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const J_WHAT = { zones: 'Zone', equipments: 'Équipement', commands: 'Commande routeur', devices: 'Accès libre', paylinks: 'Liens de paiement',
   alerts: 'Alertes', wavebiz: 'Wave Business', wave: 'Paiement par lien', support: 'Messages clients', 'team-announce': 'Annonce à l’équipe',
   news: 'Annonce clients', sites: 'Sites autorisés / interdits', 'bw-limits': 'Bande passante', ads: 'Publicité', promos: 'Promo gratuite',
-  sell: 'Vente au comptoir', clients: 'Client Mon Wi-Fi', accounts: 'Compte client', resellers: 'Revendeur', resolve: 'Paiement', recheck: 'Paiement',
+  sell: 'Vente au comptoir', compta: 'Comptabilité', clients: 'Client Mon Wi-Fi', accounts: 'Compte client', resellers: 'Revendeur', resolve: 'Paiement', recheck: 'Paiement',
   pricing: 'Forfait', paper: 'Tickets papier', tickets: 'Codes', codes: 'Codes', recharge: 'Recharge de compte', subs: 'Détaillant',
   sessions: 'Appareils connectés', logout: 'Déconnexion' };
 const J_SKIP = /^\/reset(\/|$)|\/(typing|preview|login)$|^\/alerts\/device$|^\/support\/[^/]+$/;
@@ -5695,8 +5697,8 @@ const RESET_SECTIONS = {
     tables: [], retire: RC_BASE + " and not expired and not disabled and merged_into is null and (status='sold' or first_used_at is not null)" },
   codes_stock: { label: 'Codes en stock (vente en ligne)', desc: 'Codes pas encore vendus. Ils sont remplacés aussitôt par des codes neufs à la synchro suivante : la vente en ligne continue. Les tickets papier ne sont pas touchés.',
     tables: [], retire: RC_BASE + " and not expired and not disabled and merged_into is null and status<>'sold' and first_used_at is null and channel='online'" },
-  sales: { label: 'Ventes et achats', desc: 'Toutes les ventes, achats et tentatives d\'achat (chiffre d\'affaires remis à zéro), l\'historique des soldes des vendeurs et leurs soldes. Les codes déjà vendus continuent de fonctionner.',
-    tables: [{ t: 'payments', w: 'zone_id = any($1)' }, RS_CHILD('reseller_moves', 'reseller_id', 'resellers')] },
+  sales: { label: 'Ventes et achats', desc: 'Toutes les ventes, achats et tentatives d\'achat (chiffre d\'affaires remis à zéro), l\'historique des soldes des vendeurs et leurs soldes, et les opérations notées dans la comptabilité (dépenses, apports, retraits). Les codes déjà vendus continuent de fonctionner.',
+    tables: [{ t: 'payments', w: 'zone_id = any($1)' }, RS_CHILD('reseller_moves', 'reseller_id', 'resellers'), { t: 'acc_moves', w: 'zone_id = any($1)' }] },
   messages: { label: 'Messages', desc: 'Conversations avec les clients et messages de l\'équipe (vendeurs).',
     tables: [{ t: 'support_threads', w: 'zone_id = any($1)' }, RS_CHILD('support_msgs', 'thread_id', 'support_threads'), RS_CHILD('support_files', 'thread_id', 'support_threads'),
       { t: 'team_threads', w: 'zone_id = any($1)' }, RS_CHILD('team_msgs', 'thread_id', 'team_threads')] },
@@ -6045,7 +6047,7 @@ async function wbSurplus(p, extra) {
     const { rows: [seen] } = await c.query("select 1 from reseller_moves where payment_id=$1 and kind='credit' and note like 'Surplus Wave%'", [p.id]);
     if (!seen) {
       const { rows: [b] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [p.reseller_id, extra]);
-      await c.query("insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note) values($1,'credit',$2,$3,$4,$5)",
+      await c.query("insert into reseller_moves(reseller_id,kind,amount,balance_after,payment_id,note,paid_via) values($1,'credit',$2,$3,$4,$5,'WAVE')",
         [p.reseller_id, extra, b.balance, p.id, `Surplus Wave : payé ${Number(p.amount) + extra} F pour ${Number(p.amount)} F dus`]);
     }
     await c.query('commit');
@@ -6292,12 +6294,13 @@ const TEAM = {
 };
 const fmtF = (n) => Number(n).toLocaleString('fr-FR').replace(/ | /g, ' ') + ' F';
 // Crédit du gérant à un revendeur (ou retrait), tracé dans l'historique et dans leur conversation
-async function adminCredit(r, amount, note) {
+// via : comment l'argent a été remis (comptabilité) ; sans précision, deviné dans la note, sinon « à préciser »
+async function adminCredit(r, amount, note, via) {
   if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) throw new Error('Montant invalide');
-  const { rows: [b] } = await db.query('update resellers set balance=balance+$2 where id=$1 and balance+$2 >= 0 returning balance', [r.id, amount]);
+  const { rows: [b] } = await db.query('update resellers set balance=balance+$2 where id=$1 and ($2 > 0 or balance+$2 >= 0) returning balance', [r.id, amount]);   // un versement est toujours accepté, même s'il reste une dette
   if (!b) throw new Error('Le solde ne peut pas devenir négatif');
-  await db.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
-    [r.id, amount > 0 ? 'credit' : 'retrait', amount, b.balance, String(note || '').slice(0, 120) || null]);
+  await db.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note,paid_via) values($1,$2,$3,$4,$5,$6)`,
+    [r.id, amount > 0 ? 'credit' : 'retrait', amount, b.balance, String(note || '').slice(0, 120) || null, COMPTA.VIAS.includes(via) ? via : COMPTA.guessVia(note)]);
   TEAM.note(r.zone_id, r.id, null, (amount > 0 ? `Crédit envoyé : ${fmtF(amount)}` : `Crédit repris : ${fmtF(-amount)}`) + ` · nouveau solde ${fmtF(b.balance)}` + (note ? ` · ${String(note).slice(0, 120)}` : ''));
   return b.balance;
 }
@@ -6316,7 +6319,7 @@ async function subCredit(meId, subId, amount) {
     const { rows: [bb] } = await c.query('update resellers set balance=balance+$2 where id=$1 returning balance', [x.id, amount]);
     await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
       [me.id, amount > 0 ? 'transfert' : 'reprise', -amount, a.balance, (amount > 0 ? 'vers ' : 'repris à ') + x.name]);
-    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note) values($1,$2,$3,$4,$5)`,
+    await c.query(`insert into reseller_moves(reseller_id,kind,amount,balance_after,note,paid_via) values($1,$2,$3,$4,$5,'INTERNE')`,
       [x.id, amount > 0 ? 'credit' : 'retrait', amount, bb.balance, (amount > 0 ? 'de ' : 'repris par ') + me.name]);
     await c.query('commit');
     TEAM.note(me.zone_id, x.id, me.id, (amount > 0 ? `Crédit envoyé : ${fmtF(amount)}` : `Crédit repris : ${fmtF(-amount)}`) + ` · nouveau solde ${fmtF(bb.balance)}`);
@@ -7310,7 +7313,7 @@ app.patch('/api/admin/resellers/:id', async (req, res) => {
 app.post('/api/admin/resellers/:id/credit', async (req, res) => {
   try {
     const r = await resellerOr404(req, res); if (!r) return;
-    res.json({ balance: await adminCredit(r, Math.round(Number(req.body.amount)), req.body.note) });
+    res.json({ balance: await adminCredit(r, Math.round(Number(req.body.amount)), req.body.note, req.body.via) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -7840,6 +7843,8 @@ app.post('/api/admin/tickets/delete', async (req, res) => {
 });
 
 // Export comptable CSV (s'ouvre dans Excel)
+COMPTA.register(app, { db, FEE, TIMEZONES, UUID, adminCredit });
+
 app.get('/api/admin/export.csv', async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
   const { rows } = await db.query(`
