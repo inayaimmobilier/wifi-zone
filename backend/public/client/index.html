@@ -74,6 +74,7 @@
   <!-- sans connexion : tout ce que propose la page Wi-Fi (portail) -->
   <div id="gArea" hidden>
     <div id="gBan"></div>
+    <button type="button" class="hcall" id="gWal" style="position:relative;z-index:1;width:100%;text-align:left;font:inherit;margin-bottom:10px" hidden></button>
     <div class="gacts">
       <a class="gact main" id="gBuy" href="#"><span><svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6.2"/><circle cx="10" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/></svg></span>Acheter un code</a>
       <a class="gact" id="gTrial" href="#" hidden><span><svg viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H8a2.5 2.5 0 1 1 0-5c3 0 4 5 4 5zm0 0h4a2.5 2.5 0 1 0 0-5c-3 0-4 5-4 5z"/></svg></span><b id="gTrialTxt">Essai gratuit</b></a>
@@ -126,6 +127,8 @@
     <!-- une seule action principale, bien visible (les messages et les promos sont dans la barre du bas) -->
     <button type="button" class="buycta" data-go="buy"><span class="bi"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
       <span class="bt"><b id="hBuyT">Acheter un code</b><small>Wave · Orange · MTN · Moov</small></span><span class="ba"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span></button>
+    <!-- compte rechargeable du client, à côté du code qu'il utilise -->
+    <button type="button" class="hcall" id="hWal" style="width:100%;text-align:left;font:inherit;margin-bottom:10px" hidden></button>
     <div class="hduo">
       <button type="button" class="hcodes" id="hCodes"><span class="ci"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v2M14 11v2M14 16v2"/></svg></span><span><b>Mes codes</b><small id="hCodesN">Tous mes tickets</small></span></button>
       <button type="button" class="redeem" id="hRedeem" data-redeem hidden>Ajouter un code</button>

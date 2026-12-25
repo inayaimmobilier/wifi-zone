@@ -647,6 +647,9 @@ const migrated = (async () => {
        return null;
      end $$`,
     ...COMPTA.MIGRATIONS,
+    // compte rechargeable du client Mon Wi-Fi : un par client et par zone, créé tout seul
+    'alter table accounts add column if not exists client_id bigint',
+    'create unique index if not exists accounts_client on accounts(zone_id, client_id) where client_id is not null',
     'drop trigger if exists pay_mgr on payments; create trigger pay_mgr after insert or update of status on payments for each row execute function pay_mgr()',
   ]) await db.query(sql);
   await countPaperSales(null);   // tickets papier déjà utilisés avant cette version
@@ -779,7 +782,7 @@ async function creditAccount(c, accountId, pricingId) {
 // Sans stock pour ce forfait, la recharge se fait quand même (sans code).
 async function acctCode(c, paymentId, accountId) {
   const { rows: [t] } = await c.query(`update tickets t set status='sold', payment_id=p.id, sold_at=now(), disabled=true, flag_pending=true, flag_batch=null,
-        redeemed_acct=$2, redeemed_at=now(), note='Recharge du compte', client_id=coalesce(t.client_id, p.client_id)
+        redeemed_acct=$2, redeemed_at=now(), note='Recharge du compte', client_id=coalesce(t.client_id, p.client_id, (select k.client_id from accounts k where k.id=$2))
       from payments p where p.id=$1 and t.id=(select x.id from tickets x where x.zone_id=p.zone_id and x.pricing_id=p.pricing_id
         and x.status='free' and x.channel='online' and not x.disabled order by x.id limit 1 for update skip locked)
       returning t.id`, [paymentId, accountId]);
@@ -3536,10 +3539,56 @@ async function idPhone(b, ip) {
   return { tel, zone: z?.id || null };
 }
 const idOut = (c) => ({ id: c.id, phone: c.phone, last_name: c.last_name, first_name: c.first_name });
+// ---- Compte rechargeable de chaque client Mon Wi-Fi : créé tout seul (identifiant = son numéro), vide jusqu'à la 1re recharge.
+// Un compte déjà créé à la main avec ce numéro devient le sien. Un compte vide n'est pas envoyé au routeur.
+async function ensureAccts(clientId) {
+  const { rows } = await db.query(`select c.id, c.phone, trim(concat_ws(' ', c.first_name, c.last_name)) as name, c.zone_id, z.dial_code
+      from clients c join zones z on z.id=c.zone_id
+     where ($1::bigint is null or c.id=$1) and not exists (select 1 from accounts a where a.zone_id=c.zone_id and a.client_id=c.id) order by c.id limit 2000`, [clientId || null]);
+  let made = 0;
+  for (const c of rows) {
+    const local = c.dial_code && c.phone.startsWith(c.dial_code) ? c.phone.slice(c.dial_code.length) : c.phone;
+    const { rowCount } = await db.query(`update accounts set client_id=$1, name=coalesce(nullif(name, ''), $5), phone=$4 where id=(select a.id from accounts a
+        where a.zone_id=$2 and (a.client_id is null or not exists (select 1 from clients k where k.id=a.client_id))
+          and (regexp_replace(coalesce(a.phone, ''), '\\D', '', 'g') in ($3, $4) or (coalesce(a.phone, '')='' and a.login in ($3, $4)))
+        order by (a.credit_s > a.used_s) desc, a.id limit 1)`, [c.id, c.zone_id, local, c.phone, c.name]);
+    if (rowCount) { made++; continue; }
+    for (const login of [local, c.phone]) {
+      if (!LOGIN_RE.test(login)) continue;
+      const { rowCount: n } = await db.query(`insert into accounts(zone_id, login, password, name, phone, client_id, sync_pending)
+          select $1, $2, $3, $4, $5, $6, false where not exists (select 1 from tickets where zone_id=$1 and code=$2) on conflict do nothing`,
+        [c.zone_id, login, newPin(), c.name.slice(0, 60), c.phone, c.id]);
+      if (n) { made++; break; }
+    }
+  }
+  return made;
+}
+const ensureAcct = (id) => ensureAccts(id).catch((e) => console.error('compte client', e.message));
+// nom ou numéro changé : le compte suit (l'identifiant ne change que s'il n'a jamais servi)
+async function followAcct(clientId) {
+  await db.query(`update accounts a set name=left(trim(concat_ws(' ', c.first_name, c.last_name)), 60), phone=c.phone from clients c where c.id=$1 and a.client_id=c.id`, [clientId]);
+  await db.query('delete from accounts a using clients c where c.id=$1 and a.client_id=c.id and a.credit_s=0 and a.used_s=0 and not a.sync_pending and not exists (select 1 from payments p where p.account_id=a.id) and right(c.phone, length(a.login)) <> a.login', [clientId]);
+  await ensureAccts(clientId);
+}
+const WALLET = `select a.id, a.login, a.disabled, a.expired, a.credit_s > 0 as used, greatest(a.credit_s - a.used_s, 0)::float8 as remaining_s,
+    case when a.started_at is not null then ${A_EXPIRES} end as expires_at, (select p.label from pricings p where p.zone_id=a.zone_id and p.profile=a.profile limit 1) as plan`;
+const clientAcct = async (zone, id) => (await db.query(`${WALLET} from accounts a where a.zone_id=$1 and a.client_id=$2`, [zone, id])).rows[0] || null;
+async function acctSession(accountId, zoneId) {
+  const t = crypto.randomBytes(24).toString('hex');
+  await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,'acct',$2,$3,now()+interval '180 days')", [sha(t), accountId, zoneId]);
+  return t;
+}
+// pas de code à suivre : son compte, s'il a été rechargé
+async function followWallet(clientId) {
+  const { rows: [a] } = await db.query(`select a.id, a.zone_id from accounts a join clients c on c.id=a.client_id
+     where a.client_id=$1 and not a.disabled and not a.expired and a.credit_s > a.used_s order by (a.zone_id=c.zone_id) desc limit 1`, [clientId]).catch(() => ({ rows: [] }));
+  return a ? acctSession(a.id, a.zone_id) : null;
+}
 async function idSession(c, zone) {
   const token = crypto.randomBytes(24).toString('hex');
   await db.query("insert into client_ids(token_hash, client_id, expires_at) values($1,$2,now()+interval '365 days')", [sha(token), c.id]);
   if (zone) await db.query('update clients set zone_id=$2, last_seen_at=now() where id=$1', [c.id, zone]).catch(() => {});
+  await ensureAcct(c.id);
   // son code encore valable le plus récent : l'application le suit tout de suite (même sur un nouveau téléphone)
   let follow = null;
   const { rows: [t] } = await db.query(`select id, zone_id from tickets where client_id=$1 and not retire and not disabled and not expired and merged_into is null
@@ -3547,7 +3596,7 @@ async function idSession(c, zone) {
   if (t) {
     follow = crypto.randomBytes(24).toString('hex');
     await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,'code',$2,$3,now()+interval '180 days')", [sha(follow), t.id, t.zone_id]);
-  }
+  } else follow = await followWallet(c.id);
   return { id_token: token, client: idOut(c), follow };
 }
 const idLimiter = limiter(15 * 60_000, 60, 2000);
@@ -3607,10 +3656,18 @@ app.post('/api/client/id/follow', limiter(60_000, 20, 2000), async (req, res) =>
   await db.query('update tickets set client_id=$1 where client_id is null and shared_phone=$2', [c.id, c.phone]).catch(() => {});
   const { rows: [t] } = await db.query(`select id, zone_id from tickets where client_id=$1 and not retire and not disabled and not expired and merged_into is null
      and redeemed_acct is null order by coalesce(first_used_at, sold_at, created_at) desc limit 1`, [c.id]).catch(() => ({ rows: [] }));
-  if (!t) return res.json({ follow: null });
+  if (!t) return res.json({ follow: await followWallet(c.id), kind: 'acct' });
   const follow = crypto.randomBytes(24).toString('hex');
   await db.query("insert into client_sessions(token_hash,kind,ref_id,zone_id,expires_at) values($1,'code',$2,$3,now()+interval '180 days')", [sha(follow), t.id, t.zone_id]);
   res.json({ follow });
+});
+// Ouvrir son compte rechargeable (pour voir son temps, le recharger, s'y connecter)
+app.post('/api/client/id/acct', limiter(60_000, 20, 2000), async (req, res) => {
+  const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
+  await ensureAcct(c.id);
+  const { rows: [a] } = await db.query('select a.id, a.zone_id from accounts a where a.client_id=$1 order by (a.zone_id is not distinct from $2) desc, a.id limit 1', [c.id, c.zone_id]);
+  if (!a) return res.status(404).json({ error: 'Ouvre d’abord Mon Wi-Fi sur le Wi-Fi de la zone : ton compte sera créé.' });
+  res.json({ token: await acctSession(a.id, a.zone_id) });
 });
 app.get('/api/client/id/me', async (req, res) => {
   const c = await idAuth(req); if (!c) return res.status(401).json({ error: 'Session expirée : reconnecte-toi' });
@@ -3632,6 +3689,7 @@ app.patch('/api/client/id/me', async (req, res) => {
   const last = cleanName(req.body?.last_name), first = cleanName(req.body?.first_name);
   if (last.length < 2 || first.length < 2) return res.status(400).json({ error: 'Entre ton nom et tes prénoms' });
   await db.query('update clients set last_name=$2, first_name=$3 where id=$1', [c.id, last, first]);
+  await followAcct(c.id).catch((e) => console.error('compte client', e.message));
   res.json({ ok: true, client: { ...idOut(c), last_name: last, first_name: first } });
 });
 app.post('/api/client/id/logout', async (req, res) => {
@@ -3724,7 +3782,13 @@ app.get('/api/client/me', async (req, res) => {
         from generate_series((now() at time zone '${tz}')::date - 6, (now() at time zone '${tz}')::date, interval '1 day') d
         left join usage_daily u on u.zone_id=$1 and u.login=$2 and u.day=d::date group by d order by d`, [z.id, login]).catch(() => ({ rows: [] }));
     const shared = me.shared === true;
-    res.json({ zone, me: { ...me, sessions: shared ? [] : live(login), days: shared ? days.map((d) => ({ ...d, b: 0 })) : days } });
+    // son compte rechargeable, montré à côté du code qu'il utilise
+    let wallet;
+    if (s.kind === 'code' && /^[a-f0-9]{48}$/.test(String(req.get('X-Client') || ''))) {
+      const { rows: [w] } = await db.query(`${WALLET} from accounts a join client_ids i on i.client_id=a.client_id where i.token_hash=$1 and i.expires_at > now() and a.zone_id=$2`, [sha(req.get('X-Client')), z.id]);
+      if (w) wallet = { ...w, id: undefined };
+    }
+    res.json({ zone, wallet, me: { ...me, sessions: shared ? [] : live(login), days: shared ? days.map((d) => ({ ...d, b: 0 })) : days } });
   } catch (e) { console.error('client/me', e.message); res.status(400).json({ error: 'Requête invalide' }); }
 });
 // Ma consommation : données utilisées par heure (24 h), jour (30 j), semaine (12 sem.) ou mois (12 mois), et par code.
@@ -4104,7 +4168,7 @@ app.post('/api/reseller/support/:id/sell', supPerm, async (req, res) => {
 });
 const phonePerm = needPerm('phones', "Le gérant ne t'a pas donné le droit de voir les numéros des clients.");
 app.get('/api/reseller/clients', phonePerm, async (req, res) => res.set('Cache-Control', 'no-store').json({ list: await zoneClients(req.rs.zone_id, req.query.q) }));
-app.get('/api/reseller/clients/:id', phonePerm, async (req, res) => (/^\d+$/.test(req.params.id) ? res.json({ codes: await clientCodes(req.rs.zone_id, req.params.id) }) : res.status(400).json({ error: 'Requête invalide' })));
+app.get('/api/reseller/clients/:id', phonePerm, async (req, res) => (/^\d+$/.test(req.params.id) ? res.json({ codes: await clientCodes(req.rs.zone_id, req.params.id), account: await clientAcct(req.rs.zone_id, req.params.id) }) : res.status(400).json({ error: 'Requête invalide' })));
 app.post('/api/reseller/support/:id/payreq', supPerm, async (req, res) => {
   try { (await supPayReq(req.rs.zone_id, req.params.id, req.body?.pricingId, req.rs.name)) ? res.json({ ok: true }) : supNF(res); }
   catch (e) { res.status(400).json({ error: e.message }); }
@@ -4362,7 +4426,7 @@ app.post('/api/reseller/accounts', needPerm('create_accounts'), async (req, res)
     if (clash) throw new Error('Cet identifiant est déjà pris');
     const { rows: [a] } = await db.query(`insert into accounts(zone_id,login,password,name,phone,reseller_id) values($1,$2,$3,$4,$5,$6)
        on conflict (zone_id, login) do nothing returning id`, [r.zone_id, login, password, name, phone || null, r.id]);
-    if (!a) throw new Error('Cet identifiant est déjà utilisé dans la zone');
+    if (!a) throw new Error('Ce numéro a déjà un compte : recharge-le directement avec cet identifiant');
     wake(r.zone_id);
     res.json({ login, password });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -7003,7 +7067,8 @@ async function zoneClients(zone, q, all) {
            count(t.id)::int as codes, count(t.id) filter (where not t.expired and not t.disabled and not t.retire and t.merged_into is null)::int as valid,
            max(coalesce(t.first_used_at, t.sold_at)) as last_code_at,
            (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u join tickets x on x.zone_id=u.zone_id and x.code=u.login
-             where x.client_id=c.id and u.zone_id=$1 and u.hour > now() - interval '30 days')::float8 as data_30
+             where x.client_id=c.id and u.zone_id=$1 and u.hour > now() - interval '30 days')::float8 as data_30,
+           (select case when a.expired or a.disabled then 0 else greatest(a.credit_s - a.used_s, 0) end from accounts a where a.zone_id=$1 and a.client_id=c.id)::float8 as acct_s
       from clients c left join tickets t on t.client_id=c.id and t.zone_id=$1
      where (c.zone_id=$1 or t.id is not null or ($4::boolean and c.zone_id is null))
        and ($2 = '' or c.last_name ilike '%' || $2 || '%' or c.first_name ilike '%' || $2 || '%' or ($3 <> '' and c.phone like '%' || $3 || '%'))
@@ -7011,7 +7076,7 @@ async function zoneClients(zone, q, all) {
   return rows;
 }
 async function clientCodes(zone, id) {
-  const { rows } = await db.query(`select t.code, p.label, t.sold_at, t.first_used_at, t.last_used_at, t.expired, t.disabled, t.merged_into is not null as merged,
+  const { rows } = await db.query(`select t.code, p.label, t.sold_at, t.first_used_at, t.last_used_at, t.expired, t.disabled, (t.merged_into is not null or t.redeemed_acct is not null) as merged,
       (select coalesce(sum(u.dl + u.ul), 0) from usage_hourly u where u.zone_id=t.zone_id and u.login=t.code)::float8 as data_b
      from tickets t join pricings p on p.id=t.pricing_id where t.client_id=$2 and t.zone_id=$1
      order by coalesce(t.first_used_at, t.sold_at, t.created_at) desc limit 50`, [zone, id]);
@@ -7023,7 +7088,7 @@ app.get('/api/admin/clients', async (req, res) => {
 });
 app.get('/api/admin/clients/:id', async (req, res) => {
   if (!UUID.test(String(req.query.zone || '')) || !/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Requête invalide' });
-  res.json({ codes: await clientCodes(req.query.zone, req.params.id), client: await clientFull(req.params.id) });
+  res.json({ codes: await clientCodes(req.query.zone, req.params.id), client: await clientFull(req.params.id), account: await clientAcct(req.query.zone, req.params.id) });
 });
 // Fiche complète d'un compte client (gérant). Le code de verrouillage n'est jamais lisible : il est enregistré chiffré
 // de façon irréversible. Le gérant peut en donner un nouveau (choisi par lui ou tiré au hasard).
@@ -7056,6 +7121,7 @@ app.patch('/api/admin/clients/:id', async (req, res) => {
     if (!set.length) throw new Error('Rien à modifier');
     const { rowCount } = await db.query(`update clients set ${set.join(', ')} where id=$1`, val);
     if (!rowCount) return res.status(404).json({ error: 'Client introuvable' });
+    await followAcct(req.params.id).catch((e) => console.error('compte client', e.message));
     res.json({ ok: true, client: await clientFull(req.params.id) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -7067,6 +7133,9 @@ app.delete('/api/admin/clients/:id', async (req, res) => {
     await c.query('begin');
     await c.query('update tickets set client_id=null where client_id=$1', [req.params.id]);
     await c.query('update support_threads set client_id=null where client_id=$1', [req.params.id]);
+    // son compte rechargeable : effacé s'il n'a jamais servi, sinon gardé avec son crédit
+    await c.query('delete from accounts a where a.client_id=$1 and a.credit_s=0 and a.used_s=0 and not a.sync_pending and not exists (select 1 from payments p where p.account_id=a.id)', [req.params.id]);
+    await c.query('update accounts set client_id=null where client_id=$1', [req.params.id]);
     const { rowCount } = await c.query('delete from clients where id=$1', [req.params.id]);
     await c.query('commit');
     rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Client introuvable' });
@@ -7126,7 +7195,7 @@ app.get('/api/admin/accounts', async (req, res) => {
         from accounts a
        where a.zone_id=$1 and ($2 = '' or lower(a.login) like '%'||$2||'%' or lower(coalesce(a.name,'')) like '%'||$2||'%'
                                or coalesce(a.phone,'') like '%'||regexp_replace($2,'\\D','','g')||'%' and length(regexp_replace($2,'\\D','','g')) >= 4)
-       order by a.last_seen_at desc nulls last, a.created_at desc limit 500`, [zone, q]);
+       order by (a.credit_s > a.used_s and not a.expired) desc, a.last_seen_at desc nulls last, a.created_at desc limit 1000`, [zone, q]);
     const { rows: [st] } = await db.query(
       "select sessions from router_status where zone_id=$1 and reported_at > now() - interval '10 minutes'", [zone]);
     const online = new Set((st?.sessions || []).map((s) => s.user));
@@ -7153,7 +7222,7 @@ app.post('/api/admin/accounts', async (req, res) => {
     const { rows: [a] } = await db.query(
       `insert into accounts(zone_id,login,password,name,phone) values($1,$2,$3,$4,$5)
        on conflict (zone_id, login) do nothing returning id`, [z.id, login, password, name, phone || null]);
-    if (!a) throw new Error('Cet identifiant est déjà utilisé dans cette zone');
+    if (!a) throw new Error('Ce numéro a déjà un compte (créé tout seul avec Mon Wi-Fi) : cherche-le dans la liste et recharge-le');
     let plan = null;
     if (b.pricingId) plan = await adminRecharge(z.id, a.id, b.pricingId, b.method, phone);
     res.json({ id: a.id, login, password, plan: plan?.label || null });
@@ -7861,6 +7930,9 @@ app.get('/api/admin/export.csv', async (req, res) => {
      .send('﻿' + lines.join('\r\n'));
 });
 
+// comptes rechargeables manquants : au démarrage, puis toutes les 10 minutes (client dont la zone vient d'être connue…)
+const acctSweep = () => ensureAccts().then((n) => n && console.log('comptes rechargeables créés :', n)).catch((e) => console.error('comptes clients', e.message));
+migrated.then(() => { setTimeout(acctSweep, 3000); setInterval(acctSweep, 10 * 60_000).unref(); });
 migrated.then(() => app.listen(PORT, () => {
   console.log(`Wi-Fi Zone en ligne sur le port ${PORT}`);
   console.log(`Alertes : WhatsApp ${process.env.ALERT_WHATSAPP && process.env.CALLMEBOT_APIKEY ? 'activé' : 'non configuré'}, Telegram réglé zone par zone dans le tableau de bord`);

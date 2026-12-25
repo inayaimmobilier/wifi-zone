@@ -953,15 +953,32 @@
   }
 
   // ---------- comptes clients (gérant)
+  let accQ = '';
+  // fiche d'un compte rechargeable (liste des comptes, ou fiche du client Mon Wi-Fi)
+  const acctSheet = (a, offers, done) => sheet(`<h2>${esc(a.name || a.login)}</h2><div class="sub">${esc(a.login)} · ${esc(a.phone || '')}</div>
+        <div class="kv"><span>Temps restant</span><b>${a.expired ? 'expiré' : dur(a.remaining_s)}</b><span>Forfait</span><b>${esc(a.plan || '—')}</b><span>Total dépensé</span><b>${F(a.spent)}</b><span>Vu</span><b>${a.last_seen_at ? ago(a.last_seen_at) : 'jamais connecté'}</b></div>
+        <label class="f">Recharger avec</label><select class="in" id="ro">${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
+        <select class="in mt-8" id="rm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
+        <div class="stack"><button class="btn" data-r>Recharger le compte</button>
+          <button class="btn ghost" data-p>Nouveau mot de passe</button>
+          <button class="btn ${a.disabled ? 'soft' : 'danger'}" data-d>${a.disabled ? 'Réactiver' : 'Suspendre'}</button></div>`, (el, close) => {
+        $('[data-r]', el).onclick = async (e) => { e.target.disabled = true; try { const r = await api(`/accounts/${a.id}/recharge`, { body: { zone: S.zone, pricingId: $('#ro', el).value, method: $('#rm', el).value } }); close(); toast(`Rechargé : ${r.plan} ✓`); done(); } catch (x) { oops(x); e.target.disabled = false; } };
+        $('[data-p]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div><div class="sub tc">Donne-le à ${esc(a.name || a.login)}.</div>`); } catch (x) { oops(x); } };
+        $('[data-d]', el).onclick = async () => { try { await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, disabled: !a.disabled } }); close(); toast('Enregistré ✓'); done(); } catch (x) { oops(x); } };
+      });
   VIEWS.accounts = async (v) => {
     setTitle('Comptes clients', zoneObj().name);
-    const [rows, st] = await Promise.all([api(`/accounts?${zq()}`), api(`/stats?${zq()}&days=7`)]);
+    const [rows, st] = await Promise.all([api(`/accounts?${zq()}&q=${encodeURIComponent(accQ)}`), api(`/stats?${zq()}&days=7`)]);
     const offers = (st.stock || []).filter((p) => p.active);
     v.innerHTML = `${back()}<button class="btn mb-12" id="na">${I('plus')} Nouveau compte</button>
+      <p class="note">Chaque client de Mon Wi-Fi a son compte, créé tout seul : son identifiant est son numéro. Touche un compte pour le recharger. « Nouveau compte » sert à un client qui n'a pas l'application.</p>
+      <input class="in mb-10" id="aq" type="search" placeholder="Chercher un nom ou un numéro" value="${esc(accQ)}">
+      <div class="note" style="margin:0 2px 8px">${rows.length} compte${rows.length > 1 ? 's' : ''}</div>
       <div class="list">${rows.length ? rows.map((a, i) => `<div class="item" data-i="${i}"><div class="av">${esc((a.name || a.login)[0].toUpperCase())}</div>
         <div class="tx"><b>${esc(a.name || a.login)} ${a.online ? '<span class="badge b-br"><i class="dot ok"></i>en ligne</span>' : ''}${a.disabled ? '<span class="badge b-bad">suspendu</span>' : ''}</b>
-        <span>${esc(a.login)} · ${esc(a.plan || 'aucun forfait')}</span></div><div class="rt"><b>${dur(a.remaining_s)}</b><span class="note">restant</span></div></div>`).join('') : emptyBox('users', 'Aucun compte client.')}</div>`;
+        <span>${esc(a.login)} · ${esc(a.plan || 'aucun forfait')}</span></div><div class="rt">${a.expired || !(a.remaining_s > 0) ? `<span class="note">${a.expired ? 'expiré' : 'vide'}</span>` : `<b>${dur(a.remaining_s)}</b><span class="note">restant</span>`}</div></div>`).join('') : emptyBox('users', accQ ? 'Aucun compte trouvé.' : 'Aucun compte client.')}</div>`;
     bindBack(v);
+    let t0 = 0; $('#aq', v).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { accQ = e.target.value; VIEWS.accounts(v).then(() => { const i = $('#aq', v); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 400); };
     $('#na', v).onclick = () => sheet(`<h2>Nouveau compte client</h2><div class="sub">Le client se connecte avec son identifiant et son mot de passe ; son temps est conservé.</div>
       <label class="f">Nom du client</label><input class="in" id="an" placeholder="Ex : Koffi Yao">
       <label class="f">Téléphone (devient l'identifiant)</label><input class="in" id="ap" type="tel" inputmode="tel">
@@ -980,18 +997,7 @@
     });
     $('.list', v).onclick = (e) => {
       const it = e.target.closest('[data-i]'); if (!it) return;
-      const a = rows[+it.dataset.i];
-      sheet(`<h2>${esc(a.name || a.login)}</h2><div class="sub">${esc(a.login)} · ${esc(a.phone || '')}</div>
-        <div class="kv"><span>Temps restant</span><b>${dur(a.remaining_s)}</b><span>Forfait</span><b>${esc(a.plan || '—')}</b><span>Total dépensé</span><b>${F(a.spent)}</b><span>Vu</span><b>${ago(a.last_seen_at)}</b></div>
-        <label class="f">Recharger avec</label><select class="in" id="ro">${offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)}</option>`).join('')}</select>
-        <select class="in mt-8" id="rm"><option value="ESPECES">Espèces</option><option value="MOMO_DIRECT">Mobile Money reçu</option></select>
-        <div class="stack"><button class="btn" data-r>Recharger le compte</button>
-          <button class="btn ghost" data-p>Nouveau mot de passe</button>
-          <button class="btn ${a.disabled ? 'soft' : 'danger'}" data-d>${a.disabled ? 'Réactiver' : 'Suspendre'}</button></div>`, (el, close) => {
-        $('[data-r]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}/recharge`, { body: { zone: S.zone, pricingId: $('#ro', el).value, method: $('#rm', el).value } }); close(); toast(`Rechargé : ${r.plan} ✓`); VIEWS.accounts(v); } catch (x) { oops(x); } };
-        $('[data-p]', el).onclick = async () => { try { const r = await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, password: '' } }); close(); sheet(`<h2>Nouveau mot de passe</h2><div class="bigcode code">${esc(r.password)}</div><div class="sub tc">Donne-le à ${esc(a.name || a.login)}.</div>`); } catch (x) { oops(x); } };
-        $('[data-d]', el).onclick = async () => { try { await api(`/accounts/${a.id}`, { method: 'PATCH', body: { zone: S.zone, disabled: !a.disabled } }); close(); toast('Enregistré ✓'); VIEWS.accounts(v); } catch (x) { oops(x); } };
-      });
+      acctSheet(rows[+it.dataset.i], offers, () => VIEWS.accounts(v));
     };
   };
 
@@ -2629,7 +2635,7 @@
       <input class="in mb-10" id="cq" type="search" placeholder="Chercher un nom ou un numéro" value="${esc(cliQ)}">
       <div class="note" style="margin:0 2px 8px">${d.list.length} client${d.list.length > 1 ? 's' : ''}</div>
       <div class="list">${d.list.map((c, i) => `<div class="item" data-i="${i}"><div class="av">${esc(nm(c)[0].toUpperCase())}</div>
-        <div class="tx"><b>${esc(nm(c))} ${c.valid ? '<span class="badge b-br">code actif</span>' : ''}</b><span>+${esc(c.phone)} · ${c.codes} code${c.codes > 1 ? 's' : ''}${c.data_30 > 0 ? ' · ' + vol(c.data_30) + ' (30 j)' : ''}</span></div>
+        <div class="tx"><b>${esc(nm(c))} ${c.valid ? '<span class="badge b-br">code actif</span>' : ''}</b><span>+${esc(c.phone)} · ${c.codes} code${c.codes > 1 ? 's' : ''}${c.acct_s > 0 ? ' · compte ' + dur(c.acct_s) : ''}${c.data_30 > 0 ? ' · ' + vol(c.data_30) + ' (30 j)' : ''}</span></div>
         <div class="rt"><span class="note">${ago(c.last_seen_at || c.created_at)}</span></div></div>`).join('') || emptyBox('users', cliQ ? 'Aucun client trouvé.' : 'Aucun client pour l’instant : ils apparaissent quand ils créent leur compte dans Mon Wi-Fi.')}</div>`;
     bindBack(v);
     let t0 = 0; $('#cq', v).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { cliQ = e.target.value; VIEWS.clients(v).then(() => { const i = $('#cq', v); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 400); };
@@ -2640,13 +2646,16 @@
   const clientSheet = async (c) => {
     {
       const adm = S.role === 'admin', nm = cliName, tel = String(c.phone).replace(/\D/g, '');
-      let codes = [], full = null;
-      try { const d = await api('/clients/' + c.id + (adm ? '?' + zq() : '')); codes = d.codes; full = d.client || null; } catch (x) {}
+      let codes = [], full = null, ac = null; const canR = adm || S.me?.perms?.recharge;
+      try { const d = await api('/clients/' + c.id + (adm ? '?' + zq() : '')); codes = d.codes; full = d.client || null; ac = d.account || null; } catch (x) {}
       if (full) c = { ...c, ...full };
       const st = (k) => k.merged ? 'ajouté' : k.expired ? 'terminé' : k.disabled ? 'suspendu' : k.first_used_at ? 'en cours' : 'pas encore utilisé';
       sheet(`<h2>${esc(nm(c))}</h2><div class="sub">+${esc(c.phone)} · compte créé ${dt(c.created_at)} · vu ${ago(c.last_seen_at)}</div>
         <div class="grid2"><a class="btn tdn" href="tel:+${tel}">${I('phone')} Appeler</a><a class="btn wa tdn" href="https://wa.me/${tel}" target="_blank" rel="noopener">WhatsApp</a></div>
         <div class="grid2 mt-8"><a class="btn soft tdn" href="sms:+${tel}">SMS</a><button class="btn soft" id="ccp">Copier le numéro</button></div>
+        ${ac ? `<div class="sec-title mt-14">Son compte rechargeable</div>
+        <div class="kv"><span>Identifiant</span><b class="code">${esc(ac.login)}</b><span>Temps restant</span><b>${ac.disabled ? 'suspendu' : ac.expired ? 'expiré' : ac.remaining_s > 0 ? dur(ac.remaining_s) : 'vide'}</b></div>
+        ${canR ? '<button class="btn mt-8" id="crec">Recharger son compte</button>' : ''}` : ''}
         <div class="sec-title mt-14">Ses codes</div>
         <div class="list">${codes.map((k) => `<div class="item" style="cursor:default"><div class="tx"><b class="code">${esc(k.code)}</b><span>${esc(k.label)} · ${st(k)}${k.data_b > 0 ? ' · ' + vol(k.data_b) : ''} · ${dt(k.first_used_at || k.sold_at)}</span></div></div>`).join('') || '<p class="note">Aucun code dans cette zone.</p>'}</div>
         ${adm && full ? `<div class="sec-title mt-14">Compte</div>
@@ -2660,6 +2669,19 @@
             <button class="btn ghost" id="cout">Déconnecter ses téléphones</button>
             <button class="btn danger" id="cdel">Supprimer le compte</button></div>` : ''}`, (el) => {
         $('#ccp', el).onclick = () => copy('+' + tel);
+        if ($('#crec', el)) $('#crec', el).onclick = async () => {
+          try {
+            if (adm) {
+              const [rows, s0] = await Promise.all([api(`/accounts?${zq()}&q=${encodeURIComponent(ac.login)}`), api(`/stats?${zq()}&days=7`)]), a = rows.find((x) => x.id === ac.id);
+              if (!a) throw new Error('Compte introuvable'); return acctSheet(a, (s0.stock || []).filter((p) => p.active), () => clientSheet(c));
+            }
+            const me = await loadMe();
+            sheet(`<h2>Recharger ${esc(nm(c))}</h2><div class="sub">Compte ${esc(ac.login)}</div><label class="f">Forfait</label><select class="in" id="cro">${me.offers.map((o) => `<option value="${o.id}">${esc(o.label)} — ${F(o.price)} (tu paies ${F(o.cost)})</option>`).join('')}</select>
+              <p class="note">Encaisse le prix du client : ${F(me.balance)} sur ton solde, ton prix y est débité.</p><div class="stack"><button class="btn" id="crg">Recharger le compte</button></div>`, (e2, close) => {
+              $('#crg', e2).onclick = async (ev) => { ev.target.disabled = true; try { const r = await api('/recharge', { body: { login: ac.login, pricingId: me.offers.find((x) => String(x.id) === $('#cro', e2).value).id } }); close(); saleResult(r, '', me); loadMe(); } catch (x) { oops(x); ev.target.disabled = false; } };
+            });
+          } catch (x) { oops(x); }
+        };
         if ($('#cedit', el)) $('#cedit', el).onclick = async () => {
           const ln = await promptSheet('Modifier le compte', 'Nom', { value: c.last_name || '' }); if (ln == null) return clientSheet(c);
           const fn = await promptSheet('Modifier le compte', 'Prénom(s)', { value: c.first_name || '' }); if (fn == null) return clientSheet(c);

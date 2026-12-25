@@ -10,7 +10,7 @@ if (q.get('paid')) { sessionStorage.setItem('mwPaid', q.get('paid')); }
 // code avec lequel ce téléphone vient de se connecter au Wi-Fi (lien de la page « Vous êtes connecté » du routeur)
 if (/^[A-Z0-9]{4,20}$/.test(String(q.get('code') || '').toUpperCase())) sessionStorage.setItem('mwHere', q.get('code').toUpperCase());
 if (q.get('zone') || q.get('paid') || q.get('code')) history.replaceState(null, '', location.pathname);
-let TOKEN = LS.get('mwToken'), ME = null, ZONE = null, FEED = null, TAB = 'home', timer = null;
+let TOKEN = LS.get('mwToken'), ME = null, WAL = null, ZONE = null, FEED = null, TAB = 'home', timer = null;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isApp = !!window.Capacitor || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -243,8 +243,22 @@ $('lForm').onsubmit = async (e) => {
 // compte connecté sans code : un code envoyé par le gérant à ce numéro s'ouvre tout seul
 async function followShared() {
   if (TOKEN || !LS.get('mwId')) return false;
-  try { const r = await api('/client/id/follow', { method: 'POST', body: '{}' }); if (r.follow && !TOKEN) { TOKEN = r.follow; LS.set('mwToken', TOKEN); ME = null; await start(); toast('Un code t’a été envoyé : il est dans Mes codes'); return true; } } catch (e) {}
+  try { const r = await api('/client/id/follow', { method: 'POST', body: '{}' }); if (r.follow && !TOKEN) { TOKEN = r.follow; LS.set('mwToken', TOKEN); ME = null; await start(); toast(r.kind === 'acct' ? 'Ton compte est rechargé' : 'Un code t’a été envoyé : il est dans Mes codes'); return true; } } catch (e) {}
   return false;
+}
+// ---- compte rechargeable : chaque client a le sien (son numéro), créé tout seul
+const WAL_IC = '<span class="ci"><svg viewBox="0 0 24 24"><path d="M3 7h15a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM3 7a2 2 0 0 1 2-2h11M16 13.5h.01"/></svg></span>';
+async function openWallet(buy) {
+  try {
+    const r = await api('/client/id/acct', { method: 'POST', body: '{}' });
+    TOKEN = r.token; LS.set('mwToken', TOKEN); ME = null; FEED = null; await start(); go(buy ? 'buy' : 'home');
+  } catch (e) { toast(e.message || 'Impossible, réessaie.'); }
+}
+function renderWallet() {
+  const w = ME.kind === 'code' ? WAL : null, b = $('hWal'); b.hidden = !w; if (!w) return;
+  const ok = !w.disabled && !w.expired && w.remaining_s > 0;
+  b.innerHTML = `${WAL_IC}<span class="ct"><small>Mon compte rechargeable</small><b>${w.disabled ? 'Suspendu' : ok ? dhm(w.remaining_s) + ' restant' : 'Aucun temps'}</b></span><span class="cb">${ok ? 'Ouvrir' : 'Recharger'}</span>`;
+  b.onclick = () => openWallet(!ok && !w.disabled);
 }
 async function showLogin() {
   $('app').hidden = true; $('login').hidden = false;
@@ -260,6 +274,7 @@ async function showLogin() {
   $('lHelp').innerHTML = ph ? `Pas encore de code ? Achète-le ci-dessus ou appelle le gérant : <a class="link" href="tel:${esc(tel)}">${esc(ph)}</a>` : '';
   // ce que propose la page Wi-Fi : acheter, essai gratuit, retrouver son code, écrire au gérant, appeler
   $('gArea').hidden = false;
+  $('gWal').hidden = !LS.get('mwId'); $('gWal').innerHTML = WAL_IC + '<span class="ct"><small>Mon compte rechargeable</small><b>Aucun temps</b></span><span class="cb">Recharger</span>'; $('gWal').onclick = () => openWallet(true);
   LS.set('mwApp', '1');
   $('gBuy').href = '/acheter.html?zone=' + encodeURIComponent(zid);
   $('gFound').href = '/retrouver.html?zone=' + encodeURIComponent(zid);
@@ -462,7 +477,7 @@ async function refresh(full) {
   $('tRefresh').classList.add('spin');
   try {
     const [m, f] = await Promise.all([api('/client/me'), full || !FEED ? api('/client/feed') : Promise.resolve(FEED)]);
-    ME = m.me; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
+    ME = m.me; WAL = m.wallet || null; ZONE = m.zone; FEED = f; LS.set('mwZone', ZONE.id);
     LS.set('mwLast', JSON.stringify({ k: String(TOKEN || '').slice(-12), m, f }));
     if (ME.kind === 'code') rememberCode(ME.code);
     theme(ZONE); render(); if (codesOpen) loadCodes();
@@ -553,7 +568,7 @@ function render() {
   $('bRedeem').textContent = acct ? 'J’ai un code : l’ajouter à mon compte' : canStack() ? 'J’ai un nouveau code : ajouter son temps au mien' : 'J’ai un nouveau code';
   $('hRedeem').innerHTML = '<b>+ J’ai un code</b><small>' + (acct ? 'l’ajouter à mon compte' : canStack() ? 'ajouter son temps' : 'le saisir') + '</small>';
   { let n = 0; try { n = JSON.parse(LS.get('mwCodes') || '[]').length; } catch (e) {} $('hCodesN').textContent = n ? n + ' code' + (n > 1 ? 's' : '') + ' gardé' + (n > 1 ? 's' : '') : 'Tous mes tickets'; }
-  renderFeed(); renderBuy(); renderMe();
+  renderWallet(); renderFeed(); renderBuy(); renderMe();
 }
 
 // ---------- promos et produits (images et vidéos)
