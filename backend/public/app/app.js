@@ -889,6 +889,7 @@
       const it = (k, ic, t, s) => `<div class="item" data-s="${k}"><div class="av">${I(ic)}</div><div class="tx"><b>${t}</b><span>${s}</span></div><span class="chev">${I('chev')}</span></div>`;
       v.innerHTML = `<div class="list">
           ${it('myqr', 'store', 'Mon QR code', 'Le client scanne et paie avec son téléphone : commission pour toi')}
+          ${S.me?.manager ? it('compta', 'chart', 'Ma comptabilité', 'Mes commissions, l\'argent reçu et versé, ce qu\'on me doit') : ''}
           ${it('rmoves', 'wallet', 'Mon solde', 'Tous les mouvements')}
           ${it('rpaper', 'ticket', 'Tickets papier', 'Lots confiés par le gérant : codes à vendre en espèces')}
           ${p.phones ? it('clients', 'users', 'Clients Mon Wi-Fi', 'Noms, numéros : appeler ou écrire') : ''}
@@ -2327,8 +2328,10 @@
   const HL = { ok: 'Bonne', warn: 'À surveiller', bad: 'Action nécessaire' };
   let hTimer = 0;
   VIEWS.compta = async (v) => {
-    setTitle('Comptabilité', zoneObj().name);
+    const adm = S.role === 'admin';
+    setTitle(adm ? 'Comptabilité' : 'Ma comptabilité', adm ? zoneObj().name : S.me?.name);
     v.innerHTML = back(); bindBack(v);
+    if (!adm) return window.Compta.mountMe(v, { get: (p) => api(p) });
     await window.Compta.mount(v, { get: (p) => api(p + (p.includes('?') ? '&' : '?') + zq()), post: (p, b) => api(p, { body: { ...b, zone: S.zone } }) });
   };
   VIEWS.health = async (v) => {

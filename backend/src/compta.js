@@ -91,7 +91,7 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
       q(`with ${PAY(z)}, ${CASH} select key, place, sum(amt)::int as amount, count(*)::int as n from cash where ${W} group by 1,2 order by 3 desc`, [z.id]),
       places(z),
       // chaque personne : ce qu'elle a encaissé, gagné, versé, reçu ; son solde actuel dit qui doit à qui
-      q(`with ${PAY(z)}, s as (select reseller_id as rid, count(*)::int as n, sum(amount)::int as collected, sum(own)::int as own, sum(due)::int as wave_paid from pay where status='success' and reseller_id is not null and ${W} group by 1),
+      q(`with ${PAY(z)}, s as (select reseller_id as rid, count(*)::int as n, sum(amount)::int as collected, sum(own)::int as own, sum(own) filter (where due is not null)::int as own_wave, sum(due)::int as wave_paid from pay where status='success' and reseller_id is not null and ${W} group by 1),
           e as (select m.reseller_id as rid, sum(m.amount)::int as shares, sum(m.amount) filter (where m.kind='zone')::int as zone, sum(m.amount) filter (where m.kind='commission')::int as team, sum(m.amount) filter (where m.kind='apport')::int as apport
                   from reseller_moves m join pay on pay.id=m.payment_id where m.kind in ('commission','zone','apport') and ${W.replace(/\bts\b/g, 'pay.ts')} group by 1),
           v as (select m.reseller_id as rid,
@@ -102,7 +102,7 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
                   from reseller_moves m join resellers r on r.id=m.reseller_id where r.zone_id=$1 and ${Wm} group by 1),
           d as (select m.reseller_id as rid, sum(m.amount)::int as unpaid from reseller_moves m join resellers r on r.id=m.reseller_id where r.zone_id=$1 and m.kind='credit' and m.paid_via='DU' group by 1)
          select r.id, r.name, r.phone, r.is_manager, r.active, r.commission_pct::float8 as pct, r.balance, (select name from resellers b where b.id=r.parent_id) as parent,
-                coalesce(s.n,0) as n, coalesce(s.collected,0) as collected, coalesce(s.own,0) as own, coalesce(s.wave_paid,0) as wave_paid, coalesce(e.shares,0) as shares, coalesce(e.zone,0) as zone, coalesce(e.team,0) as team, coalesce(e.apport,0) as apport,
+                coalesce(s.n,0) as n, coalesce(s.collected,0) as collected, coalesce(s.own,0) as own, coalesce(s.own_wave,0) as own_wave, coalesce(s.wave_paid,0) as wave_paid, coalesce(e.shares,0) as shares, coalesce(e.zone,0) as zone, coalesce(e.team,0) as team, coalesce(e.apport,0) as apport,
                 coalesce(v.paid_in,0) as paid_in, coalesce(v.paid_out,0) as paid_out, coalesce(v.team_in,0) as team_in, coalesce(v.advanced,0) as advanced, coalesce(d.unpaid,0) as unpaid
            from resellers r left join s on s.rid=r.id left join e on e.rid=r.id left join v on v.rid=r.id left join d on d.rid=r.id
           where r.zone_id=$1 order by r.is_manager desc, coalesce(s.collected,0) desc, r.name`, [z.id]),
@@ -216,6 +216,49 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
     const n = (v) => { const x = Number(String(v ?? '').replace(',', '.')); if (v === '' || v == null || !Number.isFinite(x) || x < 0 || x > 20) throw bad('Frais : de 0 à 20 %'); return x; };
     await db.query('update zones set acc_fees=$2 where id=$1', [z.id, JSON.stringify({ wave: n(req.body.wave), other: n(req.body.other) })]);
     return { ok: true };
+  }));
+
+  // ---- La comptabilité du gérant : SON argent seulement (jamais la caisse, les dépenses ou le bénéfice de l'administrateur).
+  // Vente faite par lui : le client lui donne le prix, il paie (prix − commission) ; sa commission reste donc déjà chez lui.
+  // Vente en ligne, au comptoir ou de son équipe : sa commission est ajoutée à son solde, chez l'administrateur.
+  const mine = (fn) => async (req, res) => {
+    if (!req.rs?.is_manager) return res.status(403).json({ error: 'Cette page est réservée au gérant de la zone.' });
+    try { res.set('Cache-Control', 'no-store').json(await fn(req, { id: req.rs.zone_id, tz: TIMEZONES[req.rs.country] || 'Africa/Abidjan' }, req.rs.id)); }
+    catch (e) { if (!e.user) console.error('compta gérant', e.message); res.status(400).json({ error: e.user ? e.message : 'Calcul impossible : réessaie dans un instant.' }); }
+  };
+  const MY_TS = 'coalesce(y.completed_at, y.created_at)', MV_TS = 'coalesce(m.paid_at, m.created_at)';
+  app.get('/api/reseller/compta', mine(async (req, z, me) => {
+    const Ws = period(req.query, z, MY_TS), Wm = period(req.query, z, MV_TS);
+    const [[s], gains, [v], [now]] = await Promise.all([
+      q(`select count(*)::int as n, coalesce(sum(y.amount),0)::int as collected, coalesce(sum(y.commission),0)::int as own,
+                count(y.due)::int as wave_n, coalesce(sum(y.amount) filter (where y.due is not null),0)::int as wave_collected, coalesce(sum(y.due),0)::int as wave_paid, coalesce(sum(y.commission) filter (where y.due is not null),0)::int as wave_own
+           from payments y where y.reseller_id=$1 and y.status='success' and y.amount > 0 and ${Ws}`, [me]),
+      q(`select m.kind, count(*)::int as n, sum(m.amount)::int as amount from reseller_moves m join payments y on y.id=m.payment_id
+          where m.reseller_id=$1 and m.kind in ('zone','commission','apport') and y.status in ('success','paid_no_stock') and y.amount > 0 and ${Ws} group by 1`, [me]),
+      q(`select coalesce(sum(m.amount) filter (where m.kind='credit' and coalesce(m.paid_via,'ESPECES') in ('ESPECES','WAVE')),0)::int as paid_in,
+                coalesce(-sum(m.amount) filter (where m.kind='retrait' and coalesce(m.paid_via,'ESPECES') in ('ESPECES','WAVE')),0)::int as paid_out,
+                coalesce(-sum(m.amount) filter (where m.kind in ('transfert','reprise')),0)::int as team_in,
+                coalesce(sum(m.amount) filter (where m.paid_via='AVANCE'),0)::int as advanced
+           from reseller_moves m where m.reseller_id=$1 and ${Wm}`, [me]),
+      q(`select r.balance, r.commission_pct::float8 as pct, coalesce((select sum(m.amount) from reseller_moves m where m.reseller_id=r.id and m.kind='credit' and m.paid_via='DU'),0)::int as unpaid,
+                coalesce((select sum(due) from payments y where y.reseller_id=r.id and y.status='paid_no_stock'),0)::int as nostock from resellers r where r.id=$1`, [me]),
+    ]);
+    const g = (k) => gains.find((x) => x.kind === k) || { n: 0, amount: 0 }, zone = g('zone'), team = g('commission'), apport = g('apport');
+    const added = zone.amount + team.amount + apport.amount;
+    return { sales: s, zone, team, apport, kept: s.own, added, gains: s.own + added, ...v,
+      hand: s.collected + v.team_in + v.paid_out - s.wave_paid - v.paid_in - v.advanced, balance: now.balance, pct: now.pct, unpaid: now.unpaid, nostock: now.nostock };
+  }));
+  app.get('/api/reseller/compta/journal', mine(async (req, z, me) => {
+    const t = ['ventes', 'commissions', 'versements'].includes(req.query.t) ? req.query.t : 'tout', lim = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 60));
+    const kinds = { tout: "'zone','commission','apport','credit','retrait','transfert','reprise'", commissions: "'zone','commission','apport'", versements: "'credit','retrait','transfert','reprise'" }[t] || "''";
+    const rows = await q(`with j as (
+        select ${MY_TS} as ts, 'vente' as kind, y.amount, y.commission as own, y.due, y.pricing_label as label, null::text as via, y.status, null::int as sale, (select code from tickets k where k.id=y.ticket_id) as code
+          from payments y where y.reseller_id=$1 and y.status in ('success','paid_no_stock') and y.amount > 0 and ${['tout', 'ventes'].includes(t)}
+        union all
+        select ${MV_TS}, m.kind, m.amount, 0, null, m.note, m.paid_via, null, y.amount, null
+          from reseller_moves m left join payments y on y.id=m.payment_id where m.reseller_id=$1 and m.kind in (${kinds}))
+      select * from j where ${period(req.query, z)} order by ts desc limit $2`, [me, lim + 1]);
+    return { rows: rows.slice(0, lim), more: rows.length > lim };
   }));
 }
 module.exports = { register, MIGRATIONS, guessVia, VIAS };

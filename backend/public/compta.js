@@ -27,10 +27,12 @@
   const PER = [['today', "Aujourd'hui"], ['yesterday', 'Hier'], ['d7', '7 jours'], ['month', 'Ce mois-ci'], ['prev', 'Mois dernier'], ['all', 'Depuis le début'], ['custom', 'Dates…']];
   const FLOW = { online: 'Clients : paiements en ligne', sellwave: 'Vendeurs : codes payés par Wave', direct: 'Clients : mobile money direct', counter: 'Clients : espèces au comptoir', paper: 'Tickets papier vendus', recharge: 'Versements du gérant et des vendeurs',
     nostock: 'Achats payés sans code livré', apport: 'Argent ajouté par toi', correction: 'Écarts de comptage', transfert: 'Transferts Wave ↔ espèces', fee: 'Frais des opérateurs (estimés)', payout: 'Payé au gérant et aux vendeurs', depense: 'Dépenses', retrait: 'Retraits pour toi' };
+  const row = (t, sub, v, w, cls = '') => `<div class="r"><div>${t}${sub ? `<small>${sub}</small>` : ''}${w != null ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, w))}%"></i></div>` : ''}</div><b class="v ${cls}">${v}</b></div>`;
+  const css = () => { if (document.getElementById('cpt-css')) return; const s = document.createElement('style'); s.id = 'cpt-css'; s.textContent = CSS; document.head.appendChild(s); };
   let st = { p: 'month', from: '', to: '', t: 'tout', limit: 60 };
 
   async function mount(el, io) {
-    if (!document.getElementById('cpt-css')) { const s = document.createElement('style'); s.id = 'cpt-css'; s.textContent = CSS; document.head.appendChild(s); }
+    css();
     const root = document.createElement('div'); root.className = 'cpt' + (io.wide ? ' w' : '');
     root.innerHTML = '<div class="chips" data-per></div><div data-dates hidden class="g" style="margin-bottom:10px"><label class="m">Du <input type="date" data-from></label><label class="m">Au <input type="date" data-to></label></div><div data-body><p class="m">Calcul…</p></div><dialog></dialog>';
     el.appendChild(root);
@@ -38,7 +40,6 @@
     const qs = () => `p=${st.p}` + (st.p === 'custom' ? `&from=${st.from}&to=${st.to}` : '');
     const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
     const per = () => { $('[data-per]').innerHTML = PER.map(([k, l]) => `<button type="button" data-p="${k}" class="${st.p === k ? 'on' : ''}">${l}</button>`).join(''); $('[data-dates]').hidden = st.p !== 'custom'; };
-    const row = (t, sub, v, w, cls = '') => `<div class="r"><div>${t}${sub ? `<small>${sub}</small>` : ''}${w != null ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, w))}%"></i></div>` : ''}</div><b class="v ${cls}">${v}</b></div>`;
     const pc = (n) => (d.total.gross ? Math.round(1000 * n / d.total.gross) / 10 : 0);
     const pt = (n) => String(pc(n)).replace('.', ',') + ' %';
     const mgr = () => d.people.find((x) => x.is_manager);
@@ -70,7 +71,7 @@
           <h4>L'argent des ventes : à qui il revient</h4>
           <div class="c"><div class="m">Vendu sur la période · ${d.total.n} vente${d.total.n > 1 ? 's' : ''}</div><div class="big">${F(d.total.gross)}</div><div style="margin-top:8px">
             ${row('<b>Toi (administrateur)</b>', pt(s.admin) + ' · avant dépenses', F(s.admin), pc(s.admin))}
-            ${m ? row(`<b>Commission du gérant</b>`, `${E(m.name)} · ${pt(s.manager)}`, F(s.manager), pc(s.manager)) : ''}
+            ${m ? row(`<b>Commission du gérant</b>`, `${E(m.name)} · ${pt(s.manager)}${s.manager ? `<br>${F(m.own)} déjà gardés par lui en vendant · ${F(m.shares)} ajoutés à son solde` : ''}`, F(s.manager), pc(s.manager)) : ''}
             ${row('<b>Commissions des vendeurs</b>', pt(s.sellers), F(s.sellers), pc(s.sellers))}
             ${row('<b>Frais des opérateurs</b>', `estimés : Wave ${String(d.fees.wave).replace('.', ',')} %, autres ${String(d.fees.other).replace('.', ',')} %`, F(s.fees), pc(s.fees))}
             ${s.other ? row('<b>Commissions pas encore réparties</b>', '', F(s.other), pc(s.other)) : ''}</div>
@@ -150,7 +151,7 @@
       open(`<h3>${E(p.name)}</h3><p class="m">${p.is_manager ? 'Gérant de la zone' : p.parent ? 'Vendeur de ' + E(p.parent) : 'Vendeur'} · commission ${String(p.pct).replace('.', ',')} %</p>
         <div class="c"><b>Argent qu'il a reçu</b>${l('Des clients', p.collected, p.n + ' vente(s)')}${l('De son équipe', p.team_in, 'recharges de ses vendeurs')}${l('De toi', p.paid_out)}${p.collected || p.team_in || p.paid_out ? '' : '<p class="m">Rien sur cette période.</p>'}</div>
         <div class="c"><b>Argent qu'il t'a versé</b>${l('Recharges de son solde', p.paid_in)}${l('Codes payés par Wave', p.wave_paid)}${l('Dépenses avancées pour toi', p.advanced)}${p.paid_in || p.wave_paid || p.advanced ? '' : '<p class="m">Rien sur cette période.</p>'}</div>
-        <div class="c"><b>Ses commissions</b>${l('Sur ses ventes', p.own, 'gardées en encaissant')}${l('Sur les ventes de la zone', p.zone, 'ajoutées à son solde')}${l('Sur son équipe', p.team, 'ajoutées à son solde')}${l('Clients apportés', p.apport, 'ajoutées à son solde')}${row('<b>Total gagné</b>', '', F(p.own + p.shares))}</div>
+        <div class="c"><b>Ses commissions</b>${l('Sur ses ventes', p.own, 'déjà chez lui : tu ne les lui dois pas' + (p.own_wave ? ` (dont ${F(p.own_wave)} sur ses codes payés par Wave)` : ''))}${l('Sur les ventes de la zone', p.zone, 'ajoutées à son solde')}${l('Sur son équipe', p.team, 'ajoutées à son solde')}${l('Clients apportés', p.apport, 'ajoutées à son solde')}${row('<b>Total gagné</b>', '', F(p.own + p.shares))}</div>
         <div class="c"><b>Où vous en êtes aujourd'hui</b>${row('Son solde', p.balance < 0 ? 'il te doit cet argent' : 'son avance et ses commissions, chez toi', F(p.balance), null, p.balance < 0 ? 'c-out' : '')}${p.unpaid ? row('Recharges à crédit', 'il doit encore te les payer', F(p.unpaid), null, 'c-out') : ''}</div>
         <div class="g"><button class="act p" type="button" data-pi>Il m'a versé</button><button class="act p" type="button" data-po>Je l'ai payé</button></div>`);
       dlg.querySelector('[data-pi]').onclick = () => act('in', p.id); dlg.querySelector('[data-po]').onclick = () => act('out', p.id);
@@ -196,5 +197,66 @@
     for (const k of ['from', 'to']) { $(`[data-${k}]`).value = st[k]; $(`[data-${k}]`).onchange = (e) => { st[k] = e.target.value; if (st.from && st.to) load(); }; }
     per(); await load();
   }
-  window.Compta = { mount };
+
+  // ---- Le gérant : sa propre comptabilité (consultation seule)
+  async function mountMe(el, io) {
+    css(); if (['depenses', 'autres'].includes(st.t)) st.t = 'tout';
+    const root = document.createElement('div'); root.className = 'cpt';
+    root.innerHTML = '<div class="chips" data-per></div><div data-dates hidden class="g" style="margin-bottom:10px"><label class="m">Du <input type="date" data-from></label><label class="m">Au <input type="date" data-to></label></div><div data-body><p class="m">Calcul…</p></div><h4>Journal de mon argent</h4><div class="chips" data-jt></div><div class="c" data-j><p class="m">Chargement…</p></div>';
+    el.appendChild(root);
+    const $ = (s) => root.querySelector(s); let seq = 0;
+    const qs = () => `p=${st.p}` + (st.p === 'custom' ? `&from=${st.from}&to=${st.to}` : '');
+    const chips = () => {
+      $('[data-per]').innerHTML = PER.map(([k, l]) => `<button type="button" data-p="${k}" class="${st.p === k ? 'on' : ''}">${l}</button>`).join(''); $('[data-dates]').hidden = st.p !== 'custom';
+      $('[data-jt]').innerHTML = [['tout', 'Tout'], ['ventes', 'Mes ventes'], ['commissions', 'Commissions ajoutées'], ['versements', 'Versements']].map(([k, l]) => `<button type="button" data-t="${k}" class="${st.t === k ? 'on' : ''}">${l}</button>`).join('');
+    };
+    const vt = (n) => `${n} vente${n > 1 ? 's' : ''}`;
+    function draw(d) {
+      const s = d.sales, bn = s.n - s.wave_n, bc = s.collected - s.wave_collected, bo = s.own - s.wave_own, w = (n) => (d.gains ? 100 * n / d.gains : 0);
+      const sub = d.balance < 0 ? '<span class="c-out">Tu dois cet argent à l\'administrateur.</span>' : d.balance ? 'Cet argent est à toi, chez l\'administrateur : il sert à vendre des codes, ou il te le paie.' : 'Rien à régler.';
+      $('[data-body]').innerHTML = `
+        ${d.nostock ? `<div class="c al"><b>${F(d.nostock)} payés sans code reçu</b><div class="m">Tu as payé un code par Wave mais il n'a pas été livré : préviens l'administrateur.</div></div>` : ''}
+        <h4>Ce que j'ai gagné</h4>
+        <div class="c"><div class="m">Mes commissions sur la période</div><div class="big">${F(d.gains)}</div><div style="margin-top:8px">
+          ${row('<b>Déjà chez moi</b>', `gardées sur mes ${vt(s.n)} : sur mon Wave ou en espèces`, F(d.kept), w(d.kept))}
+          ${row('<b>Ajoutées à mon solde</b>', 'chez l\'administrateur', F(d.added), w(d.added))}</div></div>
+        <div class="c"><b>D'où elles viennent</b>
+          ${s.wave_n ? row('Mes codes payés par Wave', `${vt(s.wave_n)} · gardées`, F(s.wave_own)) : ''}${bn ? row('Mes codes payés avec mon solde', `${vt(bn)} · gardées`, F(bo)) : ''}
+          ${d.zone.n ? row('Ventes de la zone', `${vt(d.zone.n)} en ligne, au comptoir ou en ticket · sur mon solde`, F(d.zone.amount)) : ''}${d.team.n ? row('Ventes de mon équipe', `${vt(d.team.n)} · sur mon solde`, F(d.team.amount)) : ''}${d.apport.n ? row('Clients apportés', `${vt(d.apport.n)} · sur mon solde`, F(d.apport.amount)) : ''}
+          ${d.gains ? '' : '<p class="m">Aucune commission sur cette période.</p>'}</div>
+        <h4>Mon solde aujourd'hui</h4>
+        <div class="c"><div class="big ${d.balance < 0 ? 'c-out' : ''}">${F(d.balance)}</div><div class="m">${sub}</div>${d.unpaid ? row('Recharges à crédit', 'je dois encore les payer', F(d.unpaid), null, 'c-out') : ''}</div>
+        <h4>L'argent passé entre mes mains</h4>
+        <div class="c">${s.wave_n ? row('Reçu des clients', `${vt(s.wave_n)}, codes payés par Wave`, S(s.wave_collected), null, 'c-in') : ''}${bn ? row('Reçu des clients', `${vt(bn)}, codes payés avec mon solde`, S(bc), null, 'c-in') : ''}
+          ${d.team_in ? row('Reçu de mon équipe', 'recharges de leur solde', S(d.team_in), null, d.team_in < 0 ? 'c-out' : 'c-in') : ''}${d.paid_out ? row('Reçu de l\'administrateur', 'commissions payées', S(d.paid_out), null, 'c-in') : ''}
+          ${s.wave_paid ? row('Payé à l\'administrateur', 'codes payés par Wave', F(-s.wave_paid), null, 'c-out') : ''}${d.paid_in ? row('Versé à l\'administrateur', 'recharges de mon solde', F(-d.paid_in), null, 'c-out') : ''}${d.advanced ? row('Dépenses avancées', 'rendues sur mon solde', S(-d.advanced), null, d.advanced > 0 ? 'c-out' : 'c-in') : ''}
+          ${row(d.hand < 0 ? '<b>Sorti de ma poche</b>' : '<b>Resté chez moi</b>', 'Wave et espèces ensemble, avant mes dépenses personnelles', F(Math.abs(d.hand)))}</div>
+        <p class="m">Exemple : un client te donne 1 000 F, tu paies ${F(1000 - Math.round(10 * d.pct))} par Wave. Ta commission de ${F(Math.round(10 * d.pct))} est déjà chez toi : elle n'est pas ajoutée à ton solde.</p>`;
+    }
+    function line(x) {
+      const n = E(x.label || '');
+      if (x.kind === 'vente') return [`Ma vente · ${n || 'forfait'}`, `client ${F(x.amount)} · ${x.due != null ? `payé ${F(x.due)} par Wave` : `${F(x.amount - x.own)} pris sur mon solde`}${x.code ? ' · code ' + E(x.code) : ''}${x.status !== 'success' ? ' · <b class="c-out">sans code reçu</b>' : ' · commission gardée'}`, x.status === 'success' ? S(x.own) : F(-x.due), x.status === 'success' ? 'c-in' : 'c-out'];
+      if (['zone', 'commission', 'apport'].includes(x.kind)) return [{ zone: 'Commission sur la zone', commission: 'Commission de mon équipe', apport: 'Client apporté' }[x.kind], `${n}${x.sale ? ' · vente de ' + F(x.sale) : ''} · ajoutée à mon solde`, S(x.amount), 'c-in'];
+      if (['transfert', 'reprise'].includes(x.kind)) return [x.kind === 'transfert' ? 'Solde donné à mon équipe' : 'Solde repris à mon équipe', n, S(x.amount), ''];
+      if (x.via === 'AVANCE') return [x.amount > 0 ? 'Dépense avancée' : 'Dépense annulée', n.replace(/^Dépense avancée (: )?/, '') + ' · sur mon solde', S(x.amount), ''];
+      return [x.amount > 0 ? 'Recharge de mon solde' : 'Payé par l\'administrateur', [x.via ? VIA[x.via] : '', n].filter(Boolean).join(' · '), F(Math.abs(x.amount)), ''];
+    }
+    async function journal(my) {
+      const r = await io.get(`/compta/journal?${qs()}&t=${st.t}&limit=${st.limit}`); if (my !== seq || !root.isConnected) return;
+      $('[data-j]').innerHTML = (r.rows.map((x) => { const [t, s, v, c] = line(x); return row(t, `${D(x.ts)}${s ? ' · ' + s : ''}`, v, null, c); }).join('') || '<p class="m">Aucun mouvement sur cette période.</p>') + (r.more ? '<button class="lk" type="button" data-more>Voir plus</button>' : '');
+    }
+    async function load(only) {
+      const my = ++seq; chips();
+      try { if (!only) { const d = await io.get('/compta?' + qs()); if (my !== seq || !root.isConnected) return; draw(d); } await journal(my); }
+      catch (e) { if (my === seq && e.message !== '401') { $('[data-body]').innerHTML = `<div class="c al">${E(e.message)}</div><button class="act" data-again type="button" style="width:100%">Réessayer</button>`; $('[data-j]').innerHTML = ''; } }
+    }
+    root.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button'); if (!b) return; const s = b.dataset;
+      if (s.p) { st.p = s.p; st.limit = 60; if (s.p === 'custom' && !st.from) { st.to = new Date().toLocaleDateString('en-CA'); st.from = st.to.slice(0, 8) + '01'; $('[data-from]').value = st.from; $('[data-to]').value = st.to; } load(); }
+      else if (s.t) { st.t = s.t; st.limit = 60; load(true); } else if ('more' in s) { st.limit += 100; load(true); } else if ('again' in s) load();
+    });
+    for (const k of ['from', 'to']) { $(`[data-${k}]`).value = st[k]; $(`[data-${k}]`).onchange = (e) => { st[k] = e.target.value; if (st.from && st.to) load(); }; }
+    await load();
+  }
+  window.Compta = { mount, mountMe };
 })();
