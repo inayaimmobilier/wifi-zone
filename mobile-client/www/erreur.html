@@ -6,20 +6,52 @@
     font: 16px/1.5 system-ui, -apple-system, Roboto, Arial, sans-serif; background: linear-gradient(160deg, #0E5A49, #0A4237); color: #fff; box-sizing: border-box; }
   .ic { width: 84px; height: 84px; border-radius: 26px; background: rgba(255, 255, 255, .12); display: grid; place-items: center; margin-bottom: 18px; }
   h1 { margin: 0 0 8px; font-size: 22px; } p { margin: 0 0 24px; opacity: .8; max-width: 320px; }
+  ul { list-style: none; margin: 0 0 24px; padding: 4px 16px; width: 100%; max-width: 320px; box-sizing: border-box; border-radius: 14px; background: rgba(255, 255, 255, .1); font-size: 14px; } ul[hidden] { display: none; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; } li + li { border-top: 1px solid rgba(255, 255, 255, .12); } li b { color: #F2A93B; text-align: right; } li b.ok { color: #7FE0BE; }
   button { border: 0; border-radius: 14px; padding: 14px 28px; font-weight: 800; font-size: 16px; background: #F2A93B; color: #3A2600; }
 </style></head>
 <body>
   <div class="ic"><svg width="46" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2.4" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg></div>
-  <h1>Pas de connexion</h1>
-  <p>Connecte-toi au Wi-Fi de ta zone (même sans forfait) ou active tes données mobiles.</p>
+  <h1 id="h">Connexion…</h1>
+  <p id="m">Un instant, Mon Wi-Fi se connecte.</p>
+  <ul id="l" hidden></ul>
   <button onclick="go()">Réessayer</button>
-  <p id="st" style="margin:16px 0 0;font-size:13px;opacity:.65">Nouvel essai automatique…</p>
+  <p id="st" style="margin:16px 0 0;font-size:13px;opacity:.65">&nbsp;</p>
 <script>
-  var URL0 = 'https://smartconnection.app/client/';
-  function go() { location.replace(URL0); }
+  var URL0 = 'https://smartconnection.app/client/', $ = function (i) { return document.getElementById(i); };
+  // simple coupure d'un instant : « Connexion… » puis l'application ; la cause ne s'affiche que si l'essai échoue
+  function go() { $('st').textContent = 'Connexion…'; try { sessionStorage.setItem('go', Date.now()); } catch (e) {} location.replace(URL0); }
+  function justTried() { try { return Date.now() - (+sessionStorage.getItem('go') || 0) < 12000; } catch (e) { return false; } }
+  function plain() { $('h').textContent = 'Pas de connexion'; $('m').textContent = 'Connecte-toi au Wi-Fi de ta zone (même sans forfait) ou active tes données mobiles.'; $('st').textContent = 'Nouvel essai automatique…'; }
+  // question au téléphone (MainActivity.NetDiag) : la réponse arrive dans netDiag()
+  function ask(ok, ko) {
+    var t = setTimeout(function () { window.netDiag = null; ko(); }, 30000);
+    window.netDiag = function (d) { clearTimeout(t); window.netDiag = null; ok(d); };
+    window.WZNet.ask();
+  }
+  // la vraie cause, vérifiée par le téléphone : Wi-Fi, données mobiles, site
+  function cause(d) {
+    if (!d.wifi && !d.mobile) return ['Aucun réseau', 'Ton téléphone n\'est relié à aucun réseau. Connecte-toi au Wi-Fi de ta zone (même sans forfait) ou active tes données mobiles.'];
+    if (d.wifiNet) return ['Le site ne répond pas', 'Ton Wi-Fi a bien internet, mais Mon Wi-Fi ne répond pas par ce Wi-Fi. L\'application réessaie toute seule. Si ça dure, coupe le Wi-Fi et essaie avec les données mobiles.'];
+    if (d.mobileNet) return ['Le site ne répond pas', 'Ton internet marche, mais Mon Wi-Fi ne répond pas. Attends un peu : l\'application revient toute seule.'];
+    if (d.wifi) return ['Le Wi-Fi n\'a pas internet', 'Tu es relié au Wi-Fi, mais Mon Wi-Fi ne répond pas. Vérifie que c\'est bien le Wi-Fi de ta zone et rapproche-toi de la borne, ou coupe le Wi-Fi et utilise les données mobiles.'];
+    return ['Les données mobiles ne passent pas', 'Vérifie ton forfait internet et le signal, ou connecte-toi au Wi-Fi de ta zone (même sans forfait).'];
+  }
+  function show(d) {
+    var c = cause(d); $('h').textContent = c[0]; $('m').textContent = c[1];
+    var L = [['Wi-Fi', !d.wifi ? 'non relié' : d.wifiNet ? 'internet marche' : 'relié, sans internet', d.wifiNet],
+      ['Données mobiles', !d.mobile ? 'non utilisées' : d.mobileNet ? 'internet marche' : 'sans internet', d.mobileNet], ['Mon Wi-Fi (site)', 'ne répond pas', false]];
+    $('l').innerHTML = L.map(function (x) { return '<li><span>' + x[0] + '</span><b class="' + (x[2] ? 'ok' : '') + '">' + x[1] + '</b></li>'; }).join(''); $('l').hidden = false;
+    $('st').textContent = 'Nouvel essai automatique… (dernier essai à ' + new Date().toLocaleTimeString('fr-FR') + ')';
+  }
   // dès que le serveur répond (Wi-Fi de la zone ou données mobiles), l'application revient toute seule
-  setInterval(function () {
-    fetch('https://smartconnection.app/api/health', { mode: 'no-cors', cache: 'no-store' }).then(go, function () {});
-  }, 4000);
+  function loop() {
+    var again = function () { setTimeout(loop, 4000); };
+    if (window.WZNet) ask(function (d) { if (d.server) return back(); show(d); again(); }, function () { plain(); again(); });
+    else fetch('https://smartconnection.app/api/health', { mode: 'no-cors', cache: 'no-store' }).then(back, function () { plain(); again(); });
+  }
+  // le site répond : on y retourne (pas plus d'un essai toutes les 4 s si la page échoue encore)
+  function back() { setTimeout(function () { go(); setTimeout(loop, 15000); }, justTried() ? 4000 : 0); }
+  loop();
 </script>
 </body></html>
