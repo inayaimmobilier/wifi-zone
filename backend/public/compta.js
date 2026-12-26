@@ -73,9 +73,9 @@
             ${row('<b>Toi (administrateur)</b>', pt(s.admin) + ' · avant dépenses', F(s.admin), pc(s.admin))}
             ${m ? row(`<b>Commission du gérant</b>`, `${E(m.name)} · ${pt(s.manager)}${s.manager ? `<br>${F(m.own)} déjà gardés par lui en vendant · ${F(m.shares)} ajoutés à son solde` : ''}`, F(s.manager), pc(s.manager)) : ''}
             ${row('<b>Commissions des vendeurs</b>', pt(s.sellers), F(s.sellers), pc(s.sellers))}
-            ${row('<b>Frais des opérateurs</b>', `estimés : Wave ${String(d.fees.wave).replace('.', ',')} %, autres ${String(d.fees.other).replace('.', ',')} %`, F(s.fees), pc(s.fees))}
+            ${row('<b>Frais des opérateurs</b>', `estimés : ${d.fees.free ? `rien jusqu’à ${F(d.fees.free)} reçus par jour, puis sur ce qui dépasse : ` : ''}Wave ${String(d.fees.wave).replace('.', ',')} %, autres ${String(d.fees.other).replace('.', ',')} %`, F(s.fees), pc(s.fees))}
             ${s.other ? row('<b>Commissions pas encore réparties</b>', '', F(s.other), pc(s.other)) : ''}</div>
-            <button class="lk" data-fees type="button">Corriger le pourcentage des frais</button></div>
+            <button class="lk" data-fees type="button">Régler les frais</button></div>
           <div class="c">${row('Ta part des ventes', '', F(s.admin))}${row('Dépenses', d.spend.map((x) => `${E(x.cat)} ${F(x.amount)}`).join(' · ') || 'aucune dépense notée', d.expenses ? F(-d.expenses) : F(0), null, d.expenses ? 'c-out' : '')}${row('<b>Ton bénéfice</b>', '', F(d.profit), null, d.profit < 0 ? 'c-out' : 'c-in')}</div>
           <h4>Qui a encaissé l'argent des clients</h4><div class="c">${collectedRows()}</div>
         </div><div>
@@ -191,7 +191,7 @@
         else if (s.who) personSheet(d.people.find((p) => String(p.id) === s.who));
         else if (s.l) detail(J[+s.l]);
         else if (s.count) open(`<h3>${PL[s.count]} : j'ai compté</h3><p class="m">Le calcul donne ${F(d.places[s.count])}. Écris ce que tu as vraiment : la différence est notée dans le journal.</p><label>Montant réel (F)<input name="real" type="number" inputmode="numeric" min="0"></label>${NOTE}`, (v) => io.post('/compta/count', { ...v, place: s.count }));
-        else if ('fees' in s) open(`<h3>Frais des opérateurs</h3><p class="m">Ce que l'opérateur retient sur chaque paiement reçu. Regarde ton contrat ou un reçu Wave Business.</p><label>Wave (%)<input name="wave" inputmode="decimal" value="${String(d.fees.wave).replace('.', ',')}"></label><label>Orange, MTN, Moov, en ligne (%)<input name="other" inputmode="decimal" value="${String(d.fees.other).replace('.', ',')}"></label>`, (v) => io.post('/compta/fees', v));
+        else if ('fees' in s) open(`<h3>Frais des opérateurs</h3><p class="m">Ce que l'opérateur retient sur l'argent reçu. Regarde ton contrat ou un reçu Wave Business.</p><label>Sans frais jusqu'à (F reçus par jour)<input name="free" inputmode="numeric" value="${d.fees.free}"></label><p class="m">Au-delà, le pourcentage est pris seulement sur ce qui dépasse. Wave et les autres opérateurs sont comptés à part. Mets 0 si les frais commencent dès le premier franc.</p><label>Wave (%)<input name="wave" inputmode="decimal" value="${String(d.fees.wave).replace('.', ',')}"></label><label>Orange, MTN, Moov, en ligne (%)<input name="other" inputmode="decimal" value="${String(d.fees.other).replace('.', ',')}"></label>`, (v) => io.post('/compta/fees', v));
       } catch (e) { if (e.message !== '401') open(`<h3>Impossible</h3><p>${E(e.message)}</p>`); }
     });
     for (const k of ['from', 'to']) { $(`[data-${k}]`).value = st[k]; $(`[data-${k}]`).onchange = (e) => { st[k] = e.target.value; if (st.from && st.to) load(); }; }

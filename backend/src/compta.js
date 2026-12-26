@@ -33,7 +33,23 @@ function guessVia(note) {
   return /esp[eèé]ce|cash|liquide/i.test(note || '') ? 'ESPECES' : null;
 }
 
+// Frais des opérateurs, paiement par paiement ($1 = la zone) : rien tant que l'argent reçu dans la journée (heure de la zone)
+// ne dépasse pas la franchise, puis le pourcentage sur ce qui dépasse. Wave et les autres opérateurs sont comptés à part.
+// La différence de deux cumuls arrondis fait tomber le total du jour juste, au franc près.
+const FREE = 20000;
+const feesSql = (FEE, TIMEZONES) => {
+  const pct = (k) => `least(20, greatest(0, coalesce((z.acc_fees->>'${k}')::numeric, ${FEE * 100})))`;
+  return `(select id, (round(greatest(0, cum - free) * pct / 100.0) - round(greatest(0, cum - amt - free) * pct / 100.0))::int as fee from (
+      select y.id, coalesce(y.due, y.amount) as amt, case when y.method='WAVE' then ${pct('wave')} else ${pct('other')} end as pct,
+             greatest(0, coalesce((z.acc_fees->>'free')::numeric, ${FREE})) as free,
+             sum(coalesce(y.due, y.amount)) over (partition by (coalesce(y.completed_at, y.created_at) at time zone (case z.country ${Object.entries(TIMEZONES).map(([c, t]) => `when '${c}' then '${t}'`).join(' ')} else 'Africa/Abidjan' end))::date,
+               coalesce(y.method,'')='WAVE' order by coalesce(y.completed_at, y.created_at), y.id rows unbounded preceding) as cum
+        from payments y join zones z on z.id=y.zone_id
+       where y.zone_id=$1 and y.status in ('success','paid_no_stock') and y.amount > 0 and coalesce(y.method,'') not in ${OFF}) d)`;
+};
+
 function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
+  const FEES = feesSql(FEE, TIMEZONES);
   const bad = (m) => Object.assign(new Error(m), { user: true });
   const wrap = (fn) => async (req, res) => {
     try {
@@ -42,7 +58,7 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
       const { rows: [z] } = await db.query('select id, country, acc_fees from zones where id=$1', [id]);
       if (!z) throw bad('Zone inconnue');
       const pct = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(20, Math.max(0, Number(v))) : FEE * 100);
-      const ctx = { id: z.id, tz: TIMEZONES[z.country] || 'Africa/Abidjan', fees: { wave: pct(z.acc_fees?.wave), other: pct(z.acc_fees?.other) } };
+      const ctx = { id: z.id, tz: TIMEZONES[z.country] || 'Africa/Abidjan', fees: { wave: pct(z.acc_fees?.wave), other: pct(z.acc_fees?.other), free: Number.isFinite(z.acc_fees?.free) ? z.acc_fees.free : FREE } };
       res.set('Cache-Control', 'no-store').json(await fn(req, ctx));
     } catch (e) {
       if (!e.user) console.error('compta', e.message);
@@ -55,8 +71,8 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
            y.pricing_label as label, coalesce(y.commission,0) as own, coalesce(y.parent_commission,0) as pc, coalesce(y.mgr_commission,0) as mc,
            case when y.reseller_id is not null and y.due is not null then 'sellwave' when y.reseller_id is not null then 'seller'
                 when y.method='PAPIER' then 'paper' when y.method='MOMO_DIRECT' then 'direct' when y.method in ('ESPECES','REVENDEUR') then 'counter' else 'online' end as src,
-           case when y.method in ${OFF} then 0 else round(coalesce(y.due, y.amount) * (case when y.method='WAVE' then ${z.fees.wave} else ${z.fees.other} end) / 100.0)::int end as fee
-      from payments y where y.zone_id=$1 and y.status in ('success','paid_no_stock') and y.amount > 0)`;
+           coalesce(f.fee, 0) as fee
+      from payments y left join ${FEES} f on f.id=y.id where y.zone_id=$1 and y.status in ('success','paid_no_stock') and y.amount > 0)`;
   // Entrées et sorties de la caisse de l'administrateur : place = momo (Wave, Orange…) ou cash (espèces)
   const CASH = `cash as (
       select ts, 'momo' as place, case when status<>'success' then 'nostock' else src end as key, coalesce(due, amount) as amt from pay where src in ('online','sellwave','direct')
@@ -214,7 +230,9 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
   }));
   app.post('/api/admin/compta/fees', wrap(async (req, z) => {
     const n = (v) => { const x = Number(String(v ?? '').replace(',', '.')); if (v === '' || v == null || !Number.isFinite(x) || x < 0 || x > 20) throw bad('Frais : de 0 à 20 %'); return x; };
-    await db.query('update zones set acc_fees=$2 where id=$1', [z.id, JSON.stringify({ wave: n(req.body.wave), other: n(req.body.other) })]);
+    const s = req.body.free, free = s === undefined ? z.fees.free : Math.round(Number(String(s ?? '').replace(/\s/g, '')));
+    if (s === '' || s === null || !Number.isFinite(free) || free < 0 || free > 50_000_000) throw bad('Écris le montant sans frais par jour (0 si l’opérateur prend des frais dès le premier franc).');
+    await db.query('update zones set acc_fees=$2 where id=$1', [z.id, JSON.stringify({ wave: n(req.body.wave), other: n(req.body.other), free })]);
     return { ok: true };
   }));
 
@@ -261,4 +279,4 @@ function register(app, { db, FEE, TIMEZONES, UUID, adminCredit }) {
     return { rows: rows.slice(0, lim), more: rows.length > lim };
   }));
 }
-module.exports = { register, MIGRATIONS, guessVia, VIAS };
+module.exports = { register, MIGRATIONS, guessVia, VIAS, feesSql };

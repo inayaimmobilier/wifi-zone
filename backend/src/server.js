@@ -3199,8 +3199,8 @@ async function buildReport(zoneId) {
   const [[z], [tot], chans, [best], [peak], stock, [st], [alerts], lowRs] = await Promise.all([
     one('select name, locality, last_sync_at from zones where id=$1'),
     one(`select count(*)::int as n, coalesce(sum(amount),0)::int as gross,
-           coalesce(sum(amount - commission - parent_commission - mgr_commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end),0)::int as net
-           from payments where ${day}`),
+           coalesce(sum(amount - commission - parent_commission - mgr_commission - coalesce(f.fee,0)),0)::int as net
+           from payments left join ${COMPTA.feesSql(FEE, TIMEZONES)} f using (id) where ${day}`),
     one(`select case when reseller_id is not null then 'revendeur' when account_id is not null then 'compte' when method='PAPIER' then 'papier'
                  when method in ('ESPECES','MOMO_DIRECT') then 'direct' else 'en_ligne' end as ch, count(*)::int as n, sum(amount)::int as gross
            from payments where ${day} group by 1 order by 3 desc`),
@@ -4885,8 +4885,8 @@ app.get('/api/admin/stats', async (req, res) => {
     const zone = req.query.zone;
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
     const ok = "zone_id=$1 and status='success'";
-    // Commission CinetPay seulement sur les paiements en ligne (pas sur papier ni vente directe), arrondie au franc
-    const fee = (col, m = 'method') => `(case when ${m} in (${OFFLINE_SQL}) then 0 else round(${col} * ${FEE}) end)`;
+    // Frais des opérateurs : mêmes règles que la comptabilité (rien sous la franchise du jour, puis un pourcentage)
+    const FEES = COMPTA.feesSql(FEE, TIMEZONES);
     const q = (sql, params = [zone]) => db.query(sql, params).then((r) => r.rows);
     const [[z], [kpi], daily, byPricing, byMethod, stock, recent, issues, [pend], byChannel] = await Promise.all([
       q('select id, name, last_sync_at, last_call_at, sync_error, sync_error_at from zones where id=$1'),
@@ -4896,13 +4896,14 @@ app.get('/api/admin/stats', async (req, res) => {
            coalesce(sum(amount) filter (where completed_at > now()-interval '7 days'),0)::int as week_gross,
            coalesce(sum(amount) filter (where completed_at > now()-interval '30 days'),0)::int as month_gross,
            count(*) filter (where completed_at > now()-interval '30 days')::int as month_tickets,
-           coalesce(sum(amount - ${fee('amount')} - commission - parent_commission - mgr_commission) filter (where completed_at > now()-interval '30 days'),0)::int as month_net,
+           coalesce(sum(amount - coalesce(f.fee,0) - commission - parent_commission - mgr_commission) filter (where completed_at > now()-interval '30 days'),0)::int as month_net,
            coalesce(sum(amount),0)::int as all_gross
-         from payments where ${ok}`),
+         from payments left join ${FEES} f using (id) where ${ok}`),
       q(`select to_char(d,'YYYY-MM-DD') as day, coalesce(sum(p.amount),0)::int as gross,
-                coalesce(sum(p.amount - ${fee('p.amount', 'p.method')} - p.commission - p.parent_commission - p.mgr_commission),0)::int as net, count(p.id)::int as tickets
+                coalesce(sum(p.amount - coalesce(f.fee,0) - p.commission - p.parent_commission - p.mgr_commission),0)::int as net, count(p.id)::int as tickets
            from generate_series(now()::date - ($2::int - 1), now()::date, interval '1 day') d
            left join payments p on p.zone_id=$1 and p.status='success' and p.completed_at::date = d::date
+           left join ${FEES} f on f.id=p.id
           group by d order by d`, [zone, days]),
       q(`select pricing_label as label, count(*)::int as tickets, sum(amount)::int as gross
            from payments where ${ok} and completed_at > now() - ($2::int * interval '1 day')
@@ -7973,9 +7974,9 @@ app.get('/api/admin/export.csv', async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
   const { rows } = await db.query(`
     select to_char(completed_at,'YYYY-MM-DD HH24:MI') as date, pricing_label, amount, method, phone,
-           (case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end + commission + parent_commission + mgr_commission)::int as commission,
-           (amount - commission - parent_commission - mgr_commission - case when method in (${OFFLINE_SQL}) then 0 else round(amount * ${FEE}) end)::int as net
-      from payments where zone_id=$1 and status='success' and completed_at > now() - ($2::int * interval '1 day')
+           (coalesce(f.fee,0) + commission + parent_commission + mgr_commission)::int as commission,
+           (amount - commission - parent_commission - mgr_commission - coalesce(f.fee,0))::int as net
+      from payments left join ${COMPTA.feesSql(FEE, TIMEZONES)} f using (id) where zone_id=$1 and status='success' and completed_at > now() - ($2::int * interval '1 day')
      order by completed_at`, [req.query.zone, days]).catch(() => ({ rows: [] }));
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = ['date;forfait;montant;operateur;telephone;commission;net',

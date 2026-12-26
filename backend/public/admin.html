@@ -3661,7 +3661,7 @@ function renderSales() {
     ['Aujourd\'hui', F(k.today_gross), `${k.today_tickets} vente(s)`, 'sales|recent'],
     ['7 derniers jours', F(k.week_gross), 'chiffre d\'affaires brut', 'sales|svg|7'],
     ['30 derniers jours', F(k.month_gross), `${k.month_tickets} ventes · net ${F(k.month_net)}`, 'sales|svg|30'],
-    ['Depuis le début', F(k.all_gross), `commission comptée : ${d.fee_percent} %`, 'sales|svg|90'],
+    ['Depuis le début', F(k.all_gross), "le « net » est après frais et commissions", 'sales|svg|90'],
   ].map(([t, v, s, g]) => `<div class="card kpi" data-go="${g}" tabindex="0" title="Voir le détail"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   chart(d.daily);
   bars('byChannel', (d.byChannel || []).map((r) => [CHANNELS[r.channel] || r.channel, r.gross, r.tickets]));
