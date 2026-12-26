@@ -71,13 +71,15 @@ public class MainActivity extends BridgeActivity {
             return new WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.systemBars(), Insets.NONE)
                 .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.NONE).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build();
         });
-        wifiZone = new WifiZone(this, () -> runOnUiThread(() -> {
+        wifiZone = WifiZone.get(this);
+        wifiZone.setListener(() -> runOnUiThread(() -> {
             try {   // l'écran « Pas de connexion » était affiché : on recharge l'application tout de suite
                 android.webkit.WebView w = getBridge().getWebView(); String u = w.getUrl();
                 if (u == null || u.contains("erreur.html") || u.startsWith("about:")) w.loadUrl(START);
             } catch (Exception ignored) {}
         }));
         wifiZone.start();
+        getBridge().getWebView().addJavascriptInterface(new NetDiag(), "WZNet");
         ContextCompat.registerReceiver(this, done, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED);
         getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> {
             try {
@@ -175,16 +177,42 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        if (wifiZone != null) wifiZone.setVisible(true);
         // retour du réglage « installer des applications » : l'installation reprend
         if (pendingApk != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls())) {
             File f = pendingApk; pendingApk = null; openInstaller(f);
         }
     }
 
+    /* Écran « Pas de connexion » (page locale, sans les fonctions Capacitor) : il demande la vraie cause, la réponse
+       arrive dans sa fonction netDiag(). Aucune réponse à une autre page. */
+    private class NetDiag {
+        @android.webkit.JavascriptInterface
+        public void ask() {
+            new Thread(() -> {
+                WifiZone.Diag d = wifiZone.diag();
+                String js = "window.netDiag&&netDiag({server:" + d.server + ",wifi:" + d.wifi + ",wifiNet:" + d.wifiNet
+                    + ",mobile:" + d.mobile + ",mobileNet:" + d.mobileNet + "})";
+                runOnUiThread(() -> {
+                    try {
+                        android.webkit.WebView w = getBridge().getWebView(); String u = w.getUrl();
+                        if (u != null && u.contains("erreur.html")) w.evaluateJavascript(js, null);
+                    } catch (Exception ignored) {}
+                });
+            }).start();
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (wifiZone != null) wifiZone.setVisible(false);
+    }
+
     @Override
     public void onDestroy() {
         try { unregisterReceiver(done); } catch (Exception ignored) {}
-        if (wifiZone != null) wifiZone.stop();
+        if (wifiZone != null) { wifiZone.setListener(null); wifiZone.setVisible(false); }
         super.onDestroy();
     }
 }

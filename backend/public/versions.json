@@ -11,14 +11,14 @@
     "notes": "« Me connecter au Wi-Fi » se connecte directement au routeur, même quand le téléphone est aussi en 4G."
   },
   "wifipro": {
-    "code": 12,
-    "name": "1.11",
+    "code": 13,
+    "name": "1.12",
     "apk": "/app/WiFiPro.apk",
     "lan": "http://10.10.0.1/wifipro.apk",
     "ext": "https://github.com/inayaimmobilier/wifi-zone/raw/main/backend/public/app/WiFiPro.apk",
     "dl": 3,
     "ai": 4,
     "force": false,
-    "notes": "Sirène d'urgence quand Wave Business est déconnecté, même application fermée."
+    "notes": "Connexion plus solide : l'application réessaie sans abandonner et affiche la vraie cause (Wi-Fi sans internet, site qui ne répond pas…)."
   }
 }
